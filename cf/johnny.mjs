@@ -104,11 +104,11 @@ function forecastNums(docs, id, today) {
   return { f, f2 };
 }
 function steps(docs, rep, today, wk, opts) {
-  const G = g(rep.name, rep), S = [], R = arrivalRate(docs, rep.id, today), back = wk.c ? Math.max(1, Math.round(wk.c * R.r)) : 0;
+  const G = g(rep.name, rep), S = [], R = arrivalRate(docs, rep.id, today), back = wk.c ? Math.round(wk.c * R.r) : 0;
   S.push(opts.lowMeet ? `לקבוע כל יום 2–4 פגישות. ${opts.lowMeetTxt}` : 'להמשיך לקבוע כל יום 2–4 פגישות 👍');
   if (wk.c) {
     S.push(`להתקשר לכל מי שביטל ולקבוע מחדש:\n${wk.canc.map(m => `• ${m.client}${m.ph5 ? ' …' + m.ph5 : ''}`).join('\n')}`);
-    S.push(`אם ${G('תתאם', 'תתאמי')} אותם שוב – לפי אחוז ההגעה שלך יגיעו מהם עוד ${back === 1 ? 'פגישה אחת' : back + ' פגישות'}.`);
+    S.push(back ? `אם ${G('תתאם', 'תתאמי')} אותם שוב – לפי אחוז ההגעה שלך יגיעו מהם עוד ${back === 1 ? 'פגישה אחת' : back + ' פגישות'}.` : `כל פגישה ${G('שתחזיר', 'שתחזירי')} – היא עוד סיכוי להגעה!`);
   }
   if (opts.lowTasks) S.push(`לבקש מבן ראובני או מעידו לחבר ${G('אותך', 'אותך')} לחייגן האוטומטי של ToChat – ככה ${G('תדבר', 'תדברי')} עם הרבה יותר אנשים כל יום.`);
   return { lines: S.map((x, i) => `${i + 1}. ${x}`), back, R };
@@ -149,7 +149,7 @@ export function weeklyMsgs(docs, today) {
     const G = g(r.name, r), rank = 1 + rows.filter(x => x.s.m > s.m).length, perDay = s.n ? s.m / s.n : 0, tpd = s.n ? s.t / s.n : null;
     const st = steps(docs, r, today, wk, { lowMeet: perDay < 2, lowMeetTxt: `השבוע ${G('קבעת', 'קבעת')} ${perDay < 1 ? 'פחות מפגישה אחת' : 'בערך פגישה אחת'} ביום – צריך יותר!`, lowTasks: s.n && tpd < teamTpd * 0.8 && !usesToChat(docs, r.id, ws, today) });
     const L = [`היי ${first(r.name)} 👋 ככה היה השבוע שלך:`, ...headLines(G, { m: s.m, t: s.t, tpd, a: wk.a, c: wk.c, R: st.R.own ? st.R : null, rank }),
-      '', '*מה עושים בשבוע הבא:*', '', ...st.lines, ...rocket(G, forecastNums(docs, r.id, today), st.back), 'שבוע טוב! 💪'];
+      '', '*מה עושים בשבוע הבא:*', '', ...st.lines, ...rocket(G, forecastNums(docs, r.id, today), st.back), '', 'שבוע טוב! 💪'];
     out.push({ id: r.id, name: r.name, phone: r.phone || '', text: L.join('\n') });
   }
   return out;
