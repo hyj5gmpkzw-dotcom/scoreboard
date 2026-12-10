@@ -33,8 +33,8 @@ async function ensureLogin(page) {
   if (!/identity\.bmby\.com/.test(page.url())) { log('session ok'); return; }
   log('logging in');
   if (!process.env.BAMBI_USER || !process.env.BAMBI_PASS) throw new Error('missing BAMBI_USER / BAMBI_PASS');
-  await page.getByLabel('שם משתמש').fill(process.env.BAMBI_USER);
-  await page.getByLabel('סיסמא').fill(process.env.BAMBI_PASS);
+  await page.getByLabel('שם משתמש').fill(process.env.BAMBI_USER.trim());
+  await page.getByLabel('סיסמא').fill(process.env.BAMBI_PASS.trim());
   await page.getByRole('button', { name: 'התחברות' }).click();
   await page.waitForURL(/mbeat\.bmby\.com/, { timeout: 45000 }).catch(() => {});
   if (/identity\.bmby\.com/.test(page.url())) { await shot(page, 'login-failed'); throw new Error('login did not go through (wrong details or a verification step)'); }
