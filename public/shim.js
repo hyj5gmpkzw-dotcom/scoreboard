@@ -15,7 +15,10 @@
       subs.forEach(s => { try { s(); } catch (e) { console.error(e); } });
     } catch (e) { console.warn('pull failed', e); }
   }
-  setInterval(pull, 20000);
+  // Quiet mode: once everyone has disconnected (today's day has "eod") and on Fri/Sat, check every 5 min instead of 20 s.
+  const ilDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  const quiet = () => { const d = ilDay(), wd = new Date(d + 'T12:00:00Z').getUTCDay(); return wd > 4 || !!docs['days/' + d]?.eod; };
+  (function loop() { setTimeout(async () => { await pull(); loop(); }, quiet() ? 300000 : 20000); })();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
 
   const docSnap = p => ({ exists: p in docs, data: () => docs[p] });

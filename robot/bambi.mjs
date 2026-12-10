@@ -3,6 +3,7 @@
 // Optional: STATE_FILE (saved login session, default robot/state.json), DRY=1 (print, don't send)
 import { chromium } from 'playwright-core';
 import fs from 'node:fs';
+import path from 'node:path';
 
 const BASE = 'https://mbeat.bmby.com';
 const STATE = process.env.STATE_FILE || 'robot/state.json';
@@ -277,7 +278,15 @@ async function backfillLeads(page, spec) {
   }
 }
 
+// Day state: after everyone has disconnected (site says eod) the robot sleeps until tomorrow;
+// each morning it only checks logins until the first rep connects, then runs fully.
+const DAYF = path.join(path.dirname(STATE), 'day-state.json');
+const readDay = () => { try { const x = JSON.parse(fs.readFileSync(DAYF, 'utf8')); return x.date === date ? x : { date }; } catch { return { date }; } };
+const writeDay = x => { try { fs.writeFileSync(DAYF, JSON.stringify({ ...x, date })); } catch {} };
+
 async function main() {
+  const day = readDay();
+  if (day.sleep && !process.env.FORCE && !process.env.LEADS_BACKFILL) { log('sleeping – everyone disconnected at', day.sleep); return; }
   const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   const ctx = await browser.newContext({ locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(fs.existsSync(STATE) ? { storageState: STATE } : {}) });
   const page = await ctx.newPage();
@@ -286,7 +295,13 @@ async function main() {
     await ensureLogin(page);
     await ctx.storageState({ path: STATE });
     if (process.env.LEADS_BACKFILL) { await backfillLeads(page, process.env.LEADS_BACKFILL); return; }
+    if (!day.awake && !process.env.FORCE) { // morning gate: wait for the first rep to log in
+      const lg = await readLogins(page).catch(e => { log('FAILED login check', e.message); return null; });
+      if (!lg || !lg.some(r => r.first)) { log('waiting – nobody logged in yet'); return; }
+      day.awake = time; writeDay(day); payload.login = lg; log('first login seen – starting the day');
+    }
     for (const [k, fn] of [['activity', readActivity], ['login', readLogins], ['cal', readCalendar], ['calRange', readCalRange]]) {
+      if (k === 'login' && payload.login) continue;
       try { payload[k] = await fn(page); } catch (e) { log('FAILED', k, e.message); await shot(page, k); }
     }
     try { // add today's new leads to the activity rows (by rep name)
@@ -302,6 +317,7 @@ async function main() {
   const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/ingest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-robot': process.env.ROBOT_TOKEN }, body: JSON.stringify(payload) });
   const j = await r.json().catch(() => ({}));
   log('site answered', r.status, JSON.stringify(j));
+  if (j.eod) { writeDay({ ...readDay(), sleep: time }); log('everyone disconnected – sleeping until tomorrow'); }
   if (!r.ok) process.exit(1);
 }
 async function report(status, msg) {

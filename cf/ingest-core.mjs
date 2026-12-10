@@ -120,5 +120,5 @@ export function applyIngest(db, b) {
   day.robotUnmatched = [...unmatched];
   day.date = b.date; day.updatedAt = Date.now(); day.updatedTime = b.time; day.robotAt = b.time;
   db.docs[key] = day;
-  return { status: 200, body: { ok: true, unmatched: [...unmatched] }, changed: [key, ...extra] };
+  return { status: 200, body: { ok: true, unmatched: [...unmatched], eod: !!day.eod }, changed: [key, ...extra] };
 }
