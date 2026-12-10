@@ -215,11 +215,11 @@ export function mgrWeekly(docs, today) {
   if (T('c', 's') < T('c', 'p')) good.push(`הביטולים ירדו מ־${T('c', 'p')} ל־${T('c', 's')}.`);
   const onTarget = rows.filter(x => x.s.n && x.s.m / x.s.n >= 2).map(x => first(x.r.name));
   bad.push(`רק ${onTarget.length ? onTarget.join(', ') : 'אף אחד'} ${onTarget.length === 1 ? 'עומד' : 'עומדים'} ביעד של 2 תיאומים ביום.`);
-  rows.filter(x => x.s.c >= 3 && x.s.c > x.s.a * 2).forEach(x => bad.push(`${first(x.r.name)}: ${x.s.c} ביטולים מול ${x.s.a} הגעות – לבדוק אישורי הגעה.`));
+  rows.filter(x => x.s.c >= 3 && x.s.c > x.s.a * 2).forEach(x => bad.push(`${first(x.r.name)}: ${x.s.c} ביטולים מול ${x.s.a === 1 ? 'הגעה אחת' : x.s.a + ' הגעות'} – לבדוק אישורי הגעה.`));
   const avgT = T('t', 's') / Math.max(1, rows.reduce((a, x) => a + x.s.n, 0));
-  rows.filter(x => x.s.n && x.s.t / x.s.n > avgT * 1.3 && x.s.m / x.s.n < 1).forEach(x => bad.push(`${first(x.r.name)}: ${x.s.t} משימות ורק ${x.s.m} תיאומים – מדבר/ת הרבה ולא סוגר/ת.`));
+  rows.filter(x => x.s.n && x.s.t / x.s.n > avgT * 1.3 && x.s.m / x.s.n < 1).forEach(x => bad.push(`${first(x.r.name)}: ${x.s.t} משימות ורק ${x.s.m} תיאומים – ${g(x.r.name, x.r)('מדבר הרבה ולא סוגר', 'מדברת הרבה ולא סוגרת')}.`));
   rows.filter(x => x.s.n && x.s.t / x.s.n < avgT * 0.4).forEach(x => bad.push(`${first(x.r.name)}: רק ${x.s.t} משימות בכל השבוע.`));
-  rows.filter(x => x.p.n && x.p.m >= 4 && x.s.m <= x.p.m / 2).forEach(x => bad.push(`${first(x.r.name)} ירד/ה מ־${x.p.m} ל־${x.s.m} תיאומים.`));
+  rows.filter(x => x.p.n && x.p.m >= 4 && x.s.m <= x.p.m / 2).forEach(x => bad.push(`${first(x.r.name)} ${g(x.r.name, x.r)('ירד', 'ירדה')} מ־${x.p.m} ל־${x.s.m} תיאומים.`));
   const R = (() => { const a = T('a', 's'), c = T('c', 's'); return a + c ? a / (a + c) : 0.3; })();
   if (T('c', 's')) todo.push(`כל מתאם חוזר לביטולים שלו – ${T('c', 's')} ביטולים, בערך ${Math.round(T('c', 's') * R)} הגעות נוספות.`);
   const toChat = rows.filter(x => x.s.n && x.s.t / x.s.n < avgT * 0.8 && !usesToChat(docs, x.r.id, ws, today)).map(x => first(x.r.name));
