@@ -69,7 +69,7 @@ function potential(docs, id, name, rep, today, wk) {
   const G = g(name, rep), R = arrivalRate(docs, id, today), L = [];
   if (!wk.c) return L;
   const exp = Math.round(wk.c * R.r * 10) / 10;
-  L.push(`🔁 השבוע ${wk.c > 1 ? `בוטלו לך ${wk.c} פגישות` : 'בוטלה לך פגישה אחת'}: ${wk.canc.map(m => `${m.client}${m.ph5 ? ' …' + m.ph5 : ''}`).join(', ')}`);
+  L.push('', `🔁 השבוע ${wk.c > 1 ? `בוטלו לך ${wk.c} פגישות` : 'בוטלה לך פגישה אחת'}:`, ...wk.canc.map(m => `• ${m.client}${m.ph5 ? ' …' + m.ph5 : ''}`), '');
   L.push(`📈 יחס ההגעה ${R.own ? 'שלך' : 'בצוות'} הוא ${Math.round(R.r * 100)}%. אם ${G('תתאם', 'תתאמי')} מחדש את כל הביטולים, לפי היחס הזה ${Math.max(1, Math.round(exp)) > 1 ? `צפויות לך עוד כ־${Math.round(exp)} הגעות` : 'צפויה לך לפחות עוד הגעה אחת'}. ${G('שים', 'שימי')} לב לא לפספס ${wk.c > 1 ? 'אותן' : 'אותה'}!`);
   return L;
 }
