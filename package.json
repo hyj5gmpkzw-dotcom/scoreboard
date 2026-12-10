@@ -1,0 +1,2 @@
+{ "name": "derech-eretz-scoreboard", "private": true, "type": "module",
+  "dependencies": { "@netlify/blobs": "^10.0.0", "@anthropic-ai/sdk": "^0.60.0" } }

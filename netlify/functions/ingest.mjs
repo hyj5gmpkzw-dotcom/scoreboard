@@ -1,0 +1,89 @@
+// Receives a snapshot from the Bambi robot and merges it into days/<date>.
+import { getStore } from '@netlify/blobs';
+
+const store = () => getStore({ name: 'scoreboard', consistency: 'strong' });
+const norm = s => String(s || '').replace(/[‎‏‪-‮]/g, '').replace(/״/g, '"').replace(/׳/g, "'").replace(/\s+/g, ' ').trim();
+const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); };
+const hm2m = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
+const num = x => { if (x == null || String(x).trim() === '') return null; const n = Number(String(x ?? '').replace(/[^\d.-]/g, '')); return Number.isFinite(n) ? n : null; };
+
+function matcher(docs) {
+  const cfg = docs['config/main'] || {};
+  const reps = Object.fromEntries(Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, v]) => [k.slice(5), v]));
+  const active = Object.keys(reps).filter(id => reps[id].active !== false);
+  return name => {
+    const n = norm(name); if (!n) return null;
+    const al = cfg.aliases?.[n]; if (al && reps[al]) return al;
+    const id = 'r' + fnv(n); if (reps[id]) return id;
+    const exact = active.find(k => norm(reps[k].name) === n); if (exact) return exact;
+    const first = n.split(' ')[0];
+    const byFirst = active.filter(k => norm(reps[k].name).split(' ')[0] === first);
+    return byFirst.length === 1 ? byFirst[0] : null;
+  };
+}
+
+export default async req => {
+  if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+  const tok = process.env.ROBOT_TOKEN;
+  if (!tok || req.headers.get('x-robot') !== tok) return Response.json({ error: 'unauthorized' }, { status: 401 });
+  const b = await req.json().catch(() => null);
+  if (!b || !/^\d{4}-\d{2}-\d{2}$/.test(b.date || '') || !/^\d{1,2}:\d{2}$/.test(b.time || '')) return Response.json({ error: 'bad payload' }, { status: 400 });
+
+  const db = (await store().get('db', { type: 'json' })) || { docs: {} };
+  const idOf = matcher(db.docs);
+  const key = 'days/' + b.date;
+  const day = db.docs[key] || { entries: {} };
+  day.entries = day.entries || {};
+  const asOf = b.date + 'T' + b.time.padStart(5, '0');
+  const unmatched = new Set();
+  const setF = (id, name, f, v) => {
+    if (v == null) return;
+    const e = day.entries[id] = day.entries[id] || { name };
+    if (e[f]?.src === 'manual') return; // a manual fix wins over the robot
+    e[f] = { v, asOf, src: 'bmby' };
+  };
+
+  for (const r of b.activity || []) {
+    const id = idOf(r.name); if (!id) { unmatched.add(norm(r.name)); continue; }
+    setF(id, norm(r.name), 'tasks', num(r.tasksDone));
+    setF(id, norm(r.name), 'meetings', num(r.meetingsCreated));
+    setF(id, norm(r.name), 'arrivals', num(r.meetingsDone));
+    if (r.leads != null) setF(id, norm(r.name), 'leads', num(r.leads));
+    const t = num(r.tasksDone);
+    if (t != null) {
+      day.pulse = day.pulse || {};
+      const p = day.pulse[id] = day.pulse[id] || [];
+      const m = hm2m(b.time);
+      if (p.length && p[p.length - 1][0] === m) p[p.length - 1][1] = t; else p.push([m, t]);
+      if (p.length > 300) p.splice(0, p.length - 300);
+    }
+  }
+  if (b.login) {
+    day.login = day.login || {};
+    for (const r of b.login) {
+      const id = idOf(r.name); if (!id) { unmatched.add(norm(r.name)); continue; }
+      day.login[id] = { first: r.first || '', last: r.last || '', work: r.work || '' };
+      const w = hm2m(r.work);
+      if (w != null && w > 0) setF(id, norm(r.name), 'hours', Math.round(w / 60 * 100) / 100);
+    }
+  }
+  if (Array.isArray(b.cal)) {
+    const old = Object.fromEntries((day.cal || []).map(m => [[norm(m.client), m.time || ''].join('|'), m]));
+    day.cal = b.cal.map(m => {
+      const rep = idOf(m.coord) || '';
+      const o = old[[norm(m.client), m.time || ''].join('|')] || {};
+      const x = { rep, coordRaw: norm(m.coord), client: norm(m.client), ph5: String(m.phone || '').replace(/\D/g, '').slice(-5), time: m.time || '', type: norm(m.type), src: 'bmby' };
+      if (m.mark === 'V') x.arr = 1;
+      else if (m.mark === 'X') { x.canc = true; x.arr = 0; }
+      if (o.conf != null) x.conf = o.conf;
+      return x;
+    });
+    day.calTime = b.time;
+  }
+  day.robotUnmatched = [...unmatched];
+  day.date = b.date; day.updatedAt = Date.now(); day.updatedTime = b.time; day.robotAt = b.time;
+  db.docs[key] = day;
+  await store().setJSON('db', db);
+  return Response.json({ ok: true, unmatched: [...unmatched] });
+};
+export const config = { path: '/api/ingest' };

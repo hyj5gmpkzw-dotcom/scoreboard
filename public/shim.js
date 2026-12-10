@@ -1,0 +1,88 @@
+/* Replaces the Claude artifact runtime (window.claude) with this site's own API. */
+(function () {
+  const TK = 'sb_token';
+  const tok = () => { try { return localStorage.getItem(TK) || ''; } catch { return ''; } };
+  const hdr = () => ({ 'content-type': 'application/json', 'x-auth': tok() });
+
+  let docs = {}, loaded = false;
+  const subs = [];
+  async function pull() {
+    try {
+      const r = await fetch('/api/db', { cache: 'no-store' });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      docs = (await r.json()).docs || {};
+      loaded = true;
+      subs.forEach(s => { try { s(); } catch (e) { console.error(e); } });
+    } catch (e) { console.warn('pull failed', e); }
+  }
+  setInterval(pull, 20000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
+
+  const docSnap = p => ({ exists: p in docs, data: () => docs[p] });
+  const colSnap = c => ({
+    docs: Object.keys(docs).filter(k => k.startsWith(c + '/') && k.split('/').length === 2)
+      .map(k => ({ id: k.slice(c.length + 1), data: () => docs[k] }))
+  });
+  function watch(fn) { subs.push(fn); if (loaded) fn(); }
+
+  async function write(body) {
+    const r = await fetch('/api/db', { method: 'POST', headers: hdr(), body: JSON.stringify(body) });
+    if (r.status === 401) { const e = new Error('נדרשת כניסת מנהל'); e.code = 'denied'; throw e; }
+    if (!r.ok) throw new Error('שמירה נכשלה (' + r.status + ')');
+    return r.json();
+  }
+
+  const db = {
+    doc: p => ({
+      set: async data => { docs[p] = data; await write({ op: 'set', path: p, data }); subs.forEach(s => s()); },
+      delete: async () => { delete docs[p]; await write({ op: 'delete', path: p }); subs.forEach(s => s()); },
+      onSnapshot: (cb) => watch(() => cb(docSnap(p)))
+    }),
+    collection: c => ({ onSnapshot: (cb) => watch(() => cb(colSnap(c))) })
+  };
+
+  const b64 = blob => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(blob); });
+  const sample = {
+    limits: async () => ({ images: { maxCount: 3 } }),
+    json: async (prompt, opt = {}) => {
+      const images = await Promise.all((opt.images || []).map(async b => ({ type: b.type || 'image/png', data: await b64(b) })));
+      const r = await fetch('/api/ocr', { method: 'POST', headers: hdr(), body: JSON.stringify({ prompt, images }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error || ('קריאת הצילום נכשלה (' + r.status + ')'));
+      return j.result;
+    }
+  };
+
+  const downloads = {
+    save: async ({ filename, data }) => {
+      const blob = data instanceof Blob ? data : new Blob([data]);
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    }
+  };
+
+  const isAdmin = () => !!tok();
+  const user = { isOwner: async () => isAdmin(), canEdit: async () => isAdmin() };
+
+  window.claude = {
+    use: async n => {
+      if (n === 'db') { await pull(); if (!loaded) throw new Error('offline'); return db; }
+      if (n === 'sample') return isAdmin() ? sample : null;
+      if (n === 'downloads') return downloads;
+      if (n === 'user') return user;
+      return null;
+    }
+  };
+
+  window.__auth = {
+    login: async code => {
+      const r = await fetch('/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }) });
+      if (!r.ok) return false;
+      const { token } = await r.json();
+      try { localStorage.setItem(TK, token); } catch {}
+      return true;
+    },
+    logout: () => { try { localStorage.removeItem(TK); } catch {} },
+    importDocs: async d => write({ op: 'import', docs: d })
+  };
+})();

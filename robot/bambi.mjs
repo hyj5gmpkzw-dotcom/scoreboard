@@ -1,0 +1,163 @@
+// Bambi robot: reads today's numbers from Bambi (BMBY) and sends them to the scoreboard site.
+// Env: BAMBI_USER, BAMBI_PASS, SITE_URL (e.g. https://xxx.netlify.app), ROBOT_TOKEN
+// Optional: STATE_FILE (saved login session, default robot/state.json), DRY=1 (print, don't send)
+import { chromium } from 'playwright';
+import fs from 'node:fs';
+
+const BASE = 'https://mbeat.bmby.com';
+const STATE = process.env.STATE_FILE || 'robot/state.json';
+const TZ = 'Asia/Jerusalem';
+const now = new Date();
+const date = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now);
+const time = new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
+const clean = s => String(s || '').replace(/[‎‏]/g, '').replace(/\s+/g, ' ').trim();
+const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+
+async function shot(page, name) { try { fs.mkdirSync('robot/shots', { recursive: true }); await page.screenshot({ path: `robot/shots/${name}.png`, fullPage: true }); } catch {} }
+
+// The report pages render inside an iframe; return the frame that holds `text`.
+async function frameWith(page, text, timeout = 30000) {
+  const end = Date.now() + timeout;
+  while (Date.now() < end) {
+    for (const f of page.frames()) {
+      try { if (await f.locator(`text=${text}`).first().count()) return f; } catch {}
+    }
+    await page.waitForTimeout(500);
+  }
+  throw new Error('frame not found: ' + text);
+}
+
+async function ensureLogin(page) {
+  await page.goto(BASE + '/MBeat/POld/main/Today.php', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(2000);
+  if (!/identity\.bmby\.com/.test(page.url())) { log('session ok'); return; }
+  log('logging in');
+  if (!process.env.BAMBI_USER || !process.env.BAMBI_PASS) throw new Error('missing BAMBI_USER / BAMBI_PASS');
+  await page.getByLabel('שם משתמש').fill(process.env.BAMBI_USER);
+  await page.getByLabel('סיסמא').fill(process.env.BAMBI_PASS);
+  await page.getByRole('button', { name: 'התחברות' }).click();
+  await page.waitForURL(/mbeat\.bmby\.com/, { timeout: 45000 }).catch(() => {});
+  if (/identity\.bmby\.com/.test(page.url())) { await shot(page, 'login-failed'); throw new Error('login did not go through (wrong details or a verification step)'); }
+  log('logged in');
+}
+
+// "All users" picker used on the old report pages.
+async function pickAllUsers(f) {
+  // open the picker: the text box right before the hidden list that holds "אישור"
+  await f.locator('xpath=(//a[normalize-space()="אישור"])[1]/preceding::input[@type="text"][1]').click();
+  const all = f.locator('xpath=(//td[normalize-space()="הכל"])[1]//input[@type="checkbox"]');
+  if (!(await all.isChecked().catch(() => false))) await all.check({ force: true });
+  await f.locator('xpath=(//a[normalize-space()="אישור"])[1]').click();
+  await f.waitForTimeout(800);
+}
+
+async function rows(f) {
+  return f.evaluate(() => [...document.querySelectorAll('tr')].map(tr => [...tr.children].map(td => ((td.innerText || '').trim() || [...td.querySelectorAll('img')].map(i => i.alt || i.title || '').join(' ')).replace(/\s+/g, ' ').trim())));
+}
+
+// ---- 1) Activity per rep (old "פעילות" report) ----
+async function readActivity(page) {
+  await page.goto(BASE + '/MBeat/POld/reports/ActivityReportGeneric.php', { waitUntil: 'domcontentloaded' });
+  let f = await frameWith(page, 'תקופת הצגה');
+  await f.locator('xpath=//td[normalize-space()="פעילות"]/preceding-sibling::td//input[@type="radio"] | //tr[normalize-space()="פעילות"]//input[@type="radio"]').first().check({ force: true }).catch(() => {});
+  await f.locator('select').first().selectOption({ label: 'היום' }).catch(() => {});
+  await pickAllUsers(f);
+  await f.getByRole('button', { name: 'בצע' }).click();
+  await page.waitForTimeout(4000);
+  f = await frameWith(page, 'משימות שבוצעו');
+  const R = await rows(f);
+  const hi = R.findIndex(r => r.includes('נציג') && r.includes('משימות שבוצעו'));
+  if (hi < 0) { await shot(page, 'activity'); throw new Error('activity table not found'); }
+  const H = R[hi], col = n => H.indexOf(n);
+  const out = [];
+  for (const r of R.slice(hi + 1)) {
+    if (r.length !== H.length) continue;
+    const name = clean(r[col('נציג')]);
+    if (!name || /סה.?כ/.test(name)) continue;
+    out.push({
+      name,
+      meetingsCreated: r[col('פגישות שיצרתי')], tasksCreated: r[col('משימות שיצרתי')],
+      meetingsDone: r[col('פגישות שבוצעו')], meetingsCanceled: r[col('פגישות שבוטלו')],
+      tasksDone: r[col('משימות שבוצעו')]
+    });
+  }
+  log('activity rows', out.length);
+  return out;
+}
+
+// ---- 2) Login / work hours (same page, "כניסת משתמשים") ----
+async function readLogins(page) {
+  await page.goto(BASE + '/MBeat/POld/reports/ActivityReportGeneric.php', { waitUntil: 'domcontentloaded' });
+  let f = await frameWith(page, 'תקופת הצגה');
+  await f.locator('xpath=//td[normalize-space()="כניסת משתמשים"]/preceding-sibling::td//input[@type="radio"]').first().check({ force: true });
+  await f.locator('select').first().selectOption({ label: 'היום' }).catch(() => {});
+  await pickAllUsers(f);
+  await f.getByRole('button', { name: 'בצע' }).click();
+  await page.waitForTimeout(4000);
+  f = await frameWith(page, 'שעת הכניסה הראשונה');
+  const R = await rows(f), out = [];
+  let name = null;
+  for (let i = 0; i < R.length; i++) {
+    const r = R[i];
+    if (r.length === 1 && r[0] && R[i + 1]?.includes('שעת הכניסה הראשונה')) { name = clean(r[0]); continue; }
+    if (name && r.length >= 6 && /^\d{2}\/\d{2}\/\d{2}/.test(r[0])) {
+      const t = x => (/^\d{1,2}:\d{2}/.test(x) ? x.slice(0, 5) : '');
+      out.push({ name, first: t(r[2]), last: t(r[3]), work: t(r[5]) || t(r[4]) });
+      name = null;
+    }
+  }
+  log('login rows', out.length);
+  return out;
+}
+
+// ---- 3) Today's meetings from the old calendar (V = בוצע, X = בוטל / לא בוצע, empty = pending) ----
+async function readCalendar(page) {
+  await page.goto(BASE + '/MBeat/POld/CRMTasks/Calendar.php', { waitUntil: 'domcontentloaded' });
+  let f = await frameWith(page, 'תצוגה');
+  const sel = async (label, opt) => {
+    const s = f.locator(`xpath=//td[contains(normalize-space(),"${label}")][not(.//td[contains(normalize-space(),"${label}")])]//select`).first();
+    await s.selectOption({ label: opt }); await page.waitForTimeout(2500);
+    f = await frameWith(page, 'תצוגה');
+  };
+  await sel('תצוגה:', 'יומי');
+  await sel('פעילות:', 'פגישה');
+  await pickAllUsers(f); await page.waitForTimeout(3000); f = await frameWith(page, 'תצוגה');
+  const read = async () => {
+    const R = await rows(f);
+    return R.filter(r => r.length >= 7 && /^\d{1,2}:\d{2}/.test(r[2] || '') && /פגישה/.test(r[3] || 'פגישה'))
+      .map(r => ({ time: r[2].slice(0, 5).padStart(5, '0'), coord: clean(r[4]), client: clean(r[5]), type: clean(r[6]), phone: ((r[7] || '').match(/0\d{8,9}/) || [''])[0] }));
+  };
+  const key = m => [m.time, m.coord, m.client].join('|');
+  const all = await read();
+  const marks = {};
+  for (const [opt, mark] of [['בוצע', 'V'], ['לא בוצע', 'X'], ['בוטל', 'X']]) {
+    await sel('סטטוס משימות:', opt);
+    for (const m of await read()) marks[key(m)] = mark;
+  }
+  await sel('סטטוס משימות:', 'הכל');
+  const out = all.map(m => ({ ...m, mark: marks[key(m)] || '' }));
+  log('meetings', out.length, out.filter(m => m.mark).length, 'marked');
+  return out;
+}
+
+async function main() {
+  const browser = await chromium.launch();
+  const ctx = await browser.newContext({ locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(fs.existsSync(STATE) ? { storageState: STATE } : {}) });
+  const page = await ctx.newPage();
+  const payload = { date, time };
+  try {
+    await ensureLogin(page);
+    await ctx.storageState({ path: STATE });
+    for (const [k, fn] of [['activity', readActivity], ['login', readLogins], ['cal', readCalendar]]) {
+      try { payload[k] = await fn(page); } catch (e) { log('FAILED', k, e.message); await shot(page, k); }
+    }
+    await ctx.storageState({ path: STATE });
+  } finally { await browser.close(); }
+  if (!payload.activity && !payload.login && !payload.cal) throw new Error('nothing read from Bambi');
+  if (process.env.DRY) { console.log(JSON.stringify(payload, null, 1)); return; }
+  const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/ingest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-robot': process.env.ROBOT_TOKEN }, body: JSON.stringify(payload) });
+  const j = await r.json().catch(() => ({}));
+  log('site answered', r.status, JSON.stringify(j));
+  if (!r.ok) process.exit(1);
+}
+main().catch(e => { console.error(e); process.exit(1); });
