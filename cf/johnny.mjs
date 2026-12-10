@@ -139,7 +139,7 @@ export function weeklyMsgs(docs, today) {
     if (wk.a) L.push(`✅ ${wk.a} ${wk.a === 1 ? 'לקוח הגיע' : 'לקוחות הגיעו'} לפגישה`);
     if (wk.c) L.push(`❌ ${wk.c} ${wk.c === 1 ? 'פגישה בוטלה' : 'פגישות בוטלו'}`);
     L.push(`🏆 מקום ${rank} בצוות`);
-    L.push('', '*מה עושים בשבוע הבא:*', ...steps(docs, r, today, wk, { lowMeet: perDay < 2, lowMeetTxt: `השבוע ${G('קבעת', 'קבעת')} בערך ${perDay < 1 ? 'פחות מפגישה אחת' : Math.round(perDay) === 1 ? 'פגישה אחת' : Math.round(perDay) + ' פגישות'} ביום – צריך יותר!`, lowTasks: s.n && tpd < teamTpd * 0.8 && !usesToChat(docs, r.id, ws, today) }));
+    L.push('', '*מה עושים בשבוע הבא:*', ...steps(docs, r, today, wk, { lowMeet: perDay < 2, lowMeetTxt: `השבוע ${G('קבעת', 'קבעת')} ${perDay < 1 ? 'פחות מפגישה אחת' : 'בערך פגישה אחת'} ביום – צריך יותר!`, lowTasks: s.n && tpd < teamTpd * 0.8 && !usesToChat(docs, r.id, ws, today) }));
     const F = forecastNums(docs, r.id, today);
     if (F) L.push('', `🚀 אם ${G('תעשה', 'תעשי')} את זה – ${G('תגיע', 'תגיעי')} החודש לבערך ${F.f2} הגעות במקום ${F.f}.`);
     L.push('', 'שבוע טוב! 💪');
