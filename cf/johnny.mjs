@@ -61,9 +61,9 @@ function weekCal(docs, id, from, to) {
   return out;
 }
 function sumAct(docs, id, from, to) {
-  let t = 0, m = 0, a = 0, n = 0;
-  for (let d = from; d <= to; d = addD(d, 1)) { const e = docs['days/' + d]?.entries?.[id]; if (!e || (v(e, 'tasks') == null && v(e, 'meetings') == null)) continue; n++; t += v(e, 'tasks') || 0; m += v(e, 'meetings') || 0; a += v(e, 'arrivals') || 0; }
-  return { t, m, a, n };
+  let t = 0, m = 0, a = 0, n = 0, l = null;
+  for (let d = from; d <= to; d = addD(d, 1)) { const e = docs['days/' + d]?.entries?.[id]; if (v(e, 'leads') != null) l = (l || 0) + v(e, 'leads'); if (!e || (v(e, 'tasks') == null && v(e, 'meetings') == null)) continue; n++; t += v(e, 'tasks') || 0; m += v(e, 'meetings') || 0; a += v(e, 'arrivals') || 0; }
+  return { t, m, a, n, l };
 }
 function potential(docs, id, name, rep, today, wk) {
   const G = g(name, rep), R = arrivalRate(docs, id, today), L = [];
@@ -116,7 +116,9 @@ function steps(docs, rep, today, wk, opts) {
 const was = (cur, prev, label) => prev == null ? '' : ` (${label}: ${prev}${cur > prev ? ' ⬆️' : cur < prev ? ' ⬇️' : ''})`;
 function headLines(G, o, p, label) {
   p = p || {};
-  const L = [`📅 ${G('קבעת', 'קבעת')} ${o.m} ${o.m === 1 ? 'פגישה' : 'פגישות'}${was(o.m, p.m, label)}`];
+  const L = [];
+  if (o.l != null) L.push(`🆕 ${G('קיבלת', 'קיבלת')} ${o.l} ${o.l === 1 ? 'ליד חדש' : 'לידים חדשים'}${was(o.l, p.l, label)}`);
+  L.push(`📅 ${G('קבעת', 'קבעת')} ${o.m} ${o.m === 1 ? 'פגישה' : 'פגישות'}${was(o.m, p.m, label)}`);
   if (o.t != null) L.push(`📞 ${G('עשית', 'עשית')} ${o.t} משימות${o.tpd != null ? `, בערך ${Math.round(o.tpd)} ביום` : ''}${was(o.t, p.t, label)}`);
   L.push(`✅ ${o.a} ${o.a === 1 ? 'לקוח הגיע' : 'לקוחות הגיעו'} לפגישה${was(o.a, p.a, label)}`);
   L.push(`❌ ${o.c} ${o.c === 1 ? 'פגישה בוטלה' : 'פגישות בוטלו'}${was(o.c, p.c, label)}`);
@@ -146,7 +148,7 @@ export function dailyMsgs(docs, d) {
     let pd = addD(d, -1); for (let i = 0; i < 6 && (dow(pd) > 4 || !docs['days/' + pd]); i++) pd = addD(pd, -1);
     const pday = docs['days/' + pd] || {}, pe = pday.entries?.[rep.id], pcal = (pday.cal || []).filter(x => x.rep === rep.id);
     const a = cal.filter(x => x.arr === 1).length, c = cal.filter(x => x.canc).length, pa = pcal.filter(x => x.arr === 1).length, pc = pcal.filter(x => x.canc).length;
-    const L = [`היי ${first(rep.name)} 👋 ככה היה היום:`, ...headLines(G, { m, t, a, c, pct: pct(a, c) }, { m: v(pe, 'meetings') ?? 0, t: v(pe, 'tasks'), a: pa, c: pc, pct: pct(pa, pc) }, dow(pd) === dow(d) - 1 ? 'אתמול' : 'יום עבודה קודם'),
+    const L = [`היי ${first(rep.name)} 👋 ככה היה היום:`, ...headLines(G, { l: v(e, 'leads'), m, t, a, c, pct: pct(a, c) }, { l: v(pe, 'leads'), m: v(pe, 'meetings') ?? 0, t: v(pe, 'tasks'), a: pa, c: pc, pct: pct(pa, pc) }, dow(pd) === dow(d) - 1 ? 'אתמול' : 'יום עבודה קודם'),
       '', '*מה עושים מחר:*', '', ...st.lines, ...rocket(G, forecastNums(docs, rep.id, d), st.back, lastMonthArrivals(docs, rep.id, d)), '', 'בהצלחה מחר! 💪'];
     out.push({ id: rep.id, name: rep.name, phone: rep.phone || '', text: L.join('\n') });
   }
@@ -161,7 +163,7 @@ export function weeklyMsgs(docs, today) {
     const prank = ps.n ? 1 + rows.filter(x => x.ps.m > ps.m).length : null;
     const G = g(r.name, r), rank = 1 + rows.filter(x => x.s.m > s.m).length, perDay = s.n ? s.m / s.n : 0, tpd = s.n ? s.t / s.n : null;
     const st = steps(docs, r, today, wk, { lowMeet: perDay < 2, lowMeetTxt: `השבוע ${G('קבעת', 'קבעת')} ${perDay < 1 ? 'פחות מפגישה אחת' : 'בערך פגישה אחת'} ביום – צריך יותר!`, lowTasks: s.n && tpd < teamTpd * 0.8 && !usesToChat(docs, r.id, ws, today) });
-    const L = [`היי ${first(r.name)} 👋 ככה היה השבוע שלך:`, ...headLines(G, { m: s.m, t: s.t, tpd, a: wk.a, c: wk.c, pct: pct(wk.a, wk.c), rank }, ps.n ? { m: ps.m, t: ps.t, a: pw.a, c: pw.c, pct: pct(pw.a, pw.c), rank: prank } : {}, 'שבוע שעבר'),
+    const L = [`היי ${first(r.name)} 👋 ככה היה השבוע שלך:`, ...headLines(G, { l: s.l, m: s.m, t: s.t, tpd, a: wk.a, c: wk.c, pct: pct(wk.a, wk.c), rank }, ps.n ? { l: ps.l, m: ps.m, t: ps.t, a: pw.a, c: pw.c, pct: pct(pw.a, pw.c), rank: prank } : {}, 'שבוע שעבר'),
       '', '*מה עושים בשבוע הבא:*', '', ...st.lines, ...rocket(G, forecastNums(docs, r.id, today), st.back, lastMonthArrivals(docs, r.id, today)), '', 'שבוע טוב! 💪'];
     out.push({ id: r.id, name: r.name, phone: r.phone || '', text: L.join('\n') });
   }
