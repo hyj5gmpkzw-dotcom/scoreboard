@@ -157,11 +157,9 @@ async function readToChat() {
   try {
     const page = ctx.pages()[0] || await ctx.newPage();
     await page.goto('https://app.tochat.co.il/representatives', { waitUntil: 'domcontentloaded' });
-    for (let i = 0; i < 40; i++) {
-      if (await page.locator('text=שיחות יוצאות').first().count().catch(() => 0)) break;
-      if (await page.locator('text=התחברות למערכת').first().count().catch(() => 0)) throw new Error('ToChat needs a manual login (run tochat-login.bat)');
-      await page.waitForTimeout(1000);
-    }
+    let ok = false;
+    for (let i = 0; i < 45 && !ok; i++) { ok = !!(await page.locator('text=שיחות יוצאות').first().count().catch(() => 0)); if (!ok) await page.waitForTimeout(1000); }
+    if (!ok) { await shot(page, 'tochat'); throw new Error(/login|signin|auth/i.test(page.url()) ? 'ToChat needs a manual login (run tochat-login.bat)' : 'ToChat page did not load: ' + page.url()); }
     await page.waitForTimeout(2500);
     const R = await page.evaluate(() => [...document.querySelectorAll('tr')].map(tr => [...tr.children].map(td => (td.innerText || '').replace(/\s+/g, ' ').trim())));
     const hi = R.findIndex(r => r.some(c => /שם/.test(c)) && r.some(c => /שיחות יוצאות/.test(c)));
