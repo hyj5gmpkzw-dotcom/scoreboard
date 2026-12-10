@@ -603,13 +603,15 @@ function meetView(){
 
 
 /* ================= end-of-day summary (per rep + manager) ================= */
-const EOD=()=>({minH:+(S.cfg.eodMinHours??7),brk:+(S.cfg.eodBreak??45),gap:15});
+const EOD=()=>({minH:+(S.cfg.eodMinHours??7),brk:+(S.cfg.eodBreak??45),gap:15,start:S.cfg.eodStart||'10:15'});
 const isWorkDay=(d,id)=>{const wd=S.reps[id]?.workdays;return wd&&wd.length?wd.includes(dow(d)):dow(d)<=4};
 function idleMin(d,id){
- const day=S.days[d],pu=(day?.pulse?.[id]||[]).slice().sort((a,b)=>a[0]-b[0]),lg=day?.login?.[id];if(pu.length<2)return null;
- const endT=hm2m(lg?.last)??pu[pu.length-1][0];let lastRise=hm2m(lg?.first)??pu[0][0],tot=0;
- for(let i=1;i<pu.length;i++){if(pu[i][0]>endT)break;if(pu[i][1]>pu[i-1][1]){const g=pu[i][0]-lastRise;if(g>=EOD().gap)tot+=g;lastRise=pu[i][0]}}
- const tail=endT-lastRise;if(tail>=EOD().gap)tot+=tail;return tot;
+ // Only from the robot's own samples: a stretch of samples (each ≤10 min apart) with no new task, lasting 15+ min, counts as a break.
+ const day=S.days[d],pu=(day?.pulse?.[id]||[]).slice().sort((a,b)=>a[0]-b[0]),lg=day?.login?.[id];if(pu.length<3)return null;
+ const endT=hm2m(lg?.last)??pu[pu.length-1][0];let run=0,tot=0;
+ const flush=()=>{if(run>=EOD().gap)tot+=run;run=0};
+ for(let i=1;i<pu.length;i++){if(pu[i][0]>endT+5)break;const dt=pu[i][0]-pu[i-1][0];if(dt>10){flush();continue}if(pu[i][1]>pu[i-1][1])flush();else run+=dt}
+ flush();return tot;
 }
 function eodStats(d,id){
  const day=S.days[d]||{},e=day.entries?.[id],lg=day.login?.[id];
@@ -630,13 +632,13 @@ function eodTips(st,tm){
  if(st.t>=40&&tm.mPer100&&st.m!=null&&st.m/st.t*100<tm.mPer100*0.6)tips.push('הרבה שיחות ומעט תיאומים – כדאי לחזק את שלב ההצעה לפגישה ולהקשיב להקלטות.');
  if(st.work!=null&&st.work<P.minH*60)tips.push(`עבדת היום ${m2hm(st.work)} שעות – פחות מ־${P.minH} שעות.`);
  if(st.idle!=null&&st.idle>=P.brk)tips.push(`היו היום כ־${st.idle} דקות בלי פעילות במערכת – יותר מדי הפסקות.`);
- if(st.first&&hm2m(st.first)>9*60+15)tips.push(`התחלת לעבוד ב־${st.first} – כדאי להתחיל מוקדם יותר.`);
+ if(st.first&&hm2m(st.first)>hm2m(P.start))tips.push(`התחלת לעבוד ב־${st.first} – כדאי להתחיל מוקדם יותר.`);
  return{tips,good};
 }
 function eodMsg(d,id,tm){
  const st=eodStats(d,id),{tips,good}=eodTips(st,tm),first=(S.reps[id]?.name||'').split(' ')[0];
  const L=[`היי ${first} 👋 סיכום היום (${heShort(d)}):`,
-  `📞 משימות: ${st.t??'—'}${st.calls!=null?` (מתוכן ${st.calls} שיחות בחייגן)`:''}`,
+  `📞 משימות: ${st.t??'—'}${st.calls!=null?` · שיחות בחייגן: ${st.calls}`:''}`,
   `📅 תיאומים: ${st.m??'—'} · הגעות: ${st.a??'—'}`,
   `⏱ שעות עבודה: ${m2hm(st.work)}${st.first?` (${st.first}–${st.last||'?'})`:''}${st.idle!=null?` · זמן ללא פעילות: ${st.idle} דק׳`:''}`];
  if(st.wkF!=null||st.moF!=null)L.push('',`📈 אם תמשיך בקצב הזה${st.wkF!=null?` – תסיים את השבוע עם כ־${st.wkF} תיאומים`:''}${st.moF!=null?`${st.wkF!=null?', ו':' – '}את החודש עם כ־${st.moF} הגעות`:''}.`);
