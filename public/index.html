@@ -620,7 +620,10 @@ function eodStats(d,id){
  const wk=sumR(weekStart(d),d,'meetings'),wEnd=addDays(weekStart(d),6),wRem=dateRange(addDays(d,1),wEnd).filter(x=>isWorkDay(x,id)).length;
  const mo=sumR(monthStart(d),d,'arrivals'),moM=sumR(monthStart(d),d,'meetings'),mRem=dateRange(addDays(d,1),monthEnd(d)).filter(x=>isWorkDay(x,id)).length;
  const wkF=wk.n?Math.round(wk.s+wk.s/wk.n*wRem):null,moF=mo.n?Math.round(mo.s+mo.s/mo.n*mRem):null;
- return{t,m,a,calls,work,idle,first:lg?.first||'',last:lg?.last||'',wk,wRem,wkF,mo,moM,mRem,moF,tm:S.reps[id]?.targetMeetings,ta:S.reps[id]?.targetArrivals};
+ const canc=dateRange(weekStart(d),d).reduce((n,x)=>n+calList(S.days[x]).filter(c=>c.rep===id&&c.canc).length,0);
+ const show=moM.s>=3?mo.s/moM.s:null,recover=show!=null&&canc?Math.round(canc*show*10)/10:null;
+ const hist=dateRange(addDays(d,-35),addDays(d,-1)).map(x=>S.days[x]?.entries?.[id]).filter(ee=>hasWork(ee)&&v(ee,'meetings')!=null).map(ee=>v(ee,'meetings')),avgM=hist.length>=3?hist.reduce((a,b)=>a+b,0)/hist.length:null;
+ return{canc,show,recover,avgM,t,m,a,calls,work,idle,first:lg?.first||'',last:lg?.last||'',wk,wRem,wkF,mo,moM,mRem,moF,tm:S.reps[id]?.targetMeetings,ta:S.reps[id]?.targetArrivals};
 }
 function eodTeam(d){const ids=Object.keys(S.days[d]?.entries||{}).filter(id=>S.reps[id]?.active!==false&&hasWork(S.days[d].entries[id]));const L=ids.map(id=>[id,eodStats(d,id)]);const avg=f=>{const x=L.map(r=>r[1][f]).filter(n=>n!=null);return x.length?x.reduce((a,b)=>a+b,0)/x.length:null};return{ids,L,tAvg:avg('t'),mAvg:avg('m'),mPer100:(()=>{const T=L.reduce((s,r)=>s+(r[1].t||0),0),M=L.reduce((s,r)=>s+(r[1].m||0),0);return T?M/T*100:null})()}}
 function eodTips(st,tm){
@@ -630,6 +633,8 @@ function eodTips(st,tm){
  else if(st.m!=null&&tm.mAvg&&st.m>=tm.mAvg*1.2)good.push(`תיאומים מעל ממוצע הצוות (${st.m} מול ${fx(tm.mAvg)})`);
  if(tm.tAvg&&st.t!=null&&st.t<tm.tAvg*0.7)tips.push(`להוציא יותר שיחות: היום ${st.t} משימות, ממוצע הצוות ${Math.round(tm.tAvg)}.`);
  if(st.t>=40&&tm.mPer100&&st.m!=null&&st.m/st.t*100<tm.mPer100*0.6)tips.push('הרבה שיחות ומעט תיאומים – כדאי לחזק את שלב ההצעה לפגישה ולהקשיב להקלטות.');
+ if(st.canc>=3)tips.push(`לשבת על ${st.canc} הפגישות שבוטלו השבוע ולתאם אותן מחדש – זה הכסף הכי קרוב.`);
+ if(st.avgM!=null&&st.m!=null&&st.m>=Math.max(2,st.avgM*2))good.push(`${st.m} תיאומים היום – פי ${fx(st.m/Math.max(st.avgM,0.5))} מהממוצע שלך`);
  if(st.work!=null&&st.work<P.minH*60)tips.push(`עבדת היום ${m2hm(st.work)} שעות – פחות מ־${P.minH} שעות.`);
  if(st.idle!=null&&st.idle>=P.brk)tips.push(`היו היום כ־${st.idle} דקות בלי פעילות במערכת – יותר מדי הפסקות.`);
  if(st.first&&hm2m(st.first)>hm2m(P.start))tips.push(`התחלת לעבוד ב־${st.first} – כדאי להתחיל מוקדם יותר.`);
@@ -643,6 +648,7 @@ function eodMsg(d,id,tm){
   `⏱ שעות עבודה: ${m2hm(st.work)}${st.first?` (${st.first}–${st.last||'?'})`:''}${st.idle!=null?` · זמן ללא פעילות: ${st.idle} דק׳`:''}`];
  if(st.wkF!=null||st.moF!=null)L.push('',`📈 אם תמשיך בקצב הזה${st.wkF!=null?` – תסיים את השבוע עם כ־${st.wkF} תיאומים`:''}${st.moF!=null?`${st.wkF!=null?', ו':' – '}את החודש עם כ־${st.moF} הגעות`:''}.`);
  if(st.tm&&st.wRem){const need=st.tm*(st.wk.n+st.wRem)-st.wk.s;if(need>0)L.push(`🎯 כדי לעמוד ביעד השבועי צריך עוד ${fx(need)} תיאומים – ${fx(need/st.wRem)} ביום.`)}
+ if(st.canc)L.push(`🔁 השבוע בוטלו לך ${st.canc} פגישות.${st.recover!=null&&st.recover>=0.5?` לפי יחס ההגעה שלך (${Math.round(st.show*100)}%), תיאום מחדש שלהן שווה עוד כ־${fx(st.recover)} הגעות – אל תפספס אותן!`:' כדאי לחזור אליהן ולתאם מחדש.'}`);
  if(good.length)L.push('',`👏 ${good.join(' · ')}`);
  L.push('',tips.length?'💡 לשיפור מחר:':'💪 יום טוב – להמשיך באותו קצב!',...tips.map(x=>'• '+x),'','בהצלחה מחר!');
  return{text:L.join('\n'),st,tips};
@@ -654,18 +660,32 @@ function eodMgr(d,tm){
  rows.forEach(([id,st])=>{const {tips}=eodTips(st,tm);L.push(`${tips.length?'⚠️':'✅'} ${S.reps[id]?.name}: ${st.m??0} תיאומים · ${st.t??0} משימות · ${m2hm(st.work)} ש׳${st.idle!=null?` · ${st.idle} דק׳ בלי פעילות`:''}${st.wkF!=null?` · צפי שבוע ${st.wkF}`:''}`);tips.forEach(x=>L.push('   – '+x))});
  return L.join('\n');
 }
+function eodGroup(d,tm){
+ const rows=tm.L.map(([id,st])=>({id,st,name:S.reps[id]?.name||'',first:(S.reps[id]?.name||'').split(' ')[0],k:(st.m||0)*3+(st.a||0)*10+(st.t||0)*0.1})).sort((a,b)=>b.k-a.k);
+ if(!rows.length)return'';const T=f=>rows.reduce((s,r)=>s+(r.st[f]||0),0),top=rows[0];
+ const prev=(()=>{let x=addDays(d,-1);for(let i=0;i<6&&!Object.keys(S.days[x]?.entries||{}).length;i++)x=addDays(x,-1);const r=board(x).filter(q=>q.st==='worked');return r[0]?.id})();
+ const L=[`🏆 סיכום יום – ${heDate(d)}`,`הצוות: ${T('m')} תיאומים · ${T('a')} הגעות · ${T('t')} משימות`,''];
+ const repeat=prev===top.id,day=+d.slice(8);
+ if(!repeat||day%2===0)L.push(`🥇 ${repeat?`${top.first} שוב בצמרת – כל הכבוד על העקביות!`:`מצטיין היום: ${top.first}!`} ${top.st.m||0} תיאומים${top.st.a?` ו־${top.st.a} הגעות`:''}${top.st.t?` מתוך ${top.st.t} משימות`:''}.`);
+ rows.filter(r=>r.id!==top.id&&r.st.avgM!=null&&r.st.m>=Math.max(2,r.st.avgM*2)).forEach(r=>L.push(`🚀 הפתעת היום: ${r.first} הביא ${r.st.m} תיאומים – הרבה מעל הרגיל. אלופים!`));
+ const hi=rows.filter(r=>r.id!==top.id&&(r.st.a||0)>=2);if(hi.length)L.push(`👏 הגעות: ${hi.map(r=>`${r.first} (${r.st.a})`).join(', ')}`);
+ const canc=rows.reduce((s,r)=>s+(r.st.canc||0),0);if(canc)L.push('',`🔁 השבוע יש ${canc} פגישות שבוטלו – כל אחד שיחזור לשלו מחר בבוקר. אלה ההגעות הכי קלות שיש.`);
+ L.push('','מחר ממשיכים – כל אחד מקבל סיכום אישי בפרטי. 💪');return L.join('\n');
+}
 function eodView(){
  const d=S.view.eodd||ilDate(),day=S.days[d],tm=eodTeam(d),P=EOD();
  const still=d===ilDate()?tm.ids.filter(id=>{const p=pace(d,id);return p&&p.k!=='off'&&p.k!=='none'}):[];
  const status=day?.eod?`<div class="card ok">כל המתאמים התנתקו ב־${esc(day.eod.at)} – הסיכום מוכן לשליחה.</div>`:still.length?`<div class="card alert">עדיין עובדים: ${still.map(id=>esc(S.reps[id]?.name)).join(', ')}. הסיכום יסומן כמוכן כשכולם יתנתקו.</div>`:'';
  if(!tm.ids.length)return`<div class="card"><h2>סיכום יומי</h2><input type="date" value="${d}" data-act-change="eodd"><p class="mut">אין נתוני עבודה ל־${esc(heDate(d))}.</p></div>`;
  const mgr=eodMgr(d,tm),mph=S.cfg.mgrPhone||'';
- S.eodMsgs={mgr};
+ const grp=eodGroup(d,tm);S.eodMsgs={mgr,grp};
  const cards=tm.L.sort((a,b)=>S.reps[a[0]].name.localeCompare(S.reps[b[0]].name,'he')).map(([id])=>{const M=eodMsg(d,id,tm);S.eodMsgs[id]=M.text;const ph=S.reps[id]?.phone;
   return`<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(S.reps[id].name)}</h3><span class="chip ${M.tips.length?'warn':''}">${M.tips.length?M.tips.length+' נקודות לשיפור':'יום טוב'}</span></div>
   <pre style="white-space:pre-wrap;font-family:inherit;direction:rtl;margin:8px 0">${esc(M.text)}</pre>
   <div class="row">${waNum(ph)?`<a class="btn sm pri" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="${waLink(ph,M.text)}">שלח בוואטסאפ</a>`:'<span class="small neg">אין טלפון למתאם (הגדרות ← נציגים)</span>'}<button class="btn sm" data-act="eodCopy" data-id="${id}">העתק</button></div></div>`}).join('');
  return`<div class="card"><h2 style="margin-top:0">סיכום יומי</h2><div class="row"><input type="date" value="${d}" data-act-change="eodd"><span class="small mut">ייעול: פחות מ־${P.minH} שעות עבודה, או ${P.brk}+ דקות בלי פעילות, מסומנים כנקודה לשיפור. תחזית = הקצב הממוצע השבוע/החודש כפול ימי העבודה שנותרו.</span></div></div>${status}
+ <div class="card"><h3 style="margin-top:0">הודעה לקבוצת החברה</h3><pre style="white-space:pre-wrap;font-family:inherit;direction:rtl">${esc(grp)}</pre>
+ <div class="row"><a class="btn sm pri" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(grp)}">שלח לקבוצה בוואטסאפ</a><button class="btn sm" data-act="pngTeam" data-k="day" data-d="${d}">📷 צילום סיכום היום</button><button class="btn sm" data-act="eodCopy" data-id="grp">העתק</button></div></div>
  <div class="card"><h3 style="margin-top:0">סיכום למנהל</h3><pre style="white-space:pre-wrap;font-family:inherit;direction:rtl">${esc(mgr)}</pre>
  <div class="row">${waNum(mph)?`<a class="btn sm pri" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="${waLink(mph,mgr)}">שלח לי בוואטסאפ</a>`:''}<button class="btn sm" data-act="eodCopy" data-id="mgr">העתק</button><label class="small">הטלפון שלי <input type="tel" inputmode="tel" value="${esc(mph)}" data-act-change="mgrPhone" placeholder="05X-XXXXXXX" style="width:10em"></label></div></div>${cards}`;
 }

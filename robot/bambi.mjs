@@ -155,6 +155,10 @@ async function readToChat() {
   if (!dir || !fs.existsSync(dir)) return null;
   const ctx = await chromium.launchPersistentContext(dir, { headless: !process.env.HEADED, locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   try {
+    // Chromium drops session cookies when the profile closes; ToChat keeps its login in one, so save and restore them.
+    const ck = dir + '-cookies.json';
+    try { if (fs.existsSync(ck)) await ctx.addCookies(JSON.parse(fs.readFileSync(ck, 'utf8'))); } catch {}
+    const saveCk = async () => { try { fs.writeFileSync(ck, JSON.stringify(await ctx.cookies())); } catch {} };
     const page = ctx.pages()[0] || await ctx.newPage();
     await page.goto('https://app.tochat.co.il/representatives', { waitUntil: 'domcontentloaded' });
     let ok = false;
@@ -170,6 +174,7 @@ async function readToChat() {
       name: clean(r[iName]), status: clean([r[col(/חייגן/)], r[col(/סטטוס/)]].filter(Boolean).join(' ')),
       calls: n(r[iCalls]), handled: n(r[iHand]), closings: n(r[iClose])
     }));
+    await saveCk();
     log('tochat rows', out.length);
     return out;
   } finally { await ctx.close(); }
