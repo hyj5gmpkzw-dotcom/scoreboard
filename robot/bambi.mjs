@@ -241,6 +241,42 @@ async function readCalRange(page) {
   return { from, to, items };
 }
 
+// ---- Backfill: new leads per rep for past days (LEADS_BACKFILL=YYYY-MM-DD:YYYY-MM-DD). Sets the report's own date range.
+async function readLeadsDay(page, d) {
+  await page.goto(BASE + '/MBeat/Pages/CallCenter/RepresentativesActivityReport/', { waitUntil: 'domcontentloaded' });
+  const grid = async () => page.evaluate(() => { const g = window.jQuery && jQuery(".k-grid[bound-id='AgentActRep']").data('kendoGrid'); return g ? g.dataSource.data().toJSON() : null; }).catch(() => null);
+  for (let i = 0; i < 30 && !(await grid()); i++) await page.waitForTimeout(1000);
+  await page.locator('i.fa-filter, [class*="filter"]').filter({ visible: true }).first().click().catch(() => {});
+  await page.waitForTimeout(1500);
+  const [y, m, dd] = d.split('-').map(Number);
+  const set = await page.evaluate(([y, m, dd]) => {
+    const pk = [...document.querySelectorAll('[data-role=datepicker],[data-role=datetimepicker]')].map(e => jQuery(e).data('kendoDatePicker') || jQuery(e).data('kendoDateTimePicker')).filter(Boolean);
+    if (pk.length < 2) return pk.length;
+    const from = new Date(y, m - 1, dd, 0, 0, 0), to = new Date(y, m - 1, dd, 23, 59, 0);
+    pk[0].value(from); pk[0].trigger('change'); pk[1].value(to); pk[1].trigger('change');
+    return pk.length;
+  }, [y, m, dd]);
+  if (set < 2) throw new Error('date pickers not found (' + set + ')');
+  await page.getByText('בצע', { exact: true }).filter({ visible: true }).first().click();
+  await page.waitForTimeout(5000);
+  const txt = await page.locator('body').innerText().catch(() => '');
+  const want = `${String(dd).padStart(2, '0')}.${String(m).padStart(2, '0')}.${String(y).slice(2)}`;
+  if (!txt.includes(want)) { await shot(page, 'leads-' + d); throw new Error('report not on ' + want); }
+  const data = await grid();
+  return (data || []).filter(r => r.AgentName).map(r => ({ name: clean(r.AgentName), leads: r.ReceivedLeads ?? 0 }));
+}
+async function backfillLeads(page, spec) {
+  const [a, b] = spec.split(':');
+  for (let d = a; d <= b; d = addD(d, 1)) {
+    if (new Date(d + 'T12:00:00Z').getUTCDay() > 4) continue;
+    try {
+      const L = await readLeadsDay(page, d);
+      const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/ingest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-robot': process.env.ROBOT_TOKEN }, body: JSON.stringify({ date: d, time: '23:00', activity: L }) });
+      log('backfill', d, L.length, 'reps,', L.reduce((s, x) => s + (x.leads || 0), 0), 'leads ->', r.status);
+    } catch (e) { log('backfill FAILED', d, e.message); }
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   const ctx = await browser.newContext({ locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(fs.existsSync(STATE) ? { storageState: STATE } : {}) });
@@ -249,6 +285,7 @@ async function main() {
   try {
     await ensureLogin(page);
     await ctx.storageState({ path: STATE });
+    if (process.env.LEADS_BACKFILL) { await backfillLeads(page, process.env.LEADS_BACKFILL); return; }
     for (const [k, fn] of [['activity', readActivity], ['login', readLogins], ['cal', readCalendar], ['calRange', readCalRange]]) {
       try { payload[k] = await fn(page); } catch (e) { log('FAILED', k, e.message); await shot(page, k); }
     }
