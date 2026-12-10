@@ -73,6 +73,19 @@ function potential(docs, id, name, rep, today, wk) {
   L.push(`📈 יחס ההגעה ${R.own ? 'שלך' : 'בצוות'} הוא ${Math.round(R.r * 100)}%. אם ${G('תתאם', 'תתאמי')} מחדש את כל הביטולים, לפי היחס הזה ${Math.max(1, Math.round(exp)) > 1 ? `צפויות לך עוד כ־${Math.round(exp)} הגעות` : 'צפויה לך לפחות עוד הגעה אחת'}. ${G('שים', 'שימי')} לב לא לפספס ${wk.c > 1 ? 'אותן' : 'אותה'}!`);
   return L;
 }
+// month-end arrival forecast: arrivals so far this month (calendar ✅) projected over the remaining Sun–Thu work days
+const MONTHS = ['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'];
+function monthForecast(docs, id, today, G) {
+  const ms = today.slice(0, 8) + '01', me = addD(new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7), 1)).toISOString().slice(0, 10), -1);
+  let a = 0, done = 0, left = 0;
+  for (let d = ms; d <= me; d = addD(d, 1)) {
+    if (dow(d) > 4) continue;
+    if (d <= today) { done++; for (const m of docs['days/' + d]?.cal || []) if (m.rep === id && m.arr === 1) a++; } else left++;
+  }
+  if (!done) return [];
+  const rest = a / done * left, f = Math.round(a + rest), f2 = Math.round(a + rest * 1.2), mn = MONTHS[+today.slice(5, 7) - 1];
+  return [`📆 תחזית ל${mn}: עד היום ${a} הגעות. בקצב הנוכחי ${G('תסיים', 'תסיימי')} את החודש עם כ־${f} הגעות. אם ${G('תעלה', 'תעלי')} את קצב התיאומים ב־20% – ${G('אתה צפוי', 'את צפויה')} להגיע לכ־${Math.max(f2, f + (rest > 0 ? 1 : 0))} הגעות החודש 🚀`];
+}
 function usesToChat(docs, id, from, to) { for (let d = from; d <= to; d = addD(d, 1)) if (docs['days/' + d]?.tc?.[id]?.calls) return true; return false; }
 const activeReps = docs => Object.entries(docs).filter(([k, x]) => k.startsWith('reps/') && x.active !== false).map(([k, x]) => ({ id: k.slice(5), ...x }));
 
@@ -86,6 +99,7 @@ export function dailyMsgs(docs, d) {
     const L = [`היי ${first(rep.name)} 👋 סיכום ${heDay(d)}:`, `📞 משימות: ${t ?? 0}`, `📅 תיאומים חדשים: ${m ?? 0}`, `✅ הגעות: ${a ?? 0}`];
     L.push((m ?? 0) >= 2 ? `🎯 ${m} תיאומים היום – בתוך היעד של 2–4 ביום 👍` : `🎯 היעד הוא לפחות 2–4 תיאומים ביום – היום ${m ?? 0}. מחר ${G('אתה חייב', 'את חייבת')} להגיע ליעד!`);
     if (cal.length) L.push(`🗓 ביומן היום: ${cal.length} פגישות – ${cal.filter(x => x.arr === 1).length} הגיעו, ${cal.filter(x => x.canc).length} בוטלו${cal.filter(x => !x.canc && x.arr !== 1).length ? `, ${cal.filter(x => !x.canc && x.arr !== 1).length} לא עודכנו` : ''}`);
+    L.push(...monthForecast(docs, rep.id, d, G));
     L.push(...potential(docs, rep.id, rep.name, rep, d, wk));
     L.push('', `בהצלחה מחר! 💪`);
     out.push({ id: rep.id, name: rep.name, phone: rep.phone || '', text: L.join('\n') });
@@ -107,6 +121,7 @@ export function weeklyMsgs(docs, today) {
     L.push(`📊 ממוצע תיאומים: ${String(Math.round(avgM * 10) / 10)} ביום – ${avgM >= 2 ? `${G('אתה', 'את')} בטווח, היעד הוא 2–4 תיאומים ביום 👍` : `נמוך! ${G('אתה חייב', 'את חייבת')} להגיע לפחות ל־2–4 תיאומים ביום`}`);
     if (s.n && tpd < teamTpd * 0.8 && !usesToChat(docs, r.id, ws, today)) L.push(`☎️ קצב המשימות היומי שלך נמוך (כ־${Math.round(tpd)} ביום). ${G('תבקש', 'תבקשי')} מבן ראובני או מעידו לחבר ${G('אותך', 'אותך')} למערכת השיחות האוטומטית של ToChat – היא תפגיש ${G('אותך', 'אותך')} עם הרבה יותר שיחות בכל יום.`);
     if (r.targetMeetings) L.push(`🎯 יעד שבועי: ${r.targetMeetings * 5} תיאומים – ${G('עשית', 'עשית')} ${s.m} (${Math.round(s.m / (r.targetMeetings * 5) * 100)}%)`);
+    L.push(...monthForecast(docs, r.id, today, G));
     L.push(...potential(docs, r.id, r.name, r, today, wk));
     L.push('', 'שבוע טוב ובהצלחה! 💪');
     out.push({ id: r.id, name: r.name, phone: r.phone || '', text: L.join('\n') });
