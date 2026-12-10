@@ -29,25 +29,32 @@ async function frameWith(page, text, timeout = 30000) {
 
 async function ensureLogin(page) {
   await page.goto(BASE + '/MBeat/POld/main/Today.php', { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(2000);
-  if (!/identity\.bmby\.com/.test(page.url())) { log('session ok'); return; }
+  // Bambi redirects to the login page client-side, so wait until we know where we landed.
+  for (let i = 0; i < 30; i++) {
+    if (/identity\.bmby\.com/.test(page.url())) break;
+    if (await page.locator('text=דוח פעילות נציגים').first().count().catch(() => 0)) { log('session ok'); return; }
+    await page.waitForTimeout(1000);
+  }
+  if (!/identity\.bmby\.com/.test(page.url())) { await shot(page, 'start'); throw new Error('Bambi did not load (no menu and no login page)'); }
   log('logging in');
   if (!process.env.BAMBI_USER || !process.env.BAMBI_PASS) throw new Error('missing BAMBI_USER / BAMBI_PASS');
   await page.getByLabel('שם משתמש').fill(process.env.BAMBI_USER.trim());
   await page.getByLabel('סיסמא').fill(process.env.BAMBI_PASS.trim());
   await page.getByRole('button', { name: 'התחברות' }).click();
   await page.waitForURL(/mbeat\.bmby\.com/, { timeout: 45000 }).catch(() => {});
+  await page.locator('text=דוח פעילות נציגים').first().waitFor({ timeout: 30000 }).catch(() => {});
   if (/identity\.bmby\.com/.test(page.url())) { await shot(page, 'login-failed'); throw new Error('login did not go through (wrong details or a verification step)'); }
   log('logged in');
 }
 
 // "All users" picker used on the old report pages.
-async function pickAllUsers(f) {
-  // open the picker: the text box right before the hidden list that holds "אישור"
-  await f.locator('xpath=(//a[normalize-space()="אישור"])[1]/preceding::input[@type="text"][1]').click();
-  const all = f.locator('xpath=(//td[normalize-space()="הכל"])[1]//input[@type="checkbox"]');
+async function pickAllUsers(f, label) {
+  // the users picker sits in the cell labelled e.g. "משתמשים:" / "נציג:"
+  const cell = `(//td[contains(., "${label}")][not(.//td[contains(., "${label}")])])[1]`;
+  await f.locator(`xpath=${cell}//input[@type="text"]`).first().click();
+  const all = f.locator(`xpath=(${cell}//td[.//input[@type="checkbox"] and not(.//td) and contains(., "הכל")])[1]//input[@type="checkbox"]`);
   if (!(await all.isChecked().catch(() => false))) await all.check({ force: true });
-  await f.locator('xpath=(//a[normalize-space()="אישור"])[1]').click();
+  await f.locator(`xpath=(${cell}//a[normalize-space()="אישור"])[1]`).click();
   await f.waitForTimeout(800);
 }
 
@@ -59,9 +66,9 @@ async function rows(f) {
 async function readActivity(page) {
   await page.goto(BASE + '/MBeat/POld/reports/ActivityReportGeneric.php', { waitUntil: 'domcontentloaded' });
   let f = await frameWith(page, 'תקופת הצגה');
-  await f.locator('xpath=//td[normalize-space()="פעילות"]/preceding-sibling::td//input[@type="radio"] | //tr[normalize-space()="פעילות"]//input[@type="radio"]').first().check({ force: true }).catch(() => {});
+  await f.locator('xpath=//tr[not(.//tr) and contains(., "פעילות") and not(contains(., "כניסת"))]//input[@type="radio"]').first().check({ force: true }).catch(() => {});
   await f.locator('select').first().selectOption({ label: 'היום' }).catch(() => {});
-  await pickAllUsers(f);
+  await pickAllUsers(f, 'משתמשים:');
   await f.getByRole('button', { name: 'בצע' }).click();
   await page.waitForTimeout(4000);
   f = await frameWith(page, 'משימות שבוצעו');
@@ -89,9 +96,9 @@ async function readActivity(page) {
 async function readLogins(page) {
   await page.goto(BASE + '/MBeat/POld/reports/ActivityReportGeneric.php', { waitUntil: 'domcontentloaded' });
   let f = await frameWith(page, 'תקופת הצגה');
-  await f.locator('xpath=//td[normalize-space()="כניסת משתמשים"]/preceding-sibling::td//input[@type="radio"]').first().check({ force: true });
+  await f.locator('xpath=//tr[not(.//tr) and contains(., "כניסת משתמשים")]//input[@type="radio"]').first().check({ force: true });
   await f.locator('select').first().selectOption({ label: 'היום' }).catch(() => {});
-  await pickAllUsers(f);
+  await pickAllUsers(f, 'משתמשים:');
   await f.getByRole('button', { name: 'בצע' }).click();
   await page.waitForTimeout(4000);
   f = await frameWith(page, 'שעת הכניסה הראשונה');
@@ -121,7 +128,7 @@ async function readCalendar(page) {
   };
   await sel('תצוגה:', 'יומי');
   await sel('פעילות:', 'פגישה');
-  await pickAllUsers(f); await page.waitForTimeout(3000); f = await frameWith(page, 'תצוגה');
+  await pickAllUsers(f, 'נציג:'); await page.waitForTimeout(3000); f = await frameWith(page, 'תצוגה');
   const read = async () => {
     const R = await rows(f);
     return R.filter(r => r.length >= 7 && /^\d{1,2}:\d{2}/.test(r[2] || '') && /פגישה/.test(r[3] || 'פגישה'))
@@ -129,8 +136,9 @@ async function readCalendar(page) {
   };
   const key = m => [m.time, m.coord, m.client].join('|');
   const all = await read();
+  if (!all.length) { await shot(page, 'cal-empty'); try { fs.writeFileSync('robot/shots/cal-rows.json', JSON.stringify((await rows(f)).filter(r => r.join('').length < 400).slice(0, 120), null, 0)); } catch {} }
   const marks = {};
-  for (const [opt, mark] of [['בוצע', 'V'], ['לא בוצע', 'X'], ['בוטל', 'X']]) {
+  for (const [opt, mark] of [['בוצע', 'V'], ['בוטל', 'X']]) {
     await sel('סטטוס משימות:', opt);
     for (const m of await read()) marks[key(m)] = mark;
   }

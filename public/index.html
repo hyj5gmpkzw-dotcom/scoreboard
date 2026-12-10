@@ -425,9 +425,9 @@ function pace(d,id){
  if(lg&&first==null)return{k:'none',t:'לא התחבר'};
  if(last!=null&&now-last>P.off)return{k:'off',t:'מנותק'};
  if(!pu.length)return null;
- let lastUp=null;for(let i=1;i<pu.length;i++)if(pu[i][1]>pu[i-1][1])lastUp=pu[i][0];
+ let lastUp=null;for(let i=1;i<pu.length;i++)if(pu[i][1]>pu[i-1][1])lastUp=pu[i][0];if(lastUp==null&&pu.length<3&&pu[pu.length-1][1]>0)lastUp=pu[pu.length-1][0];
  const start=first??pu[0][0],win=Math.min(60,now-start),at=t=>{let v=pu[0][1];for(const x of pu)if(x[0]<=t)v=x[1];return v};
- const gained=pu[pu.length-1][1]-at(now-win),rate=win>0?gained*60/win:0;
+ const noHist=pu[0][0]>now-win+5,gained=noHist?pu[pu.length-1][1]:pu[pu.length-1][1]-at(now-win),rate=noHist?(now-start>0?gained*60/(now-start):0):(win>0?gained*60/win:0);
  const idle=lastUp==null?now-start:now-lastUp;
  if(idle<=P.idle&&(win<15||rate>=P.rate))return{k:'hot',t:'🔥 לוהט',rate};
  return{k:'slow',t:'🤕 טעון שיפור',rate,idle};
@@ -467,7 +467,7 @@ function tvView(){
  const anyInterim=rows.some(r=>r.st==='worked'&&r.sc.leadsMissing);
  const winners=(day.winners||[]).map(id=>SN[id]||repName(id,d));
  const cell=(x,cls='')=>`<div class="c num ${cls}">${x==null?'—':x}</div>`;
- const hid=S.cfg.tvHidden||[],hs=k=>hid.includes(k),TC=TVCOLS.filter(c=>!hid.includes(c[0]));
+ const hid=S.cfg.tvHidden||[],hs=k=>hid.includes(k),hasLogin=Object.keys(S.days[d]?.login||{}).length>0,TC=TVCOLS.filter(c=>!hid.includes(c[0])||(c[0]==='hours'&&hasLogin));
  const cols='minmax(2.4em,5vw) minmax(12vw,1fr) '+TC.map(c=>`minmax(2.6em,${c[3]})`).join(' ')+' minmax(3.4em,10vw)';
  const lead=closed&&winners.length?`<span>${winners.length>1?'מצטייני היום':'מצטיין היום'}:</span><strong>${esc(winners.join(' · '))}</strong>`:ld.length&&ld[0].sc.s10>0?`<span>מוביל כרגע:</span><strong>${esc(ld.map(r=>SN[r.id]).join(' · '))}</strong>`:'';
  return`<div class="tv" style="--n:${rows.length};--cols:${cols}">
