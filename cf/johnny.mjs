@@ -70,7 +70,7 @@ function potential(docs, id, name, rep, today, wk) {
   if (!wk.c) return L;
   const exp = Math.round(wk.c * R.r * 10) / 10;
   L.push(`🔁 השבוע ${wk.c > 1 ? `בוטלו לך ${wk.c} פגישות` : 'בוטלה לך פגישה אחת'}: ${wk.canc.map(m => `${m.client}${m.ph5 ? ' …' + m.ph5 : ''}`).join(', ')}`);
-  L.push(`📈 יחס ההגעה ${R.own ? 'שלך' : 'בצוות'} הוא ${Math.round(R.r * 100)}%. אם ${G('תתאם', 'תתאמי')} מחדש את כל הביטולים, לפי היחס הזה ${exp >= 1 ? `צפויות לך עוד כ־${String(exp).replace(/\.0$/, '')} הגעות` : 'צפויה לך לפחות עוד הגעה אחת'}. ${G('שים', 'שימי')} לב לא לפספס ${wk.c > 1 ? 'אותן' : 'אותה'}!`);
+  L.push(`📈 יחס ההגעה ${R.own ? 'שלך' : 'בצוות'} הוא ${Math.round(R.r * 100)}%. אם ${G('תתאם', 'תתאמי')} מחדש את כל הביטולים, לפי היחס הזה ${Math.max(1, Math.round(exp)) > 1 ? `צפויות לך עוד כ־${Math.round(exp)} הגעות` : 'צפויה לך לפחות עוד הגעה אחת'}. ${G('שים', 'שימי')} לב לא לפספס ${wk.c > 1 ? 'אותן' : 'אותה'}!`);
   return L;
 }
 const activeReps = docs => Object.entries(docs).filter(([k, x]) => k.startsWith('reps/') && x.active !== false).map(([k, x]) => ({ id: k.slice(5), ...x }));
@@ -98,7 +98,7 @@ export function weeklyMsgs(docs, today) {
     const G = g(r.name, r), rank = 1 + rows.filter(x => x.s.m > s.m).length;
     const L = [`היי ${first(r.name)} 👋 סיכום השבוע שלך (${+ws.slice(8)}.${+ws.slice(5, 7)}–${+today.slice(8)}.${+today.slice(5, 7)}):`,
       `📅 תיאומים שקבעת: ${s.m}${p.n ? ` (שבוע שעבר: ${p.m}${s.m > p.m ? ' ⬆️' : s.m < p.m ? ' ⬇️' : ''})` : ''}`,
-      `🗓 פגישות ביומן השבוע: ${wk.n} – ✅ ${wk.a} הגיעו · ❌ ${wk.c} בוטלו${wk.open ? ` · ⏳ ${wk.open} פתוחות` : ''}`,
+      wk.n ? `🗓 פגישות ביומן השבוע: ${wk.n} – ✅ ${wk.a} הגיעו${wk.c ? ` · ❌ ${wk.c} בוטלו` : ''}${wk.open ? ` · ⏳ ${wk.open} פתוחות` : ''}` : '🗓 אין לך פגישות ביומן השבוע',
       `📞 משימות: ${s.t}${s.n ? ` (כ־${Math.round(s.t / s.n)} ביום)` : ''}`,
       `🏆 מקום ${rank} מתוך ${rows.length} בתיאומים`];
     if (r.targetMeetings) L.push(`🎯 יעד שבועי: ${r.targetMeetings * 5} תיאומים – ${G('עשית', 'עשית')} ${s.m} (${Math.round(s.m / (r.targetMeetings * 5) * 100)}%)`);
