@@ -49,7 +49,7 @@ export default async req => {
     e[f] = { v, asOf, src: 'bmby' };
   };
 
-  const tcCalls = name => { const id = idOf(name); const t = (Array.isArray(b.tochat) ? b.tochat.find(x => idOf(x.name) === id) : null); return t ? (num(t.calls) || 0) : 0; };
+  const tcCalls = name => { const id = idOf(name); const t = (Array.isArray(b.tochat) ? b.tochat.find(x => idOf(x.name) === id) : null); return t ? Math.round((num(t.calls) || 0) * 0.5) : 0; };
   for (const r of b.activity || []) {
     if (r.tasksDone != null && String(r.tasksDone).trim() !== '') r.tasksDone = (num(r.tasksDone) || 0) + tcCalls(r.name);
     const id = idOf(r.name); if (!id) { unmatched.add(norm(r.name)); continue; }
