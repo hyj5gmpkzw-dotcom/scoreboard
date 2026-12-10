@@ -215,25 +215,28 @@ async function readCalRange(page) {
   const f = await frameWith(page, 'תצוגה');
   const href = await f.locator('a[href*="Report.php?i=191"]').first().getAttribute('href');
   const m = /'(\/reports\/Report\.php\?[^']+)'/.exec(href || ''); if (!m) throw new Error('print link not found');
-  const from = addD(date, -14), to = addD(date, 14);
-  const u = new URL('https://www.bmby.com' + m[1]);
-  u.searchParams.set('ViewType', '1'); u.searchParams.set('DateStart', String(ilMidnight(from))); u.searchParams.set('DateEnd', String(ilMidnight(addD(to, 1))));
-  u.searchParams.set('TaskStatus', '0'); u.searchParams.set('Activity', '2');
-  const res = await page.request.get(u.toString());
-  const h = new TextDecoder('utf-8').decode(await res.body());
-  const parts = h.split('[TaskID] =>').slice(1);
+  // The print report covers one week per request, so read 4 weeks: 2 back, this one, 1 ahead.
+  const ws = addD(date, -new Date(date + 'T12:00:00Z').getUTCDay());
+  const from = addD(ws, -14), to = addD(ws, 13);
   const g = (b, re) => (re.exec(b) || [])[1];
-  const items = parts.map(b => {
-    const end = b.indexOf('[TaskID] =>'); const blk = b;
-    const startSec = +g(blk, /\[DateStart\] => MongoDate Object\s*\(\s*\[sec\] => (\d+)/);
-    const ins = +g(blk, /\[DateInsert\] => MongoDate Object\s*\(\s*\[sec\] => (\d+)/);
-    const owner = g(blk, /\[UserName\] => ([^\[\n]+?)\s*\[TaskOwner\] => 1/) || g(blk, /\[UserName\] => ([^\[\n]+?)\s*\)/) || '';
-    const after = blk.slice(blk.indexOf('[SubProductID]'));
-    const ph = (after.match(/0\d{8,9}/) || [''])[0];
-    const p = ilParts(startSec), c = ins ? ilParts(ins) : null;
-    return { date: p.date, time: p.time, coord: clean(owner), client: clean(g(blk, /\[ClientName\] => ([^\[\n]+?)\s*\[/) || ''), phone: ph,
-      status: g(blk, /\[Status\] => (\w+)/) || '', created: c ? c.date : '', createdBy: g(blk, /\[CreateUserID\] => (\d+)/) || '' };
-  }).filter(x => x.date);
+  const items = [];
+  for (let w = from; w <= to; w = addD(w, 7)) {
+    const u = new URL('https://www.bmby.com' + m[1]);
+    u.searchParams.set('ViewType', '1'); u.searchParams.set('DateStart', String(ilMidnight(w))); u.searchParams.set('DateEnd', String(ilMidnight(addD(w, 7))));
+    u.searchParams.set('TaskStatus', '0'); u.searchParams.set('Activity', '2');
+    const res = await page.request.get(u.toString());
+    const h = new TextDecoder('utf-8').decode(await res.body());
+    for (const blk of h.split('[TaskID] =>').slice(1)) {
+      const startSec = +g(blk, /\[DateStart\] => MongoDate Object\s*\(\s*\[sec\] => (\d+)/);
+      if (!startSec) continue;
+      const ins = +g(blk, /\[DateInsert\] => MongoDate Object\s*\(\s*\[sec\] => (\d+)/);
+      const owner = g(blk, /\[UserName\] => ([^\[\n]+?)\s*\[TaskOwner\] => 1/) || g(blk, /\[UserName\] => ([^\[\n]+?)\s*\)/) || '';
+      const after = blk.slice(Math.max(0, blk.indexOf('[SubProductID]')));
+      const p = ilParts(startSec), c = ins ? ilParts(ins) : null;
+      items.push({ date: p.date, time: p.time, coord: clean(owner), client: clean(g(blk, /\[ClientName\] => ([^\[\n]+?)\s*\[/) || ''), phone: (after.match(/0\d{8,9}/) || [''])[0],
+        status: g(blk, /\[Status\] => (\w+)/) || '', created: c ? c.date : '', createdBy: g(blk, /\[CreateUserID\] => (\d+)/) || '' });
+    }
+  }
   log('calendar range', from, to, items.length);
   return { from, to, items };
 }
