@@ -365,7 +365,7 @@ const chgPP=(p,c)=>p==null||c==null?'—':`מ־${p}% ל־${c}% (${c-p>0?'+':''}$
 const chgPts=(p,c)=>p==null||c==null?'—':`מ־${fx(p)} ל־${fx(c)} (${c-p>0?'+':''}${r1(c-p).toFixed(1)} נק׳)`;
 
 /* ================= routing & render ================= */
-const ROUTES=['tv','day','upload','meet','team','report','setup','mgr'];
+const ROUTES=['tv','day','upload','meet','team','report','setup','mgr','eod'];
 function route(){const h=location.hash.replace('#','');S.route=ROUTES.includes(h)?h:'day';S.dirty=false;render(true)}
 const editing=()=>{const a=document.activeElement;return a&&a.matches('input,textarea,select')&&(a.closest('#app')||a.closest('#modal'))};
 const TPL=[
@@ -601,14 +601,80 @@ function meetView(){
   <div class="row" style="margin-top:8px"><span class="small mut">וואטסאפ:</span><a class="btn sm pri" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="${waLink(ph,calMsg(id))}">היום + מחר</a><a class="btn sm" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="${waLink(ph,calMsg(id,'today'))}">רק היום</a><a class="btn sm" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="${waLink(ph,calMsg(id,'next'))}">רק מחר</a>${waNum(ph)?'':'<span class="small neg">אין טלפון למתאם (הגדרות ← נציגים)</span>'}</div></div>`}).join('')||`<div class="card mut">אין פגישות ביומן ל־${esc(heDate(d))}. העלה צילום או הוסף ידנית.</div>`}`;
 }
 
+
+/* ================= end-of-day summary (per rep + manager) ================= */
+const EOD=()=>({minH:+(S.cfg.eodMinHours??7),brk:+(S.cfg.eodBreak??45),gap:15});
+const isWorkDay=(d,id)=>{const wd=S.reps[id]?.workdays;return wd&&wd.length?wd.includes(dow(d)):dow(d)<=4};
+function idleMin(d,id){
+ const day=S.days[d],pu=(day?.pulse?.[id]||[]).slice().sort((a,b)=>a[0]-b[0]),lg=day?.login?.[id];if(pu.length<2)return null;
+ const endT=hm2m(lg?.last)??pu[pu.length-1][0];let lastRise=hm2m(lg?.first)??pu[0][0],tot=0;
+ for(let i=1;i<pu.length;i++){if(pu[i][0]>endT)break;if(pu[i][1]>pu[i-1][1]){const g=pu[i][0]-lastRise;if(g>=EOD().gap)tot+=g;lastRise=pu[i][0]}}
+ const tail=endT-lastRise;if(tail>=EOD().gap)tot+=tail;return tot;
+}
+function eodStats(d,id){
+ const day=S.days[d]||{},e=day.entries?.[id],lg=day.login?.[id];
+ const t=v(e,'tasks'),m=v(e,'meetings'),a=v(e,'arrivals'),calls=day.tc?.[id]?.calls??null,work=workMin(d,id),idle=idleMin(d,id);
+ const sumR=(from,to,f)=>{let s=0,n=0;for(const x of dateRange(from,to)){const ee=S.days[x]?.entries?.[id];const val=v(ee,f);if(val!=null&&hasWork(ee)){s+=val;n++}}return{s,n}};
+ const wk=sumR(weekStart(d),d,'meetings'),wEnd=addDays(weekStart(d),6),wRem=dateRange(addDays(d,1),wEnd).filter(x=>isWorkDay(x,id)).length;
+ const mo=sumR(monthStart(d),d,'arrivals'),moM=sumR(monthStart(d),d,'meetings'),mRem=dateRange(addDays(d,1),monthEnd(d)).filter(x=>isWorkDay(x,id)).length;
+ const wkF=wk.n?Math.round(wk.s+wk.s/wk.n*wRem):null,moF=mo.n?Math.round(mo.s+mo.s/mo.n*mRem):null;
+ return{t,m,a,calls,work,idle,first:lg?.first||'',last:lg?.last||'',wk,wRem,wkF,mo,moM,mRem,moF,tm:S.reps[id]?.targetMeetings,ta:S.reps[id]?.targetArrivals};
+}
+function eodTeam(d){const ids=Object.keys(S.days[d]?.entries||{}).filter(id=>S.reps[id]?.active!==false&&hasWork(S.days[d].entries[id]));const L=ids.map(id=>[id,eodStats(d,id)]);const avg=f=>{const x=L.map(r=>r[1][f]).filter(n=>n!=null);return x.length?x.reduce((a,b)=>a+b,0)/x.length:null};return{ids,L,tAvg:avg('t'),mAvg:avg('m'),mPer100:(()=>{const T=L.reduce((s,r)=>s+(r[1].t||0),0),M=L.reduce((s,r)=>s+(r[1].m||0),0);return T?M/T*100:null})()}}
+function eodTips(st,tm){
+ const P=EOD(),tips=[],good=[];
+ if(st.tm&&st.m!=null&&st.m<st.tm)tips.push(`להעלות את קצב התיאומים: היום ${st.m} תיאומים מול יעד של ${fx(st.tm)} ביום.`);
+ else if(tm.mAvg&&st.m!=null&&st.m<tm.mAvg*0.7)tips.push(`להעלות את קצב התיאומים: היום ${st.m}, ממוצע הצוות ${fx(tm.mAvg)}.`);
+ else if(st.m!=null&&tm.mAvg&&st.m>=tm.mAvg*1.2)good.push(`תיאומים מעל ממוצע הצוות (${st.m} מול ${fx(tm.mAvg)})`);
+ if(tm.tAvg&&st.t!=null&&st.t<tm.tAvg*0.7)tips.push(`להוציא יותר שיחות: היום ${st.t} משימות, ממוצע הצוות ${Math.round(tm.tAvg)}.`);
+ if(st.t>=40&&tm.mPer100&&st.m!=null&&st.m/st.t*100<tm.mPer100*0.6)tips.push('הרבה שיחות ומעט תיאומים – כדאי לחזק את שלב ההצעה לפגישה ולהקשיב להקלטות.');
+ if(st.work!=null&&st.work<P.minH*60)tips.push(`עבדת היום ${m2hm(st.work)} שעות – פחות מ־${P.minH} שעות.`);
+ if(st.idle!=null&&st.idle>=P.brk)tips.push(`היו היום כ־${st.idle} דקות בלי פעילות במערכת – יותר מדי הפסקות.`);
+ if(st.first&&hm2m(st.first)>9*60+15)tips.push(`התחלת לעבוד ב־${st.first} – כדאי להתחיל מוקדם יותר.`);
+ return{tips,good};
+}
+function eodMsg(d,id,tm){
+ const st=eodStats(d,id),{tips,good}=eodTips(st,tm),first=(S.reps[id]?.name||'').split(' ')[0];
+ const L=[`היי ${first} 👋 סיכום היום (${heShort(d)}):`,
+  `📞 משימות: ${st.t??'—'}${st.calls!=null?` (מתוכן ${st.calls} שיחות בחייגן)`:''}`,
+  `📅 תיאומים: ${st.m??'—'} · הגעות: ${st.a??'—'}`,
+  `⏱ שעות עבודה: ${m2hm(st.work)}${st.first?` (${st.first}–${st.last||'?'})`:''}${st.idle!=null?` · זמן ללא פעילות: ${st.idle} דק׳`:''}`];
+ if(st.wkF!=null||st.moF!=null)L.push('',`📈 אם תמשיך בקצב הזה${st.wkF!=null?` – תסיים את השבוע עם כ־${st.wkF} תיאומים`:''}${st.moF!=null?`${st.wkF!=null?', ו':' – '}את החודש עם כ־${st.moF} הגעות`:''}.`);
+ if(st.tm&&st.wRem){const need=st.tm*(st.wk.n+st.wRem)-st.wk.s;if(need>0)L.push(`🎯 כדי לעמוד ביעד השבועי צריך עוד ${fx(need)} תיאומים – ${fx(need/st.wRem)} ביום.`)}
+ if(good.length)L.push('',`👏 ${good.join(' · ')}`);
+ L.push('',tips.length?'💡 לשיפור מחר:':'💪 יום טוב – להמשיך באותו קצב!',...tips.map(x=>'• '+x),'','בהצלחה מחר!');
+ return{text:L.join('\n'),st,tips};
+}
+function eodMgr(d,tm){
+ const rows=tm.L.slice().sort((a,b)=>(b[1].m||0)-(a[1].m||0)||(b[1].t||0)-(a[1].t||0));
+ const T=f=>rows.reduce((s,r)=>s+(r[1][f]||0),0);
+ const L=[`📊 סיכום יום צוות – ${heDate(d)}`,`משימות ${T('t')} · תיאומים ${T('m')} · הגעות ${T('a')} · ${rows.length} מתאמים עבדו`,''];
+ rows.forEach(([id,st])=>{const {tips}=eodTips(st,tm);L.push(`${tips.length?'⚠️':'✅'} ${S.reps[id]?.name}: ${st.m??0} תיאומים · ${st.t??0} משימות · ${m2hm(st.work)} ש׳${st.idle!=null?` · ${st.idle} דק׳ בלי פעילות`:''}${st.wkF!=null?` · צפי שבוע ${st.wkF}`:''}`);tips.forEach(x=>L.push('   – '+x))});
+ return L.join('\n');
+}
+function eodView(){
+ const d=S.view.eodd||ilDate(),day=S.days[d],tm=eodTeam(d),P=EOD();
+ const still=d===ilDate()?tm.ids.filter(id=>{const p=pace(d,id);return p&&p.k!=='off'&&p.k!=='none'}):[];
+ const status=day?.eod?`<div class="card ok">כל המתאמים התנתקו ב־${esc(day.eod.at)} – הסיכום מוכן לשליחה.</div>`:still.length?`<div class="card alert">עדיין עובדים: ${still.map(id=>esc(S.reps[id]?.name)).join(', ')}. הסיכום יסומן כמוכן כשכולם יתנתקו.</div>`:'';
+ if(!tm.ids.length)return`<div class="card"><h2>סיכום יומי</h2><input type="date" value="${d}" data-act-change="eodd"><p class="mut">אין נתוני עבודה ל־${esc(heDate(d))}.</p></div>`;
+ const mgr=eodMgr(d,tm),mph=S.cfg.mgrPhone||'';
+ S.eodMsgs={mgr};
+ const cards=tm.L.sort((a,b)=>S.reps[a[0]].name.localeCompare(S.reps[b[0]].name,'he')).map(([id])=>{const M=eodMsg(d,id,tm);S.eodMsgs[id]=M.text;const ph=S.reps[id]?.phone;
+  return`<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(S.reps[id].name)}</h3><span class="chip ${M.tips.length?'warn':''}">${M.tips.length?M.tips.length+' נקודות לשיפור':'יום טוב'}</span></div>
+  <pre style="white-space:pre-wrap;font-family:inherit;direction:rtl;margin:8px 0">${esc(M.text)}</pre>
+  <div class="row">${waNum(ph)?`<a class="btn sm pri" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="${waLink(ph,M.text)}">שלח בוואטסאפ</a>`:'<span class="small neg">אין טלפון למתאם (הגדרות ← נציגים)</span>'}<button class="btn sm" data-act="eodCopy" data-id="${id}">העתק</button></div></div>`}).join('');
+ return`<div class="card"><h2 style="margin-top:0">סיכום יומי</h2><div class="row"><input type="date" value="${d}" data-act-change="eodd"><span class="small mut">ייעול: פחות מ־${P.minH} שעות עבודה, או ${P.brk}+ דקות בלי פעילות, מסומנים כנקודה לשיפור. תחזית = הקצב הממוצע השבוע/החודש כפול ימי העבודה שנותרו.</span></div></div>${status}
+ <div class="card"><h3 style="margin-top:0">סיכום למנהל</h3><pre style="white-space:pre-wrap;font-family:inherit;direction:rtl">${esc(mgr)}</pre>
+ <div class="row">${waNum(mph)?`<a class="btn sm pri" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="${waLink(mph,mgr)}">שלח לי בוואטסאפ</a>`:''}<button class="btn sm" data-act="eodCopy" data-id="mgr">העתק</button><label class="small">הטלפון שלי <input type="tel" inputmode="tel" value="${esc(mph)}" data-act-change="mgrPhone" placeholder="05X-XXXXXXX" style="width:10em"></label></div></div>${cards}`;
+}
 /* ================= Admin shell ================= */
 function adminView(){
  if(S.err)return`<div class="wrap"><div class="card bad"><h2>שגיאה</h2><p>${esc(S.err)}</p></div></div>`;
- const tabs=[['day','לוח יומי'],['upload','העלאת צילום'],['meet','יומן פגישות'],['team','ביצועי הצוות'],['report','דוח מנהלים'],['setup','הגדרות']];
+ const tabs=[['day','לוח יומי'],['upload','העלאת צילום'],['meet','יומן פגישות'],['team','ביצועי הצוות'],['report','דוח מנהלים'],['eod','סיכום יומי'],['setup','הגדרות']];
  const head=`<div class="top"><div class="brand"><h1>לוח תוצאות · ניהול</h1><div class="row"><a class="btn sm ${S.route==='mgr'?'pri':''}" href="#mgr" style="display:flex;align-items:center;text-decoration:none">מנהלים</a><a class="btn sm" href="#tv" style="display:flex;align-items:center;text-decoration:none">תצוגת טלוויזיה</a><button class="btn sm thm" data-act="tplPick" aria-label="בחירת עיצוב">🎨 עיצוב</button></div></div><nav class="tabs">${tabs.map(([k,t])=>`<a href="#${k}" class="${S.route===k?'on':''}">${t}</a>`).join('')}</nav></div>`;
  if(S.userChecked&&!S.canEdit)return head+(window.__auth?`<div class="wrap"><div class="card alert"><h2>כניסת מנהל</h2><p>הזן קוד כניסה כדי לעדכן את הלוח.</p><form class="row" data-form="login"><input id="loginCode" type="password" inputmode="numeric" autocomplete="off" aria-label="קוד כניסה"><button class="btn pri">כניסה</button></form>${S.loginErr?'<p class="neg">קוד שגוי</p>':''}<p><a href="#tv">מעבר לתצוגת לוח התוצאות</a></p></div></div>`:`<div class="wrap"><div class="card alert"><h2>כניסת מנהל בלבד</h2><p>כרטיסי הנציגים, ההעלאות והדוחות פתוחים רק לבעלים ולעורכים של הלוח.</p><p><a href="#tv">מעבר לתצוגת לוח התוצאות</a></p></div></div>`)
  const loading=!S.ready.days||!S.ready.reps?`<div class="card">${S.stale?'הנתונים עדיין לא נטענו. ייתכן שהחיבור איטי, או שהדף פתוח מחוץ ל־Claude.':'טוען נתונים…'}</div>`:'';
- const body=loading||({day:dayView,upload:uploadView,meet:meetView,team:teamView,report:reportView,setup:setupView,mgr:mgrView}[S.route]||dayView)();
+ const body=loading||({day:dayView,upload:uploadView,meet:meetView,team:teamView,report:reportView,setup:setupView,mgr:mgrView,eod:eodView}[S.route]||dayView)();
  return head+`<div class="wrap">${mappingCard()}${S.ready.days&&S.ready.reps&&S.route!=='mgr'?dupCard():''}${body}</div>`;
 }
 function mappingCard(){
@@ -1710,6 +1776,7 @@ const ACT={
  saveTarget:async b=>{const id=b.dataset.id,doc={...S.reps[id],targetMeetings:nOrNull($('#tg-m').value),targetArrivals:nOrNull($('#tg-a').value),workdays:[...document.querySelectorAll('.wd:checked')].map(x=>+x.value)};try{await put('reps/'+id,doc);toast('היעדים נשמרו')}catch(e){toast(werr(e))}},
  qk:b=>{S.view.qk=b.dataset.k;render(true)},
  quick:b=>{const Q=quick(b.dataset.id,qPeriod(b.dataset.k||'day',b.dataset.d||ilDate()));S.modal={type:'html',raw:quickHTML(Q),q:Q};renderModal()},
+ eodCopy:async b=>{const t=S.eodMsgs?.[b.dataset.id]||'';try{await navigator.clipboard.writeText(t);toast('הועתק')}catch{toast('לא ניתן להעתיק')}},
  copyQ:async b=>{const t=b?.dataset?.id?quick(b.dataset.id,qPeriod(b.dataset.k||'day',b.dataset.d||ilDate())).text:(S.modal?.q?.text||'');try{await navigator.clipboard.writeText(t);toast('הועתק')}catch{toast('לא ניתן להעתיק')}},
  png:async b=>{toast('מפיק תמונה…');const Q=quick(b.dataset.id,qPeriod(b.dataset.k||'day',b.dataset.d||ilDate()));const blob=await renderA4((dr,x)=>drawRep(Q,dr,x));const blob2=Q.RC?await renderA4((dr,x)=>drawRecall(Q,Q.RC,dr,x)):null;showPNG(blob,`דוח-${Q.full}-${Q.P.a}.png`,S.reps[Q.id]?.phone,Q.text,`${Q.full} · דוח ${Q.kind}`,blob2)},
  pngTeam:async b=>{toast('מפיק תמונה…');let P;if(b.dataset.range){const [a,c]=b.dataset.range.split('|');P=period('range',a,c)}else P=qPeriod(b.dataset.k||'day',b.dataset.d||ilDate());const blob=await renderA4((dr,x)=>drawTeam(P,dr,x));showPNG(blob,`סיכום-צוות-${P.a}.png`,'',null,'סיכום צוות · '+P.label)},
@@ -1769,6 +1836,8 @@ document.addEventListener('click',e=>{const wa=e.target.closest('a[data-wa]');if
  const sa=e.target.closest('a[data-sent]');if(sa){S.sent=S.sent||{};S.sent[sa.dataset.sent]=1;setTimeout(()=>render(),400);return}const b=e.target.closest('[data-act]');if(b&&ACT[b.dataset.act]){e.preventDefault?.();ACT[b.dataset.act](b,e)}else if(e.target.id==='modal'){S.modal=null;renderModal()}});
 document.addEventListener('change',e=>{
  const t=e.target,a=t.dataset.actChange;
+ if(a==='eodd'){S.view.eodd=t.value;render(true);return}
+ if(a==='mgrPhone'){const ph=t.value.trim();if(ph&&!waNum(ph)){toast('מספר לא תקין');return}put('config/main',{...S.cfg,mgrPhone:ph}).then(()=>toast('נשמר')).catch(e=>toast(werr(e)));return}
  if(a==='idoPhone'){const ph=t.value.trim();if(ph&&!waNum(ph)){toast('מספר לא תקין');return}put('config/main',{...S.cfg,idoPhone:ph}).then(()=>toast('נשמר')).catch(e=>toast(werr(e)));return}
  if(a==='importData'){const f=t.files[0];t.value='';if(!f||!window.__auth)return;f.text().then(x=>{const j=JSON.parse(x);return window.__auth.importDocs(j.docs||j)}).then(r=>toast(`יובאו ${r.imported} מסמכים`)).catch(()=>toast('הייבוא נכשל – בדוק את הקובץ'));return}
  if(a==='calAll'){if(t.value&&S.calDraft){S.calDraft.rows.forEach(r=>{if(!r.rep)r.rep=t.value});render(true)}return}

@@ -99,6 +99,13 @@ export default async req => {
     });
     day.calTime = b.time;
   }
+  // End of day: everyone who logged in today has left Bambi (10+ min) and isn't active in ToChat.
+  {
+    const now = hm2m(b.time), lg = day.login || {}, ids = Object.keys(lg).filter(id => lg[id].first);
+    const working = ids.filter(id => { const l = hm2m(lg[id].last); return (l == null || now - l <= 10) || day.tcActive?.[id]; });
+    if (ids.length && !working.length && now >= 15 * 60) { if (!day.eod) day.eod = { at: b.time }; }
+    else if (working.length && day.eod && !day.eodSent) delete day.eod;
+  }
   day.robotUnmatched = [...unmatched];
   day.date = b.date; day.updatedAt = Date.now(); day.updatedTime = b.time; day.robotAt = b.time;
   db.docs[key] = day;
