@@ -284,9 +284,28 @@ const DAYF = path.join(path.dirname(STATE), 'day-state.json');
 const readDay = () => { try { const x = JSON.parse(fs.readFileSync(DAYF, 'utf8')); return x.date === date ? x : { date }; } catch { return { date }; } };
 const writeDay = x => { try { fs.writeFileSync(DAYF, JSON.stringify({ ...x, date })); } catch {} };
 
+// 20:00 – screenshot of today's final board (TV view) for the company WhatsApp group.
+async function boardShot() {
+  const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1 });
+    await page.goto(process.env.SITE_URL.replace(/\/$/, '') + '/tv', { waitUntil: 'networkidle' });
+    await page.waitForTimeout(4000);
+    await page.getByText('לוח התוצאות', { exact: true }).first().click().catch(() => {});
+    await page.waitForTimeout(3000);
+    const png = await page.screenshot({ type: 'png' });
+    const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/board-image?date=' + date, { method: 'POST', headers: { 'content-type': 'image/png', 'x-robot': process.env.ROBOT_TOKEN }, body: png });
+    log('board image ->', r.status, await r.text().catch(() => ''));
+    return r.ok;
+  } finally { await browser.close(); }
+}
+
 async function main() {
   const day = readDay();
-  if (day.sleep && !process.env.FORCE && !process.env.LEADS_BACKFILL) { log('sleeping – everyone disconnected at', day.sleep); return; }
+  if (time >= '20:00' && time <= '20:14' && !day.board && !process.env.LEADS_BACKFILL) {
+    try { if (await boardShot()) { day.board = time; writeDay(day); } } catch (e) { log('FAILED board image', e.message); }
+  }
+  if (day.sleep && !process.env.FORCE && !process.env.LEADS_BACKFILL && !process.env.CAL_ONLY) { log('sleeping – everyone disconnected at', day.sleep); return; }
   const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   const ctx = await browser.newContext({ locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(fs.existsSync(STATE) ? { storageState: STATE } : {}) });
   const page = await ctx.newPage();
@@ -295,6 +314,11 @@ async function main() {
     await ensureLogin(page);
     await ctx.storageState({ path: STATE });
     if (process.env.LEADS_BACKFILL) { await backfillLeads(page, process.env.LEADS_BACKFILL); return; }
+    if (process.env.CAL_ONLY) { // weekend: refresh only the calendar range (for Friday/Saturday reminders)
+      try { payload.cal = await readCalendar(page); } catch (e) { log('FAILED cal', e.message); }
+      try { payload.calRange = await readCalRange(page); } catch (e) { log('FAILED calRange', e.message); }
+      await ctx.storageState({ path: STATE });
+    } else {
     if (!day.awake && !process.env.FORCE) { // morning gate: wait for the first rep to log in
       const lg = await readLogins(page).catch(e => { log('FAILED login check', e.message); return null; });
       if (!lg || !lg.some(r => r.first)) { log('waiting – nobody logged in yet'); return; }
@@ -310,9 +334,10 @@ async function main() {
       for (const l of L) { const a = payload.activity.find(r => clean(r.name) === l.name); if (a) a.leads = l.leads; else if (l.leads) payload.activity.push({ name: l.name, leads: l.leads }); }
     } catch (e) { log('FAILED leads', e.message); }
     await ctx.storageState({ path: STATE });
+    }
   } finally { await browser.close(); }
-  try { const tc = await readToChat(); if (tc) payload.tochat = tc; } catch (e) { log('FAILED tochat', e.message); payload.tochatError = e.message; }
-  if (!payload.activity && !payload.login && !payload.cal) throw new Error('nothing read from Bambi');
+  if (!process.env.CAL_ONLY) try { const tc = await readToChat(); if (tc) payload.tochat = tc; } catch (e) { log('FAILED tochat', e.message); payload.tochatError = e.message; }
+  if (!payload.activity && !payload.login && !payload.cal && !payload.calRange) throw new Error('nothing read from Bambi');
   if (process.env.DRY) { console.log(JSON.stringify(payload, null, 1)); return; }
   const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/ingest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-robot': process.env.ROBOT_TOKEN }, body: JSON.stringify(payload) });
   const j = await r.json().catch(() => ({}));

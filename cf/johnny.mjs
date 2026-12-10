@@ -195,3 +195,67 @@ export function handle(docs, text, pending) {
   if (/יומן|פגיש/.test(q)) return { reply: calText(docs, d || today) };
   return null; // let the caller handle board / disconnected / help
 }
+
+// ---- Manager weekly report (Haim, Ido, Ben) ----
+export function mgrWeekly(docs, today) {
+  const ws = addD(today, -dow(today)), we = addD(ws, 5), pws = addD(ws, -7), pwe = addD(ws, -2);
+  const W = (a, b, id) => { const s = sumAct(docs, id, a, b), c = weekCal(docs, id, a, b); return { l: s.l || 0, m: s.m, t: s.t, n: s.n, a: c.a, c: c.c }; };
+  const rows = activeReps(docs).map(r => ({ r, s: W(ws, we, r.id), p: W(pws, pwe, r.id) })).filter(x => x.s.n || x.s.a || x.s.c).sort((x, y) => y.s.m - x.s.m || y.s.a - x.s.a);
+  const T = (k, w) => rows.reduce((a, x) => a + x[w][k], 0), arrow = (c, p) => c > p ? ' ⬆️' : c < p ? ' ⬇️' : '';
+  const line = (ic, lbl, k) => `${ic} ${lbl}: ${T(k, 's').toLocaleString('en')} (${T(k, 'p').toLocaleString('en')}${arrow(T(k, 's'), T(k, 'p'))})`;
+  const pc = (a, c) => a + c ? Math.round(a / (a + c) * 100) : 0;
+  const medal = ['🥇', '🥈', '🥉'];
+  const L = [`📊 *סיכום שבועי – צוות מתאמים (${+ws.slice(8)}.${+ws.slice(5, 7)}–${+today.slice(8)}.${+today.slice(5, 7)})*`, '', '*הצוות השבוע* (בסוגריים: שבוע שעבר)',
+    line('🆕', 'לידים', 'l'), line('📅', 'תיאומים', 'm'), line('📞', 'משימות', 't'), line('✅', 'הגעות', 'a'), line('❌', 'ביטולים', 'c'),
+    `📈 אחוז הגעה: ${pc(T('a', 's'), T('c', 's'))}% (${pc(T('a', 'p'), T('c', 'p'))}%)`, '', '*לפי מתאם* – לידים / תיאומים / הגעות / ביטולים',
+    ...rows.map((x, i) => `${medal[i] || ''}${medal[i] ? ' ' : ''}${first(x.r.name)}: ${x.s.l} / ${x.s.m}${x.p.n ? ` (${x.p.m})` : ''} / ${x.s.a} / ${x.s.c}`)];
+  const good = [], bad = [], todo = [];
+  const top = rows[0]; if (top) good.push(`${first(top.r.name)} מוביל עם ${top.s.m} תיאומים ו־${top.s.a} הגעות.`);
+  const jump = rows.filter(x => x.p.n && x.s.m >= x.p.m + 3).sort((a, b) => (b.s.m - b.p.m) - (a.s.m - a.p.m))[0]; if (jump) good.push(`${first(jump.r.name)} קפץ מ־${jump.p.m} ל־${jump.s.m} תיאומים.`);
+  if (T('c', 's') < T('c', 'p')) good.push(`הביטולים ירדו מ־${T('c', 'p')} ל־${T('c', 's')}.`);
+  const onTarget = rows.filter(x => x.s.n && x.s.m / x.s.n >= 2).map(x => first(x.r.name));
+  bad.push(`רק ${onTarget.length ? onTarget.join(', ') : 'אף אחד'} ${onTarget.length === 1 ? 'עומד' : 'עומדים'} ביעד של 2 תיאומים ביום.`);
+  rows.filter(x => x.s.c >= 3 && x.s.c > x.s.a * 2).forEach(x => bad.push(`${first(x.r.name)}: ${x.s.c} ביטולים מול ${x.s.a} הגעות – לבדוק אישורי הגעה.`));
+  const avgT = T('t', 's') / Math.max(1, rows.reduce((a, x) => a + x.s.n, 0));
+  rows.filter(x => x.s.n && x.s.t / x.s.n > avgT * 1.3 && x.s.m / x.s.n < 1).forEach(x => bad.push(`${first(x.r.name)}: ${x.s.t} משימות ורק ${x.s.m} תיאומים – מדבר/ת הרבה ולא סוגר/ת.`));
+  rows.filter(x => x.s.n && x.s.t / x.s.n < avgT * 0.4).forEach(x => bad.push(`${first(x.r.name)}: רק ${x.s.t} משימות בכל השבוע.`));
+  rows.filter(x => x.p.n && x.p.m >= 4 && x.s.m <= x.p.m / 2).forEach(x => bad.push(`${first(x.r.name)} ירד/ה מ־${x.p.m} ל־${x.s.m} תיאומים.`));
+  const R = (() => { const a = T('a', 's'), c = T('c', 's'); return a + c ? a / (a + c) : 0.3; })();
+  if (T('c', 's')) todo.push(`כל מתאם חוזר לביטולים שלו – ${T('c', 's')} ביטולים, בערך ${Math.round(T('c', 's') * R)} הגעות נוספות.`);
+  const toChat = rows.filter(x => x.s.n && x.s.t / x.s.n < avgT * 0.8 && !usesToChat(docs, x.r.id, ws, today)).map(x => first(x.r.name));
+  if (toChat.length) todo.push(`לחבר את ${toChat.join(', ')} לחייגן האוטומטי של ToChat.`);
+  todo.push('לעקוב כל יום שכל מתאם מגיע ל־2 תיאומים לפחות.');
+  L.push('', '*מה עבד* 👏', ...good.map(x => '• ' + x), '', '*מה מדאיג* ⚠️', ...bad.map(x => '• ' + x), '', '*מה עושים בשבוע הבא* ✅', ...todo.map((x, i) => `${i + 1}. ${x}`));
+  return L.join('\n');
+}
+
+// ---- Tomorrow's meetings, per rep ----
+export function tomorrowMsgs(docs, d, opts = {}) {
+  const cal = docs['days/' + d]?.cal || [], out = [];
+  for (const rep of activeReps(docs)) {
+    if (!rep.phone) continue;
+    const G = g(rep.name, rep), ms = cal.filter(m => m.rep === rep.id && !m.canc).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+    if (!ms.length) { if (opts.empty) out.push({ to: rep.phone, name: rep.name, text: `היי ${first(rep.name)}, אין לך פגישות למחר! חבל מאוד. להגיע מחר מוקדם ולמלא יומן!!!` }); continue; }
+    out.push({ to: rep.phone, name: rep.name, text: [`היי ${first(rep.name)} 👋 הפגישות שלך ב${heDay(d)}:`, ...ms.map(m => `• ${m.time} ${m.client}${m.ph5 ? ' …' + m.ph5 : ''}`), '',
+      `${G('תוודא', 'תוודאי')} הגעה עם כל אחד ${opts.groupAndIdo ? `${G('ותעדכן', 'ותעדכני')} בקבוצה או את עידו` : `${G('ותעדכן', 'ותעדכני')} בבקשה`} 🙏`].join('\n') });
+  }
+  return out;
+}
+// ---- Full calendar of a day for the company group (like the board's meetings page) ----
+export function groupCalText(docs, d) {
+  const L = (docs['days/' + d]?.cal || []).filter(m => !m.canc).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  if (!L.length) return `📅 יומן פגישות – ${heDay(d)}\nאין פגישות ביומן.`;
+  return [`📅 *יומן פגישות – ${heDay(d)}* (${L.length} פגישות)`, '', ...L.map(m => `${m.time} · ${repName(docs, m.rep, m)} · ${m.client}`)].join('\n');
+}
+// ---- Caption for the daily board picture: top 3 + biggest improvement vs previous work day ----
+export function boardCaption(docs, d) {
+  const cfg = docs['config/main'] || {}, w = { tasks: 0.1, meetings: 3, arrivals: 10, leads: 0.5, deals: 15, ...(cfg.weights || {}) }, mp = cfg.arrivalsMapping === 'confirmed';
+  const tb = { on: cfg.taskBonus?.on !== false, th: cfg.taskBonus?.th ?? 80, pts: cfg.taskBonus?.pts ?? 4 };
+  const sc = e => { if (!e) return null; const t = v(e, 'tasks'); if (t == null && v(e, 'meetings') == null) return null; return (t || 0) * w.tasks + (v(e, 'meetings') || 0) * w.meetings + (mp ? (v(e, 'arrivals') || 0) * w.arrivals : 0) - (v(e, 'leads') || 0) * w.leads + (v(e, 'deals') || 0) * w.deals + (tb.on && t >= tb.th ? tb.pts : 0); };
+  let pd = addD(d, -1); for (let i = 0; i < 6 && (dow(pd) > 4 || !docs['days/' + pd]); i++) pd = addD(pd, -1);
+  const reps = activeReps(docs).map(r => ({ n: first(r.name), s: sc(docs['days/' + d]?.entries?.[r.id]), p: sc(docs['days/' + pd]?.entries?.[r.id]) })).filter(x => x.s != null).sort((a, b) => b.s - a.s);
+  const medal = ['🥇', '🥈', '🥉'], L = [`🏆 *לוח התוצאות – ${heDay(d)}*`, ...reps.slice(0, 3).map((x, i) => `${medal[i]} ${x.n}`)];
+  const imp = reps.filter(x => x.p != null && x.s - x.p > 0).sort((a, b) => (b.s - b.p) - (a.s - a.p))[0];
+  if (imp) L.push('', `🚀 השיפור הכי גדול מאתמול: ${imp.n} – כל הכבוד! 👏`);
+  return L.join('\n');
+}

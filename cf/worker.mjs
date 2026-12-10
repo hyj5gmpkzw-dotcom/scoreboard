@@ -2,7 +2,8 @@
 // Data lives in one Durable Object (SQLite-backed, free plan), one storage key per document ("doc:<path>").
 import { DurableObject } from 'cloudflare:workers';
 import { applyIngest } from './ingest-core.mjs';
-import { handle as johnny } from './johnny.mjs';
+import { handle as johnny, boardCaption } from './johnny.mjs';
+import { runSchedule } from './schedule.mjs';
 
 const okPath = p => typeof p === 'string' && /^(config|reps|days)\/[^/]+$/.test(p);
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -23,6 +24,15 @@ async function waSend(env, to, message) {
   const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendMessage/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, message }) });
   const j = await r.json().catch(() => ({}));
   return r.ok && j.idMessage ? { ok: true, id: j.idMessage } : { ok: false, error: j.message || ('HTTP ' + r.status) };
+}
+const greenBase = env => `${(env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '')}/waInstance${env.GREEN_ID}`;
+async function waSendFile(env, to, bytes, fileName, caption) {
+  const chatId = waChat(to); if (!chatId || !env.GREEN_ID) return { ok: false, error: 'not configured' };
+  const fd = new FormData(); fd.append('chatId', chatId); fd.append('fileName', fileName); if (caption) fd.append('caption', caption);
+  fd.append('file', new Blob([bytes], { type: 'image/png' }), fileName);
+  const r = await fetch(`${greenBase(env)}/sendFileByUpload/${env.GREEN_TOKEN}`, { method: 'POST', body: fd });
+  const j = await r.json().catch(() => ({}));
+  return r.ok && j.idMessage ? { ok: true } : { ok: false, error: j.message || 'HTTP ' + r.status };
 }
 const hm = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
 
@@ -85,6 +95,16 @@ export class Store extends DurableObject {
   }
   async read() { return this.all(); }
   async waIn(b) { return waIncoming(this.env, await this.all(), b, this.ctx.storage); }
+  async cron() { const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async boardImage(date, bytes) {
+    const key = 'sched:board-image:' + date;
+    if (await this.ctx.storage.get(key)) return { ok: true, already: true };
+    const docs = await this.all(), g = (docs['config/main'] || {}).waGroup;
+    if (!g) return { ok: false, error: 'no group set' };
+    const r = await waSendFile(this.env, g, bytes, `לוח-תוצאות-${date}.png`, boardCaption(docs, date));
+    if (r.ok) await this.ctx.storage.put(key, Date.now());
+    return r;
+  }
   async write(op) {
     const s = this.ctx.storage;
     if (op.op === 'set' && okPath(op.path)) { await s.put('doc:' + op.path, op.data); return { ok: true }; }
@@ -127,6 +147,7 @@ export class Store extends DurableObject {
 }
 
 export default {
+  async scheduled(event, env, ctx) { ctx.waitUntil(env.DB.get(env.DB.idFromName('main')).cron()); },
   async fetch(req, env) {
     const url = new URL(req.url), p = url.pathname;
     if (p === '/tv') return Response.redirect(url.origin + '/#tv', 302);
@@ -158,6 +179,13 @@ export default {
       const r = await db.ingest(b);
       return json(r.body, r.status);
     }
+    if (p === '/api/board-image') { // robot uploads the 20:00 board screenshot
+      if (!env.ROBOT_TOKEN || req.headers.get('x-robot') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
+      const date = url.searchParams.get('date') || '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'date' }, 400);
+      const r = await db.boardImage(date, new Uint8Array(await req.arrayBuffer()));
+      return json(r, r.ok ? 200 : 400);
+    }
     if (p === '/api/wa-in') { // Green API webhook
       if (!env.ROBOT_TOKEN || url.searchParams.get('k') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
       const b = await req.json().catch(() => null);
@@ -169,6 +197,8 @@ export default {
       if (!await isAdmin(req, env)) return json({ error: 'unauthorized' }, 401);
       const b = await req.json().catch(() => ({}));
       if (b.status) return json({ configured: !!(env.GREEN_ID && env.GREEN_TOKEN) });
+      if (b.groups) { const r = await fetch(`${greenBase(env)}/getChats/${env.GREEN_TOKEN}`); const j = await r.json().catch(() => []); return json((Array.isArray(j) ? j : []).filter(c => String(c.id || '').endsWith('@g.us')).map(c => ({ id: c.id, name: c.name || c.subject || '' }))); }
+      if (b.cron) return json(await db.cron());
       if (b.setWebhook) { // point Green API's incoming-message webhook at this site
         const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
         const r = await fetch(`${base}/waInstance${env.GREEN_ID}/setSettings/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ webhookUrl: url.origin + '/api/wa-in?k=' + env.ROBOT_TOKEN, incomingWebhook: 'yes', outgoingWebhook: 'no', outgoingMessageWebhook: 'no', outgoingAPIMessageWebhook: 'no', stateWebhook: 'no' }) });

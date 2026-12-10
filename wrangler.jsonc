@@ -7,5 +7,6 @@
   "durable_objects": { "bindings": [{ "name": "DB", "class_name": "Store" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
   "keep_vars": true,
+  "triggers": { "crons": ["*/15 * * * *"] },
   "observability": { "enabled": false }
 }
