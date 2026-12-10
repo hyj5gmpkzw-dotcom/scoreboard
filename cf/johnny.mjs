@@ -104,7 +104,7 @@ export function weeklyMsgs(docs, today) {
       `📞 משימות: ${s.t}${s.n ? ` (כ־${Math.round(s.t / s.n)} ביום)` : ''}`,
       `🏆 מקום ${rank} מתוך ${rows.length} בתיאומים`];
     const avgM = s.n ? s.m / s.n : 0, tpd = s.n ? s.t / s.n : 0;
-    L.push(`📊 ממוצע תיאומים: ${String(Math.round(avgM * 10) / 10)} ביום – ${avgM >= 2 ? `${G('אתה', 'את')} בטווח, היעד הוא 2–4 תיאומים ביום 👍` : `נמוך! ${G('אתה חייב', 'את חייבת')} להגיע ללפחות 2–4 תיאומים ביום`}`);
+    L.push(`📊 ממוצע תיאומים: ${String(Math.round(avgM * 10) / 10)} ביום – ${avgM >= 2 ? `${G('אתה', 'את')} בטווח, היעד הוא 2–4 תיאומים ביום 👍` : `נמוך! ${G('אתה חייב', 'את חייבת')} להגיע לפחות ל־2–4 תיאומים ביום`}`);
     if (s.n && tpd < teamTpd * 0.8 && !usesToChat(docs, r.id, ws, today)) L.push(`☎️ קצב המשימות היומי שלך נמוך (כ־${Math.round(tpd)} ביום). ${G('תבקש', 'תבקשי')} מבן ראובני או מעידו לחבר ${G('אותך', 'אותך')} למערכת השיחות האוטומטית של ToChat – היא תפגיש ${G('אותך', 'אותך')} עם הרבה יותר שיחות בכל יום.`);
     if (r.targetMeetings) L.push(`🎯 יעד שבועי: ${r.targetMeetings * 5} תיאומים – ${G('עשית', 'עשית')} ${s.m} (${Math.round(s.m / (r.targetMeetings * 5) * 100)}%)`);
     L.push(...potential(docs, r.id, r.name, r, today, wk));
