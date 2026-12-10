@@ -68,7 +68,7 @@ export class Store extends DurableObject {
       day.offAlert[id] = time; changed = true;
       const rep = docs['reps/' + id] || {}, first = String(rep.name || '').split(' ')[0];
       if (rep.phone) await waSend(env, rep.phone, `היי ${first}, המערכת זיהתה שהתנתקת (יציאה אחרונה ב־${lg.last}). שים לב להתחבר מחדש, ואם אתה באמצע עבודה – בדוק למה זוהית כמנותק.`);
-      if (cfg.mgrPhone) await waSend(env, cfg.mgrPhone, `⚠️ ${rep.name || 'מתאם'} מנותק מ־${lg.last} (כבר ${now - last} דק׳).`);
+      for (const ph of new Set([cfg.mgrPhone, cfg.idoPhone].filter(Boolean))) await waSend(env, ph, `⚠️ ${rep.name || 'מתאם'} מנותק מ־${lg.last} (כבר ${now - last} דק׳).`);
     }
     return changed;
   }
