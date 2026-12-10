@@ -3,6 +3,8 @@ on:
   schedule:
     - cron: '*/5 6-17 * * 0-4'   # every 5 min, Sun-Thu, 08:00-20:00 Israel (winter)
   workflow_dispatch:
+permissions:
+  contents: write
 concurrency:
   group: bambi-robot
   cancel-in-progress: false
@@ -21,7 +23,10 @@ jobs:
           path: robot/state.json
           key: bambi-state-${{ github.run_id }}
           restore-keys: bambi-state-
-      - run: node robot/bambi.mjs
+      - run: |
+          set -o pipefail
+          mkdir -p robot/last-run
+          node robot/bambi.mjs 2>&1 | tee robot/last-run/log.txt
         env:
           BAMBI_USER: ${{ secrets.BAMBI_USER }}
           BAMBI_PASS: ${{ secrets.BAMBI_PASS }}
@@ -32,6 +37,12 @@ jobs:
         with:
           path: robot/state.json
           key: bambi-state-${{ github.run_id }}
+      - if: failure()
+        run: |
+          mkdir -p robot/last-run && cp -r robot/shots/* robot/last-run/ 2>/dev/null || true
+          date -u > robot/last-run/when.txt
+          git config user.name "bambi-robot" && git config user.email "robot@users.noreply.github.com"
+          git add -f robot/last-run && git commit -m "robot: last failed run" && git push || true
       - if: failure()
         uses: actions/upload-artifact@v4
         with:
