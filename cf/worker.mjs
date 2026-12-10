@@ -13,6 +13,18 @@ async function tokenFor(env, c) {
 }
 const isAdmin = async (req, env) => !!env.ADMIN_CODE && req.headers.get('x-auth') === await tokenFor(env, env.ADMIN_CODE);
 
+// ---- WhatsApp via Green API (secrets GREEN_ID, GREEN_TOKEN; optional GREEN_URL) ----
+const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) return to; let d = to.replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '972' + d.slice(1); return d.length >= 11 ? d + '@c.us' : ''; };
+async function waSend(env, to, message) {
+  if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
+  const chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };
+  const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
+  const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendMessage/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, message }) });
+  const j = await r.json().catch(() => ({}));
+  return r.ok && j.idMessage ? { ok: true, id: j.idMessage } : { ok: false, error: j.message || ('HTTP ' + r.status) };
+}
+const hm = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
+
 export class Store extends DurableObject {
   async all() {
     const m = await this.ctx.storage.list({ prefix: 'doc:' });
@@ -35,8 +47,30 @@ export class Store extends DurableObject {
   async ingest(b) {
     const db = { docs: await this.all() };
     const r = applyIngest(db, b);
-    for (const k of r.changed) await this.ctx.storage.put('doc:' + k, db.docs[k]);
+    const day = b && b.date ? db.docs['days/' + b.date] : null;
+    if (day && r.status === 200) { try { if (await this.alerts(db.docs, day, b.time)) r.changed.push('days/' + b.date); } catch (e) {} }
+    for (const k of [...new Set(r.changed)]) await this.ctx.storage.put('doc:' + k, db.docs[k]);
     return r;
+  }
+  // A rep who logged in today and has been out of Bambi 10+ min (and isn't active in ToChat) gets one WhatsApp per disconnect; so does the manager.
+  async alerts(docs, day, time) {
+    const env = this.env, cfg = docs['config/main'] || {};
+    if (!env.GREEN_ID || cfg.waAlerts === false) return false;
+    const now = hm(time), from = hm(cfg.alertFrom || '08:30'), until = hm(cfg.alertUntil || '17:00'), off = +(cfg.paceOff || 10);
+    if (now == null || now < from || now > until) return false;
+    day.offAlert = day.offAlert || {}; let changed = false;
+    for (const [id, lg] of Object.entries(day.login || {})) {
+      if (!lg.first) continue;
+      const last = hm(lg.last), tc = hm(day.tcActive?.[id]);
+      const offNow = last != null && now - last > off && !(tc != null && now - tc <= off);
+      if (!offNow) { if (day.offAlert[id]) { delete day.offAlert[id]; changed = true; } continue; }
+      if (day.offAlert[id]) continue;
+      day.offAlert[id] = time; changed = true;
+      const rep = docs['reps/' + id] || {}, first = String(rep.name || '').split(' ')[0];
+      if (rep.phone) await waSend(env, rep.phone, `היי ${first}, המערכת זיהתה שהתנתקת (יציאה אחרונה ב־${lg.last}). שים לב להתחבר מחדש, ואם אתה באמצע עבודה – בדוק למה זוהית כמנותק.`);
+      if (cfg.mgrPhone) await waSend(env, cfg.mgrPhone, `⚠️ ${rep.name || 'מתאם'} מנותק מ־${lg.last} (כבר ${now - last} דק׳).`);
+    }
+    return changed;
   }
 }
 
@@ -71,6 +105,14 @@ export default {
       const b = await req.json().catch(() => null);
       const r = await db.ingest(b);
       return json(r.body, r.status);
+    }
+    if (p === '/api/wa') {
+      if (req.method !== 'POST') return json({ error: 'method' }, 405);
+      if (!await isAdmin(req, env)) return json({ error: 'unauthorized' }, 401);
+      const b = await req.json().catch(() => ({}));
+      if (b.status) return json({ configured: !!(env.GREEN_ID && env.GREEN_TOKEN) });
+      const r = await waSend(env, b.to, String(b.text || '').slice(0, 4000));
+      return json(r, r.ok ? 200 : 400);
     }
     if (p === '/api/ocr') return json({ error: 'זיהוי תמונות לא זמין בשרת הזה – הנתונים מגיעים מהרובוט.' }, 501);
     if (p.startsWith('/api/')) return json({ error: 'not found' }, 404);

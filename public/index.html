@@ -683,7 +683,8 @@ function eodView(){
   return`<div class="card"><div class="row" style="justify-content:space-between"><h3 style="margin:0">${esc(S.reps[id].name)}</h3><span class="chip ${M.tips.length?'warn':''}">${M.tips.length?M.tips.length+' נקודות לשיפור':'יום טוב'}</span></div>
   <pre style="white-space:pre-wrap;font-family:inherit;direction:rtl;margin:8px 0">${esc(M.text)}</pre>
   <div class="row">${waNum(ph)?`<a class="btn sm pri" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="${waLink(ph,M.text)}">שלח בוואטסאפ</a>`:'<span class="small neg">אין טלפון למתאם (הגדרות ← נציגים)</span>'}<button class="btn sm" data-act="eodCopy" data-id="${id}">העתק</button></div></div>`}).join('');
- return`<div class="card"><h2 style="margin-top:0">סיכום יומי</h2><div class="row"><input type="date" value="${d}" data-act-change="eodd"><span class="small mut">ייעול: פחות מ־${P.minH} שעות עבודה, או ${P.brk}+ דקות בלי פעילות, מסומנים כנקודה לשיפור. תחזית = הקצב הממוצע השבוע/החודש כפול ימי העבודה שנותרו.</span></div></div>${status}
+ const sendAll=window.__auth?.wa?`<div class="card"><h3 style="margin-top:0">שליחה אוטומטית בוואטסאפ</h3><p class="small mut">שולח מהבוט: סיכום אישי לכל מתאם שיש לו טלפון, סיכום מנהל אליך${S.cfg.waGroup?' והודעה לקבוצה':''}.</p><div class="row"><button class="btn pri" data-act="eodSendAll">📲 שלח הכל עכשיו</button><label class="small">מזהה קבוצה (אופציונלי) <input value="${esc(S.cfg.waGroup||'')}" data-act-change="waGroup" placeholder="120363…@g.us" style="width:14em"></label></div>${S.eodSent?`<p class="small">${esc(S.eodSent)}</p>`:''}</div>`:'';
+ return`<div class="card"><h2 style="margin-top:0">סיכום יומי</h2><div class="row"><input type="date" value="${d}" data-act-change="eodd"><span class="small mut">ייעול: פחות מ־${P.minH} שעות עבודה, או ${P.brk}+ דקות בלי פעילות, מסומנים כנקודה לשיפור. תחזית = הקצב הממוצע השבוע/החודש כפול ימי העבודה שנותרו.</span></div></div>${status}${sendAll}
  <div class="card"><h3 style="margin-top:0">הודעה לקבוצת החברה</h3><pre style="white-space:pre-wrap;font-family:inherit;direction:rtl">${esc(grp)}</pre>
  <div class="row"><a class="btn sm pri" style="display:inline-flex;align-items:center;text-decoration:none" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(grp)}">שלח לקבוצה בוואטסאפ</a><button class="btn sm" data-act="pngTeam" data-k="day" data-d="${d}">📷 צילום סיכום היום</button><button class="btn sm" data-act="eodCopy" data-id="grp">העתק</button></div></div>
  <div class="card"><h3 style="margin-top:0">סיכום למנהל</h3><pre style="white-space:pre-wrap;font-family:inherit;direction:rtl">${esc(mgr)}</pre>
@@ -1798,6 +1799,11 @@ const ACT={
  saveTarget:async b=>{const id=b.dataset.id,doc={...S.reps[id],targetMeetings:nOrNull($('#tg-m').value),targetArrivals:nOrNull($('#tg-a').value),workdays:[...document.querySelectorAll('.wd:checked')].map(x=>+x.value)};try{await put('reps/'+id,doc);toast('היעדים נשמרו')}catch(e){toast(werr(e))}},
  qk:b=>{S.view.qk=b.dataset.k;render(true)},
  quick:b=>{const Q=quick(b.dataset.id,qPeriod(b.dataset.k||'day',b.dataset.d||ilDate()));S.modal={type:'html',raw:quickHTML(Q),q:Q};renderModal()},
+ eodSendAll:async()=>{const M=S.eodMsgs||{},ids=Object.keys(M).filter(k=>k!=='mgr'&&k!=='grp');let ok=0,bad=[];S.eodSent='שולח…';render(true);
+  for(const id of ids){const ph=S.reps[id]?.phone;if(!waNum(ph)){bad.push((S.reps[id]?.name||id)+' (אין טלפון)');continue}const r=await window.__auth.wa(ph,M[id]);r.ok?ok++:bad.push((S.reps[id]?.name||id)+' ('+(r.error||'שגיאה')+')')}
+  if(S.cfg.mgrPhone&&M.mgr){const r=await window.__auth.wa(S.cfg.mgrPhone,M.mgr);r.ok?ok++:bad.push('מנהל ('+(r.error||'שגיאה')+')')}
+  if(S.cfg.waGroup&&M.grp){const r=await window.__auth.wa(S.cfg.waGroup,M.grp);r.ok?ok++:bad.push('קבוצה ('+(r.error||'שגיאה')+')')}
+  S.eodSent=`נשלחו ${ok} הודעות.${bad.length?' לא נשלחו: '+bad.join(', '):''}`;render(true)},
  eodCopy:async b=>{const t=S.eodMsgs?.[b.dataset.id]||'';try{await navigator.clipboard.writeText(t);toast('הועתק')}catch{toast('לא ניתן להעתיק')}},
  copyQ:async b=>{const t=b?.dataset?.id?quick(b.dataset.id,qPeriod(b.dataset.k||'day',b.dataset.d||ilDate())).text:(S.modal?.q?.text||'');try{await navigator.clipboard.writeText(t);toast('הועתק')}catch{toast('לא ניתן להעתיק')}},
  png:async b=>{toast('מפיק תמונה…');const Q=quick(b.dataset.id,qPeriod(b.dataset.k||'day',b.dataset.d||ilDate()));const blob=await renderA4((dr,x)=>drawRep(Q,dr,x));const blob2=Q.RC?await renderA4((dr,x)=>drawRecall(Q,Q.RC,dr,x)):null;showPNG(blob,`דוח-${Q.full}-${Q.P.a}.png`,S.reps[Q.id]?.phone,Q.text,`${Q.full} · דוח ${Q.kind}`,blob2)},
@@ -1858,6 +1864,7 @@ document.addEventListener('click',e=>{const wa=e.target.closest('a[data-wa]');if
  const sa=e.target.closest('a[data-sent]');if(sa){S.sent=S.sent||{};S.sent[sa.dataset.sent]=1;setTimeout(()=>render(),400);return}const b=e.target.closest('[data-act]');if(b&&ACT[b.dataset.act]){e.preventDefault?.();ACT[b.dataset.act](b,e)}else if(e.target.id==='modal'){S.modal=null;renderModal()}});
 document.addEventListener('change',e=>{
  const t=e.target,a=t.dataset.actChange;
+ if(a==='waGroup'){put('config/main',{...S.cfg,waGroup:t.value.trim()}).then(()=>toast('נשמר')).catch(e=>toast(werr(e)));return}
  if(a==='eodd'){S.view.eodd=t.value;render(true);return}
  if(a==='mgrPhone'){const ph=t.value.trim();if(ph&&!waNum(ph)){toast('מספר לא תקין');return}put('config/main',{...S.cfg,mgrPhone:ph}).then(()=>toast('נשמר')).catch(e=>toast(werr(e)));return}
  if(a==='idoPhone'){const ph=t.value.trim();if(ph&&!waNum(ph)){toast('מספר לא תקין');return}put('config/main',{...S.cfg,idoPhone:ph}).then(()=>toast('נשמר')).catch(e=>toast(werr(e)));return}

@@ -83,6 +83,8 @@
       return true;
     },
     logout: () => { try { localStorage.removeItem(TK); } catch {} },
-    importDocs: async d => write({ op: 'import', docs: d })
+    importDocs: async d => write({ op: 'import', docs: d }),
+    wa: async (to, text) => { const r = await fetch('/api/wa', { method: 'POST', headers: hdr(), body: JSON.stringify({ to, text }) }); return r.json().catch(() => ({ ok: false })); },
+    waStatus: async () => { const r = await fetch('/api/wa', { method: 'POST', headers: hdr(), body: JSON.stringify({ status: 1 }) }); return r.ok ? r.json() : { configured: false }; }
   };
 })();
