@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
+      - run: npm i --no-save playwright-core@1 playwright@1 && npx playwright install --with-deps chromium
       - uses: actions/cache/restore@v4
         with:
           path: robot/state.json

@@ -27,6 +27,12 @@ export default async req => {
   const tok = process.env.ROBOT_TOKEN;
   if (!tok || req.headers.get('x-robot') !== tok) return Response.json({ error: 'unauthorized' }, { status: 401 });
   const b = await req.json().catch(() => null);
+  if (b && b.status) { // robot heartbeat / error report, readable at /api/db -> config/robot
+    const db0 = (await store().get('db', { type: 'json' })) || { docs: {} };
+    db0.docs['config/robot'] = { at: new Date().toISOString(), status: String(b.status).slice(0, 40), msg: String(b.msg || '').slice(0, 2000), host: String(b.host || '').slice(0, 60) };
+    await store().setJSON('db', db0);
+    return Response.json({ ok: true });
+  }
   if (!b || !/^\d{4}-\d{2}-\d{2}$/.test(b.date || '') || !/^\d{1,2}:\d{2}$/.test(b.time || '')) return Response.json({ error: 'bad payload' }, { status: 400 });
 
   const db = (await store().get('db', { type: 'json' })) || { docs: {} };

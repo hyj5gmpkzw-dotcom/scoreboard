@@ -1,7 +1,7 @@
 // Bambi robot: reads today's numbers from Bambi (BMBY) and sends them to the scoreboard site.
 // Env: BAMBI_USER, BAMBI_PASS, SITE_URL (e.g. https://xxx.netlify.app), ROBOT_TOKEN
 // Optional: STATE_FILE (saved login session, default robot/state.json), DRY=1 (print, don't send)
-import { chromium } from 'playwright';
+import { chromium } from 'playwright-core';
 import fs from 'node:fs';
 
 const BASE = 'https://mbeat.bmby.com';
@@ -141,7 +141,7 @@ async function readCalendar(page) {
 }
 
 async function main() {
-  const browser = await chromium.launch();
+  const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   const ctx = await browser.newContext({ locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(fs.existsSync(STATE) ? { storageState: STATE } : {}) });
   const page = await ctx.newPage();
   const payload = { date, time };
@@ -160,4 +160,8 @@ async function main() {
   log('site answered', r.status, JSON.stringify(j));
   if (!r.ok) process.exit(1);
 }
-main().catch(e => { console.error(e); process.exit(1); });
+async function report(status, msg) {
+  if (!process.env.SITE_URL || process.env.DRY) return;
+  try { await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/ingest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-robot': process.env.ROBOT_TOKEN }, body: JSON.stringify({ status, msg, host: process.env.COMPUTERNAME || process.env.HOSTNAME || '' }) }); } catch {}
+}
+main().then(() => report('ok', 'last run ' + time)).catch(async e => { console.error(e); await report('error', time + ' ' + (e.stack || e.message || String(e))); process.exit(1); });
