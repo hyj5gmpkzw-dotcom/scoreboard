@@ -157,6 +157,11 @@ export default {
       if (!await isAdmin(req, env)) return json({ error: 'unauthorized' }, 401);
       const b = await req.json().catch(() => ({}));
       if (b.status) return json({ configured: !!(env.GREEN_ID && env.GREEN_TOKEN) });
+      if (b.setWebhook) { // point Green API's incoming-message webhook at this site
+        const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
+        const r = await fetch(`${base}/waInstance${env.GREEN_ID}/setSettings/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ webhookUrl: url.origin + '/api/wa-in?k=' + env.ROBOT_TOKEN, incomingWebhook: 'yes', outgoingWebhook: 'no', outgoingMessageWebhook: 'no', outgoingAPIMessageWebhook: 'no', stateWebhook: 'no' }) });
+        return json({ status: r.status, body: await r.text() });
+      }
       const r = await waSend(env, b.to, String(b.text || '').slice(0, 4000));
       return json(r, r.ok ? 200 : 400);
     }
