@@ -148,6 +148,35 @@ async function readCalendar(page) {
   return out;
 }
 
+
+// ---- 4) ToChat (dialer): calls per rep, from the "ביצועים" real-time table ----
+async function readToChat() {
+  const dir = process.env.TOCHAT_PROFILE;
+  if (!dir || !fs.existsSync(dir)) return null;
+  const ctx = await chromium.launchPersistentContext(dir, { headless: !process.env.HEADED, locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
+  try {
+    const page = ctx.pages()[0] || await ctx.newPage();
+    await page.goto('https://app.tochat.co.il/representatives', { waitUntil: 'domcontentloaded' });
+    for (let i = 0; i < 40; i++) {
+      if (await page.locator('text=שיחות יוצאות').first().count().catch(() => 0)) break;
+      if (await page.locator('text=התחברות למערכת').first().count().catch(() => 0)) throw new Error('ToChat needs a manual login (run tochat-login.bat)');
+      await page.waitForTimeout(1000);
+    }
+    await page.waitForTimeout(2500);
+    const R = await page.evaluate(() => [...document.querySelectorAll('tr')].map(tr => [...tr.children].map(td => (td.innerText || '').replace(/\s+/g, ' ').trim())));
+    const hi = R.findIndex(r => r.some(c => /שם/.test(c)) && r.some(c => /שיחות יוצאות/.test(c)));
+    if (hi < 0) { await shot(page, 'tochat'); throw new Error('ToChat table not found'); }
+    const H = R[hi], col = re => H.findIndex(c => re.test(c)), n = x => { const m = /-?\d+/.exec(x || ''); return m ? +m[0] : null; };
+    const iName = col(/שם/), iStat = col(/סטטוס|חייגן/), iCalls = col(/שיחות יוצאות/), iHand = col(/נוהלו/), iClose = col(/סגירות/);
+    const out = R.slice(hi + 1).filter(r => r.length === H.length && clean(r[iName])).map(r => ({
+      name: clean(r[iName]), status: clean([r[col(/חייגן/)], r[col(/סטטוס/)]].filter(Boolean).join(' ')),
+      calls: n(r[iCalls]), handled: n(r[iHand]), closings: n(r[iClose])
+    }));
+    log('tochat rows', out.length);
+    return out;
+  } finally { await ctx.close(); }
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   const ctx = await browser.newContext({ locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(fs.existsSync(STATE) ? { storageState: STATE } : {}) });
@@ -161,6 +190,7 @@ async function main() {
     }
     await ctx.storageState({ path: STATE });
   } finally { await browser.close(); }
+  try { const tc = await readToChat(); if (tc) payload.tochat = tc; } catch (e) { log('FAILED tochat', e.message); payload.tochatError = e.message; }
   if (!payload.activity && !payload.login && !payload.cal) throw new Error('nothing read from Bambi');
   if (process.env.DRY) { console.log(JSON.stringify(payload, null, 1)); return; }
   const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/ingest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-robot': process.env.ROBOT_TOKEN }, body: JSON.stringify(payload) });

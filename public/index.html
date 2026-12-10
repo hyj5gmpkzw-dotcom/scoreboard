@@ -422,8 +422,9 @@ function pace(d,id){
  const lg=day.login?.[id],pu=(day.pulse?.[id]||[]).slice().sort((a,b)=>a[0]-b[0]),P=PACE(),now=hm2m(ilTime());
  if(!lg&&!pu.length)return null;
  const first=hm2m(lg?.first),last=hm2m(lg?.last);
- if(lg&&first==null)return{k:'none',t:'לא התחבר'};
- if(last!=null&&now-last>P.off)return{k:'off',t:'מנותק'};
+ if(lg&&first==null&&!day.tcActive?.[id])return{k:'none',t:'לא התחבר'};
+ const tcA=hm2m(day.tcActive?.[id]),tcOn=tcA!=null&&now-tcA<=P.off;
+ if(last!=null&&now-last>P.off&&!tcOn)return{k:'off',t:'מנותק'};
  if(!pu.length)return null;
  let lastUp=null;for(let i=1;i<pu.length;i++)if(pu[i][1]>pu[i-1][1])lastUp=pu[i][0];if(lastUp==null&&pu.length<3&&pu[pu.length-1][1]>0)lastUp=pu[pu.length-1][0];
  const start=first??pu[0][0],win=Math.min(60,now-start),at=t=>{let v=pu[0][1];for(const x of pu)if(x[0]<=t)v=x[1];return v};

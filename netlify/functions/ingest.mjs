@@ -49,7 +49,9 @@ export default async req => {
     e[f] = { v, asOf, src: 'bmby' };
   };
 
+  const tcCalls = name => { const id = idOf(name); const t = (Array.isArray(b.tochat) ? b.tochat.find(x => idOf(x.name) === id) : null); return t ? (num(t.calls) || 0) : 0; };
   for (const r of b.activity || []) {
+    if (r.tasksDone != null && String(r.tasksDone).trim() !== '') r.tasksDone = (num(r.tasksDone) || 0) + tcCalls(r.name);
     const id = idOf(r.name); if (!id) { unmatched.add(norm(r.name)); continue; }
     setF(id, norm(r.name), 'tasks', num(r.tasksDone));
     setF(id, norm(r.name), 'meetings', num(r.meetingsCreated));
@@ -64,6 +66,17 @@ export default async req => {
       if (p.length > 300) p.splice(0, p.length - 300);
     }
   }
+  // ToChat dialer: calls count as tasks (added to Bambi's), and "active" there means the rep is working.
+  if (Array.isArray(b.tochat)) {
+    day.tc = day.tc || {};
+    day.tcActive = day.tcActive || {};
+    for (const r of b.tochat) {
+      const id = idOf(r.name); if (!id) { unmatched.add(norm(r.name)); continue; }
+      day.tc[id] = { calls: num(r.calls), handled: num(r.handled), closings: num(r.closings), status: String(r.status || ''), at: b.time };
+      if (/פעיל/.test(r.status || '')) day.tcActive[id] = b.time;
+    }
+  }
+  if (b.tochatError) day.tcError = { at: b.time, msg: String(b.tochatError).slice(0, 300) };
   if (b.login) {
     day.login = day.login || {};
     for (const r of b.login) {
