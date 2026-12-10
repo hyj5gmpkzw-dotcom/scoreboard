@@ -52,6 +52,10 @@ export default {
       if (!await isAdmin(req, env)) return json({ error: 'unauthorized' }, 401);
       const b = await req.json().catch(() => null);
       if (!b) return json({ error: 'bad json' }, 400);
+      if (b.op === 'pullNetlify') { // one-time migration: copy everything from the old Netlify site
+        const src = await fetch('https://derech-eretz-scoreboard-1l72.netlify.app/api/db').then(r => r.json());
+        return json(await db.write({ op: 'import', docs: src.docs || {} }));
+      }
       const r = await db.write(b);
       return json(r, r.error ? 400 : 200);
     }
