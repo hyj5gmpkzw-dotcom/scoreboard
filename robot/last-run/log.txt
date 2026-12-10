@@ -1,4 +1,4 @@
-10:11:26 logging in
+10:14:13 logging in
 Error: login did not go through (wrong details or a verification step)
     at ensureLogin (file:///home/runner/work/scoreboard/scoreboard/robot/bambi.mjs:40:89)
     at async main (file:///home/runner/work/scoreboard/scoreboard/robot/bambi.mjs:149:5)
