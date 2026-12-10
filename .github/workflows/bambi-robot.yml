@@ -2,8 +2,10 @@ name: Bambi robot
 on:
   schedule:
     - cron: '*/5 6-17 * * 0-4'   # every 5 min, Sun-Thu, 08:00-20:00 Israel (winter)
-  workflow_dispatch: {}
-concurrency: { group: bambi-robot, cancel-in-progress: false }
+  workflow_dispatch:
+concurrency:
+  group: bambi-robot
+  cancel-in-progress: false
 jobs:
   run:
     runs-on: ubuntu-latest
@@ -11,10 +13,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
+        with:
+          node-version: 22
       - run: npm i --no-save playwright@1 && npx playwright install --with-deps chromium
       - uses: actions/cache/restore@v4
-        with: { path: robot/state.json, key: bambi-state-${{ github.run_id }}, restore-keys: bambi-state- }
+        with:
+          path: robot/state.json
+          key: bambi-state-${{ github.run_id }}
+          restore-keys: bambi-state-
       - run: node robot/bambi.mjs
         env:
           BAMBI_USER: ${{ secrets.BAMBI_USER }}
@@ -23,7 +29,12 @@ jobs:
           ROBOT_TOKEN: ${{ secrets.ROBOT_TOKEN }}
       - if: always()
         uses: actions/cache/save@v4
-        with: { path: robot/state.json, key: bambi-state-${{ github.run_id }} }
+        with:
+          path: robot/state.json
+          key: bambi-state-${{ github.run_id }}
       - if: failure()
         uses: actions/upload-artifact@v4
-        with: { name: screenshots, path: robot/shots, if-no-files-found: ignore }
+        with:
+          name: screenshots
+          path: robot/shots
+          if-no-files-found: ignore
