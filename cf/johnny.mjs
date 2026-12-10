@@ -104,27 +104,39 @@ function forecastNums(docs, id, today) {
   return { f, f2 };
 }
 function steps(docs, rep, today, wk, opts) {
-  const G = g(rep.name, rep), S = [];
+  const G = g(rep.name, rep), S = [], R = arrivalRate(docs, rep.id, today), back = wk.c ? Math.max(1, Math.round(wk.c * R.r)) : 0;
   S.push(opts.lowMeet ? `לקבוע כל יום 2–4 פגישות. ${opts.lowMeetTxt}` : 'להמשיך לקבוע כל יום 2–4 פגישות 👍');
-  if (wk.c) S.push(`להתקשר לכל מי שביטל ולקבוע מחדש:\n${wk.canc.map(m => `   • ${m.client}${m.ph5 ? ' …' + m.ph5 : ''}`).join('\n')}`);
-  S.push('לאשר הגעה יום לפני כל פגישה ובבוקר של הפגישה.');
+  if (wk.c) {
+    S.push(`להתקשר לכל מי שביטל ולקבוע מחדש:\n${wk.canc.map(m => `• ${m.client}${m.ph5 ? ' …' + m.ph5 : ''}`).join('\n')}`);
+    S.push(`אם ${G('תתאם', 'תתאמי')} אותם שוב – לפי אחוז ההגעה שלך יגיעו מהם עוד ${back === 1 ? 'פגישה אחת' : back + ' פגישות'}.`);
+  }
   if (opts.lowTasks) S.push(`לבקש מבן ראובני או מעידו לחבר ${G('אותך', 'אותך')} לחייגן האוטומטי של ToChat – ככה ${G('תדבר', 'תדברי')} עם הרבה יותר אנשים כל יום.`);
-  return S.map((x, i) => `${i + 1}. ${x}`);
+  return { lines: S.map((x, i) => `${i + 1}. ${x}`), back, R };
+}
+function headLines(G, o) {
+  const L = [`📅 ${G('קבעת', 'קבעת')} ${o.m} ${o.m === 1 ? 'פגישה' : 'פגישות'}`];
+  if (o.t != null) L.push(`📞 ${G('עשית', 'עשית')} ${o.t} משימות${o.tpd != null ? ` (בערך ${Math.round(o.tpd)} ביום)` : ''}`);
+  if (o.a) L.push(`✅ ${o.a} ${o.a === 1 ? 'לקוח הגיע' : 'לקוחות הגיעו'} לפגישה`);
+  if (o.c) L.push(`❌ ${o.c} ${o.c === 1 ? 'פגישה בוטלה' : 'פגישות בוטלו'}`);
+  if (o.R) L.push(`📈 אחוז הגעה: ${Math.round(o.R.r * 100)}% מהפגישות שלך מגיעות`);
+  if (o.rank) L.push(`🏆 מקום ${o.rank} בצוות`);
+  return L;
+}
+function rocket(G, F, back) {
+  if (!F) return [];
+  const x = F.f2 + back;
+  return ['', `🚀 אם ${G('תעשה', 'תעשי')} את זה – ${G('תגיע', 'תגיעי')} החודש לבערך ${x} הגעות\nבמקום ${F.f}.`];
 }
 export function dailyMsgs(docs, d) {
   const day = docs['days/' + d] || {}, ws = addD(d, -dow(d)), out = [];
   for (const rep of activeReps(docs)) {
-    const e = day.entries?.[rep.id], m = v(e, 'meetings') ?? 0;
+    const e = day.entries?.[rep.id], m = v(e, 'meetings') ?? 0, t = v(e, 'tasks');
     const cal = (day.cal || []).filter(x => x.rep === rep.id);
-    if (v(e, 'tasks') == null && v(e, 'meetings') == null && !cal.length) continue;
-    const G = g(rep.name, rep), wk = weekCal(docs, rep.id, ws, d), came = cal.filter(x => x.arr === 1).length, canc = cal.filter(x => x.canc).length;
-    const L = [`היי ${first(rep.name)} 👋 ככה היה היום:`, `📅 ${G('קבעת', 'קבעת')} ${m} ${m === 1 ? 'פגישה' : 'פגישות'}`];
-    if (came) L.push(`✅ ${came} ${came === 1 ? 'לקוח הגיע' : 'לקוחות הגיעו'} לפגישה`);
-    if (canc) L.push(`❌ ${canc} ${canc === 1 ? 'פגישה בוטלה' : 'פגישות בוטלו'}`);
-    L.push('', '*מה עושים מחר:*', ...steps(docs, rep, d, wk, { lowMeet: m < 2, lowMeetTxt: `היום ${m === 0 ? 'לא קבעת' : 'קבעת רק ' + m}.` }));
-    const F = forecastNums(docs, rep.id, d);
-    if (F) L.push('', `🚀 אם ${G('תעשה', 'תעשי')} את זה – ${G('תגיע', 'תגיעי')} החודש לבערך ${F.f2} הגעות במקום ${F.f}.`);
-    L.push('', 'בהצלחה מחר! 💪');
+    if (t == null && v(e, 'meetings') == null && !cal.length) continue;
+    const G = g(rep.name, rep), wk = weekCal(docs, rep.id, ws, d);
+    const st = steps(docs, rep, d, wk, { lowMeet: m < 2, lowMeetTxt: `היום ${m === 0 ? 'לא קבעת' : 'קבעת רק ' + m}.` });
+    const L = [`היי ${first(rep.name)} 👋 ככה היה היום:`, ...headLines(G, { m, t, a: cal.filter(x => x.arr === 1).length, c: cal.filter(x => x.canc).length, R: st.R.own ? st.R : null }),
+      '', '*מה עושים מחר:*', '', ...st.lines, ...rocket(G, forecastNums(docs, rep.id, d), st.back), '', 'בהצלחה מחר! 💪'];
     out.push({ id: rep.id, name: rep.name, phone: rep.phone || '', text: L.join('\n') });
   }
   return out;
@@ -134,15 +146,10 @@ export function weeklyMsgs(docs, today) {
   const rows = reps.map(r => ({ r, s: sumAct(docs, r.id, ws, today), wk: weekCal(docs, r.id, ws, we) })).filter(x => x.s.n || x.wk.n);
   const tot = rows.reduce((a, x) => [a[0] + x.s.t, a[1] + x.s.n], [0, 0]), teamTpd = tot[1] ? tot[0] / tot[1] : 0, out = [];
   for (const { r, s, wk } of rows) {
-    const G = g(r.name, r), rank = 1 + rows.filter(x => x.s.m > s.m).length, perDay = s.n ? s.m / s.n : 0, tpd = s.n ? s.t / s.n : 0;
-    const L = [`היי ${first(r.name)} 👋 ככה היה השבוע שלך:`, `📅 ${G('קבעת', 'קבעת')} ${s.m} ${s.m === 1 ? 'פגישה' : 'פגישות'}`];
-    if (wk.a) L.push(`✅ ${wk.a} ${wk.a === 1 ? 'לקוח הגיע' : 'לקוחות הגיעו'} לפגישה`);
-    if (wk.c) L.push(`❌ ${wk.c} ${wk.c === 1 ? 'פגישה בוטלה' : 'פגישות בוטלו'}`);
-    L.push(`🏆 מקום ${rank} בצוות`);
-    L.push('', '*מה עושים בשבוע הבא:*', ...steps(docs, r, today, wk, { lowMeet: perDay < 2, lowMeetTxt: `השבוע ${G('קבעת', 'קבעת')} ${perDay < 1 ? 'פחות מפגישה אחת' : 'בערך פגישה אחת'} ביום – צריך יותר!`, lowTasks: s.n && tpd < teamTpd * 0.8 && !usesToChat(docs, r.id, ws, today) }));
-    const F = forecastNums(docs, r.id, today);
-    if (F) L.push('', `🚀 אם ${G('תעשה', 'תעשי')} את זה – ${G('תגיע', 'תגיעי')} החודש לבערך ${F.f2} הגעות במקום ${F.f}.`);
-    L.push('', 'שבוע טוב! 💪');
+    const G = g(r.name, r), rank = 1 + rows.filter(x => x.s.m > s.m).length, perDay = s.n ? s.m / s.n : 0, tpd = s.n ? s.t / s.n : null;
+    const st = steps(docs, r, today, wk, { lowMeet: perDay < 2, lowMeetTxt: `השבוע ${G('קבעת', 'קבעת')} ${perDay < 1 ? 'פחות מפגישה אחת' : 'בערך פגישה אחת'} ביום – צריך יותר!`, lowTasks: s.n && tpd < teamTpd * 0.8 && !usesToChat(docs, r.id, ws, today) });
+    const L = [`היי ${first(r.name)} 👋 ככה היה השבוע שלך:`, ...headLines(G, { m: s.m, t: s.t, tpd, a: wk.a, c: wk.c, R: st.R.own ? st.R : null, rank }),
+      '', '*מה עושים בשבוע הבא:*', '', ...st.lines, ...rocket(G, forecastNums(docs, r.id, today), st.back), 'שבוע טוב! 💪'];
     out.push({ id: r.id, name: r.name, phone: r.phone || '', text: L.join('\n') });
   }
   return out;
