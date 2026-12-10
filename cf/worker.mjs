@@ -25,6 +25,46 @@ async function waSend(env, to, message) {
 }
 const hm = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
 
+
+// ---- Johnny answers on WhatsApp — only to Haim. Messages from anyone else are never acted on; Haim gets a copy. ----
+const OWNER = '972528284022@c.us';
+const ilNow = () => { const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()); const g = t => f.find(x => x.type === t).value; return { date: `${g('year')}-${g('month')}-${g('day')}`, time: `${g('hour').replace('24', '00')}:${g('minute')}` }; };
+const val = (e, f) => e?.[f]?.v == null ? null : Number(e[f].v);
+function boardText(docs, date, time) {
+  const day = docs['days/' + date]; if (!day) return `אין עדיין נתונים להיום (${date}).`;
+  const cfg = docs['config/main'] || {}, off = +(cfg.paceOff || 10), now = hm(time);
+  const rows = Object.entries(day.entries || {}).filter(([id]) => (docs['reps/' + id] || {}).active !== false).map(([id, e]) => {
+    const lg = day.login?.[id], last = hm(lg?.last), tc = hm(day.tcActive?.[id]);
+    const st = !lg?.first && !day.tcActive?.[id] ? 'לא התחבר' : (last != null && now - last > off && !(tc != null && now - tc <= off)) ? `🔴 מנותק מ־${lg.last}` : '🟢';
+    return { name: docs['reps/' + id]?.name || e.name, t: val(e, 'tasks') || 0, m: val(e, 'meetings') || 0, a: val(e, 'arrivals') || 0, st };
+  }).filter(r => r.st !== 'לא התחבר' || r.t || r.m).sort((x, y) => y.m - x.m || y.t - x.t);
+  const T = f => rows.reduce((s, r) => s + r[f], 0);
+  return [`📊 לוח תוצאות – ${time} (עדכון אחרון ${day.updatedTime || '—'})`, `צוות: ${T('m')} תיאומים · ${T('a')} הגעות · ${T('t')} משימות`, '',
+    ...rows.map((r, i) => `${i + 1}. ${r.name} – ${r.m} תיאומים · ${r.t} משימות${r.a ? ` · ${r.a} הגעות` : ''} ${r.st}`)].join('\n');
+}
+function calText(docs, date) {
+  const L = (docs['days/' + date]?.cal || []).slice().sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  if (!L.length) return 'אין פגישות ביומן להיום.';
+  const nm = id => docs['reps/' + id]?.name || '';
+  return ['📅 פגישות היום', ...L.map(m => `${m.time} ${m.client} (${nm(m.rep) || m.coordRaw}) – ${m.canc ? '❌ בוטל' : m.arr === 1 ? '✅ הגיע' : '⏳ לוודא הגעה'}`)].join('\n');
+}
+async function waIncoming(env, docs, body) {
+  if (body?.typeWebhook !== 'incomingMessageReceived') return;
+  const chat = body.senderData?.chatId || '', md = body.messageData || {};
+  const text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
+  if (chat !== OWNER) { // not Haim: no action, just let Haim know
+    if (!chat.endsWith('@g.us') && text) await waSend(env, OWNER, `📩 הודעה לג׳וני מ־${body.senderData?.senderName || ''} (${chat.replace('@c.us', '')}):\n${text.slice(0, 500)}\n\nלא ביצעתי כלום – אני מקבל הוראות רק ממך.`);
+    return;
+  }
+  const { date, time } = ilNow(), q = text.replace(/[?!.]/g, '');
+  let a;
+  if (/לוח|מצב|סטטוס|תוצאות|מי מוביל/.test(q)) a = boardText(docs, date, time);
+  else if (/מנותק/.test(q)) { const b = boardText(docs, date, time).split('\n').filter(l => l.includes('מנותק')); a = b.length ? '🔴 מנותקים עכשיו:\n' + b.join('\n') : 'אף אחד לא מנותק כרגע 👍'; }
+  else if (/יומן|פגישות|הגעות/.test(q)) a = calText(docs, date);
+  else a = 'היי חיים 👋 אפשר לשאול אותי:\n• "לוח" – מצב הצוות עכשיו\n• "מנותקים" – מי מנותק\n• "יומן" – הפגישות של היום';
+  await waSend(env, OWNER, a);
+}
+
 export class Store extends DurableObject {
   async all() {
     const m = await this.ctx.storage.list({ prefix: 'doc:' });
@@ -105,6 +145,12 @@ export default {
       const b = await req.json().catch(() => null);
       const r = await db.ingest(b);
       return json(r.body, r.status);
+    }
+    if (p === '/api/wa-in') { // Green API webhook
+      if (!env.ROBOT_TOKEN || url.searchParams.get('k') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
+      const b = await req.json().catch(() => null);
+      try { await waIncoming(env, await db.read(), b); } catch (e) {}
+      return json({ ok: true });
     }
     if (p === '/api/wa') {
       if (req.method !== 'POST') return json({ error: 'method' }, 405);
