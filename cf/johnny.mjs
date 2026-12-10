@@ -79,10 +79,11 @@ function monthForecast(docs, id, today, G) {
   const ms = today.slice(0, 8) + '01', me = addD(new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7), 1)).toISOString().slice(0, 10), -1);
   let a = 0, done = 0, left = 0;
   for (let d = ms; d <= me; d = addD(d, 1)) {
+    if (d <= today) for (const m of docs['days/' + d]?.cal || []) if (m.rep === id && m.arr === 1) a++;
     if (dow(d) > 4) continue;
-    if (d <= today) { done++; for (const m of docs['days/' + d]?.cal || []) if (m.rep === id && m.arr === 1) a++; } else left++;
+    if (d <= today) done++; else left++;
   }
-  if (!done) return [];
+  if (!done || !a) return [];
   const rest = a / done * left, f = Math.round(a + rest), f2 = Math.round(a + rest * 1.2), mn = MONTHS[+today.slice(5, 7) - 1];
   return [`📆 תחזית ל${mn}: עד היום ${a} הגעות. בקצב הנוכחי ${G('תסיים', 'תסיימי')} את החודש עם כ־${f} הגעות. אם ${G('תעלה', 'תעלי')} את קצב התיאומים ב־20% – ${G('אתה צפוי', 'את צפויה')} להגיע לכ־${Math.max(f2, f + (rest > 0 ? 1 : 0))} הגעות החודש 🚀`];
 }
