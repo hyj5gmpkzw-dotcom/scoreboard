@@ -73,7 +73,7 @@ export default async req => {
     for (const r of b.tochat) {
       const id = idOf(r.name); if (!id) { unmatched.add(norm(r.name)); continue; }
       day.tc[id] = { calls: num(r.calls), handled: num(r.handled), closings: num(r.closings), status: String(r.status || ''), at: b.time };
-      if (/פעיל/.test(r.status || '')) day.tcActive[id] = b.time;
+      const st = String(r.status || ''); if (/פעיל/.test(st) && !/לא פעיל|כבוי/.test(st)) day.tcActive[id] = b.time; else delete day.tcActive[id];
     }
   }
   if (b.tochatError) day.tcError = { at: b.time, msg: String(b.tochatError).slice(0, 300) };
