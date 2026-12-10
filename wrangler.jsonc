@@ -1,0 +1,10 @@
+{
+  // Cloudflare Workers config (free plan). Secrets ADMIN_CODE and ROBOT_TOKEN are set in the Cloudflare dashboard, never here.
+  "name": "derech-eretz-scoreboard",
+  "main": "cf/worker.mjs",
+  "compatibility_date": "2025-09-01",
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/tv"] },
+  "durable_objects": { "bindings": [{ "name": "DB", "class_name": "Store" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
+  "observability": { "enabled": false }
+}
