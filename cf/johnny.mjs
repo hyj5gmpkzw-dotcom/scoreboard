@@ -117,7 +117,7 @@ const was = (cur, prev, label) => prev == null ? '' : ` (${label}: ${prev}${cur 
 function headLines(G, o, p, label) {
   p = p || {};
   const L = [`📅 ${G('קבעת', 'קבעת')} ${o.m} ${o.m === 1 ? 'פגישה' : 'פגישות'}${was(o.m, p.m, label)}`];
-  if (o.t != null) L.push(`📞 ${G('עשית', 'עשית')} ${o.t} משימות${o.tpd != null ? ` (בערך ${Math.round(o.tpd)} ביום)` : ''}${was(o.t, p.t, label)}`);
+  if (o.t != null) L.push(`📞 ${G('עשית', 'עשית')} ${o.t} משימות${o.tpd != null ? `, בערך ${Math.round(o.tpd)} ביום` : ''}${was(o.t, p.t, label)}`);
   L.push(`✅ ${o.a} ${o.a === 1 ? 'לקוח הגיע' : 'לקוחות הגיעו'} לפגישה${was(o.a, p.a, label)}`);
   L.push(`❌ ${o.c} ${o.c === 1 ? 'פגישה בוטלה' : 'פגישות בוטלו'}${was(o.c, p.c, label)}`);
   if (o.pct != null) L.push(`📈 אחוז הגעה: ${o.pct}% מהפגישות שלך הגיעו${p.pct != null ? ` (${label}: ${p.pct}%)` : ''}`);
