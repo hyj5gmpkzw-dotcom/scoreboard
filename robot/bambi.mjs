@@ -180,6 +180,32 @@ async function readToChat() {
   } finally { await ctx.close(); }
 }
 
+// ---- 1b) Leads per rep: the newer "פעילות נציגים" page (Bambi 3D). Reads the Kendo grid's data directly.
+async function readLeads(page) {
+  await page.goto(BASE + '/MBeat/Pages/CallCenter/RepresentativesActivityReport/', { waitUntil: 'domcontentloaded' });
+  const grid = async () => page.evaluate(() => { const g = window.jQuery && jQuery(".k-grid[bound-id='AgentActRep']").data('kendoGrid'); return g ? g.dataSource.data().toJSON() : null; }).catch(() => null);
+  let data = null;
+  for (let i = 0; i < 30 && !data; i++) { data = await grid(); if (!data) await page.waitForTimeout(1000); }
+  if (!data) throw new Error('leads grid not found');
+  // The report remembers its last period; make sure it is "היום".
+  const label = async () => (await page.locator('body').innerText().catch(() => '')).match(/(היום|אתמול|השבוע|החודש)\s*\n?\s*\d{2}\.\d{2}\.\d{2}/)?.[1];
+  if ((await label()) !== 'היום') {
+    try {
+      await page.locator('i.fa-filter, [class*="filter"]').filter({ visible: true }).first().click();
+      await page.getByText('טווח זמן').first().waitFor({ timeout: 5000 });
+      await page.locator('xpath=//*[normalize-space(text())="טווח זמן"]/following::*[contains(@class,"k-dropdown") or contains(@class,"k-picker") or self::select][1]').first().click();
+      await page.locator('li:visible', { hasText: /^\s*היום\s*$/ }).first().click();
+      await page.getByText('בצע', { exact: true }).filter({ visible: true }).first().click();
+      await page.waitForTimeout(4000);
+      data = await grid();
+    } catch (e) { log('leads: could not switch to today', e.message); }
+    if ((await label()) !== 'היום') { await shot(page, 'leads'); throw new Error('leads report is not on today'); }
+  }
+  const out = data.filter(r => r.AgentName).map(r => ({ name: clean(r.AgentName), leads: r.ReceivedLeads ?? 0, leadsHandled: r.Handled ?? 0 }));
+  log('leads rows', out.length);
+  return out;
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   const ctx = await browser.newContext({ locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(fs.existsSync(STATE) ? { storageState: STATE } : {}) });
@@ -191,6 +217,11 @@ async function main() {
     for (const [k, fn] of [['activity', readActivity], ['login', readLogins], ['cal', readCalendar]]) {
       try { payload[k] = await fn(page); } catch (e) { log('FAILED', k, e.message); await shot(page, k); }
     }
+    try { // add today's new leads to the activity rows (by rep name)
+      const L = await readLeads(page);
+      payload.activity = payload.activity || [];
+      for (const l of L) { const a = payload.activity.find(r => clean(r.name) === l.name); if (a) a.leads = l.leads; else if (l.leads) payload.activity.push({ name: l.name, leads: l.leads }); }
+    } catch (e) { log('FAILED leads', e.message); }
     await ctx.storageState({ path: STATE });
   } finally { await browser.close(); }
   try { const tc = await readToChat(); if (tc) payload.tochat = tc; } catch (e) { log('FAILED tochat', e.message); payload.tochatError = e.message; }
