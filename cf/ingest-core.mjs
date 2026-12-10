@@ -41,7 +41,7 @@ export function applyIngest(db, b) {
     e[f] = { v, asOf, src: 'bmby' };
   };
 
-  const tcCalls = name => { const id = idOf(name); const t = Array.isArray(b.tochat) ? b.tochat.find(x => idOf(x.name) === id) : day.tc?.[id]; return t ? Math.round((num(t.calls) || 0) * 0.5) : 0; }; // if ToChat wasn't read this run, keep today's last known calls
+  const tcCalls = name => { const id = idOf(name); const t = Array.isArray(b.tochat) ? b.tochat.find(x => idOf(x.name) === id) : day.tc?.[id]; const w = Number(db.docs["config/main"]?.tcWeight ?? 0.3); return t ? Math.round((num(t.calls) || 0) * w) : 0; }; // each ToChat call = 30% of a task (config/main.tcWeight) // if ToChat wasn't read this run, keep today's last known calls
   for (const r of b.activity || []) {
     if (r.tasksDone != null && String(r.tasksDone).trim() !== '') r.tasksDone = (num(r.tasksDone) || 0) + tcCalls(r.name);
     const id = idOf(r.name); if (!id) { unmatched.add(norm(r.name)); continue; }
