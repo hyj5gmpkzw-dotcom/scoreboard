@@ -1,0 +1,136 @@
+// Johnny – the WhatsApp assistant. Answers ONLY Haim; anything that sends messages to others is previewed and needs "כן".
+const TZ = 'Asia/Jerusalem';
+const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+const FEMALE = new Set(['ימית', 'מאי', 'מיכל']);
+
+export const ilNow = () => {
+  const f = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date());
+  const g = t => f.find(x => x.type === t).value;
+  return { date: `${g('year')}-${g('month')}-${g('day')}`, time: `${g('hour').replace('24', '00')}:${g('minute')}` };
+};
+const addD = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const dow = d => new Date(d + 'T12:00:00Z').getUTCDay();
+const heDay = d => `יום ${DAYS[dow(d)]} ${+d.slice(8)}.${+d.slice(5, 7)}`;
+const v = (e, f) => e?.[f]?.v == null ? null : Number(e[f].v);
+const hm = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
+const first = n => String(n || '').split(' ')[0];
+const g = (name, rep) => (FEMALE.has(first(name)) || rep?.female) ? (m, f) => f : (m) => m;
+
+// "מחר", "יום ראשון", "אתמול", "12/12" ... -> YYYY-MM-DD (null if no day was named)
+export function parseDay(text, today) {
+  const t = text.replace(/[?!.,]/g, ' ');
+  if (/מחרתיים/.test(t)) return addD(today, 2);
+  if (/מחר/.test(t)) return addD(today, 1);
+  if (/שלשום/.test(t)) return addD(today, -2);
+  if (/אתמול/.test(t)) return addD(today, -1);
+  if (/היום/.test(t)) return today;
+  const m = /(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?/.exec(t);
+  if (m) { let y = m[3] ? +m[3] : +today.slice(0, 4); if (y < 100) y += 2000; return `${y}-${String(m[2]).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`; }
+  for (let i = 0; i < 7; i++) if (new RegExp('(יום\\s+)?' + DAYS[i] + '(?![א-ת])').test(t)) { let n = (i - dow(today) + 7) % 7; if (/שעבר|הקודם/.test(t)) n -= 7; return addD(today, n); }
+  return null;
+}
+
+const repName = (docs, id, m) => docs['reps/' + id]?.name || m?.coordRaw || 'לא משויך';
+const mark = m => m.canc ? '❌ בוטל' : m.arr === 1 ? '✅ הגיע' : '⏳ לוודא הגעה';
+
+export function calText(docs, d) {
+  const day = docs['days/' + d], L = (day?.cal || []).slice().sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  if (!day?.cal) return `אין לי נתוני יומן ל${heDay(d)} (אני רואה יומן מ־14 יום אחורה עד 14 יום קדימה).`;
+  if (!L.length) return `אין פגישות ב${heDay(d)}.`;
+  const by = {};
+  for (const m of L) (by[m.rep || m.coordRaw] = by[m.rep || m.coordRaw] || []).push(m);
+  const act = L.filter(m => !m.canc).length;
+  const head = `📅 ${heDay(d)}: ${L.length} פגישות (${act} פעילות${L.length - act ? `, ${L.length - act} בוטלו` : ''})`;
+  return [head, ...Object.entries(by).map(([k, ms]) => `\n*${repName(docs, k, ms[0])}* (${ms.length}):\n` + ms.map(m => `${m.time} ${m.client}${m.ph5 ? ' …' + m.ph5 : ''} – ${mark(m)}`).join('\n'))].join('\n');
+}
+
+// arrival rate from the calendar: arrived / (arrived + cancelled), last 60 days up to today
+function arrivalRate(docs, id, today) {
+  let a = 0, c = 0, ta = 0, tc = 0;
+  for (let d = addD(today, -60); d <= today; d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
+    if (m.arr === 1) { ta++; if (m.rep === id) a++; } else if (m.canc) { tc++; if (m.rep === id) c++; }
+  }
+  if (a + c >= 3) return { r: a / (a + c), own: true };
+  return { r: ta + tc ? ta / (ta + tc) : 0.3, own: false };
+}
+function weekCal(docs, id, from, to) {
+  const out = { n: 0, a: 0, c: 0, open: 0, canc: [] };
+  for (let d = from; d <= to; d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) if (m.rep === id) {
+    out.n++; if (m.arr === 1) out.a++; else if (m.canc) { out.c++; out.canc.push(m); } else out.open++;
+  }
+  return out;
+}
+function sumAct(docs, id, from, to) {
+  let t = 0, m = 0, a = 0, n = 0;
+  for (let d = from; d <= to; d = addD(d, 1)) { const e = docs['days/' + d]?.entries?.[id]; if (!e || (v(e, 'tasks') == null && v(e, 'meetings') == null)) continue; n++; t += v(e, 'tasks') || 0; m += v(e, 'meetings') || 0; a += v(e, 'arrivals') || 0; }
+  return { t, m, a, n };
+}
+function potential(docs, id, name, rep, today, wk) {
+  const G = g(name, rep), R = arrivalRate(docs, id, today), L = [];
+  if (!wk.c) return L;
+  const exp = Math.round(wk.c * R.r * 10) / 10;
+  L.push(`🔁 השבוע ${wk.c > 1 ? `בוטלו לך ${wk.c} פגישות` : 'בוטלה לך פגישה אחת'}: ${wk.canc.map(m => `${m.client}${m.ph5 ? ' …' + m.ph5 : ''}`).join(', ')}`);
+  L.push(`📈 יחס ההגעה ${R.own ? 'שלך' : 'בצוות'} הוא ${Math.round(R.r * 100)}%. אם ${G('תתאם', 'תתאמי')} מחדש את כל הביטולים, לפי היחס הזה ${exp >= 1 ? `צפויות לך עוד כ־${String(exp).replace(/\.0$/, '')} הגעות` : 'צפויה לך לפחות עוד הגעה אחת'}. ${G('שים', 'שימי')} לב לא לפספס ${wk.c > 1 ? 'אותן' : 'אותה'}!`);
+  return L;
+}
+const activeReps = docs => Object.entries(docs).filter(([k, x]) => k.startsWith('reps/') && x.active !== false).map(([k, x]) => ({ id: k.slice(5), ...x }));
+
+export function dailyMsgs(docs, d) {
+  const day = docs['days/' + d] || {}, ws = addD(d, -dow(d)), out = [];
+  for (const rep of activeReps(docs)) {
+    const e = day.entries?.[rep.id], t = v(e, 'tasks'), m = v(e, 'meetings'), a = v(e, 'arrivals');
+    const cal = (day.cal || []).filter(x => x.rep === rep.id);
+    if (t == null && m == null && !cal.length) continue;
+    const G = g(rep.name, rep), wk = weekCal(docs, rep.id, ws, d);
+    const L = [`היי ${first(rep.name)} 👋 סיכום ${heDay(d)}:`, `📞 משימות: ${t ?? 0}`, `📅 תיאומים חדשים: ${m ?? 0}`, `✅ הגעות: ${a ?? 0}`];
+    if (cal.length) L.push(`🗓 ביומן היום: ${cal.length} פגישות – ${cal.filter(x => x.arr === 1).length} הגיעו, ${cal.filter(x => x.canc).length} בוטלו${cal.filter(x => !x.canc && x.arr !== 1).length ? `, ${cal.filter(x => !x.canc && x.arr !== 1).length} לא עודכנו` : ''}`);
+    L.push(...potential(docs, rep.id, rep.name, rep, d, wk));
+    L.push('', `בהצלחה מחר! 💪`);
+    out.push({ id: rep.id, name: rep.name, phone: rep.phone || '', text: L.join('\n') });
+  }
+  return out;
+}
+export function weeklyMsgs(docs, today) {
+  const ws = addD(today, -dow(today)), we = addD(ws, 5), pws = addD(ws, -7), pwe = addD(ws, -2), reps = activeReps(docs);
+  const rows = reps.map(r => ({ r, s: sumAct(docs, r.id, ws, today), p: sumAct(docs, r.id, pws, pwe), wk: weekCal(docs, r.id, ws, we) })).filter(x => x.s.n || x.wk.n);
+  const out = [];
+  for (const { r, s, p, wk } of rows) {
+    const G = g(r.name, r), rank = 1 + rows.filter(x => x.s.m > s.m).length;
+    const L = [`היי ${first(r.name)} 👋 סיכום השבוע שלך (${+ws.slice(8)}.${+ws.slice(5, 7)}–${+today.slice(8)}.${+today.slice(5, 7)}):`,
+      `📅 תיאומים שקבעת: ${s.m}${p.n ? ` (שבוע שעבר: ${p.m}${s.m > p.m ? ' ⬆️' : s.m < p.m ? ' ⬇️' : ''})` : ''}`,
+      `🗓 פגישות ביומן השבוע: ${wk.n} – ✅ ${wk.a} הגיעו · ❌ ${wk.c} בוטלו${wk.open ? ` · ⏳ ${wk.open} פתוחות` : ''}`,
+      `📞 משימות: ${s.t}${s.n ? ` (כ־${Math.round(s.t / s.n)} ביום)` : ''}`,
+      `🏆 מקום ${rank} מתוך ${rows.length} בתיאומים`];
+    if (r.targetMeetings) L.push(`🎯 יעד שבועי: ${r.targetMeetings * 5} תיאומים – ${G('עשית', 'עשית')} ${s.m} (${Math.round(s.m / (r.targetMeetings * 5) * 100)}%)`);
+    L.push(...potential(docs, r.id, r.name, r, today, wk));
+    L.push('', 'שבוע טוב ובהצלחה! 💪');
+    out.push({ id: r.id, name: r.name, phone: r.phone || '', text: L.join('\n') });
+  }
+  return out;
+}
+export function confirmMsgs(docs, d) {
+  const L = (docs['days/' + d]?.cal || []).filter(m => !m.canc && m.arr !== 1), by = {};
+  for (const m of L) if (m.rep) (by[m.rep] = by[m.rep] || []).push(m);
+  return Object.entries(by).map(([id, ms]) => {
+    const rep = docs['reps/' + id] || {}, G = g(rep.name, rep);
+    return { id, name: rep.name, phone: rep.phone || '', text: [`היי ${first(rep.name)} 👋 יש לך ${ms.length > 1 ? `${ms.length} פגישות` : 'פגישה'} ב${heDay(d)}:`, ...ms.map(m => `• ${m.time} ${m.client}${m.ph5 ? ' …' + m.ph5 : ''}`), '', `${G('תוודא', 'תוודאי')} הגעה עם כל אחד ${G('ותעדכן', 'ותעדכני')} בבמבי. תודה! 🙏`].join('\n') };
+  });
+}
+
+// Returns { reply, pending? }. pending = list of {name, phone, text} waiting for "כן".
+export function handle(docs, text, pending) {
+  const { date: today, time } = ilNow(), q = text.trim();
+  if (pending && /^(כן|שלח|אשר|מאשר|יאללה)/.test(q)) return { send: pending };
+  if (pending && /^(לא|בטל|עזוב)/.test(q)) return { reply: 'ביטלתי, לא נשלח כלום.', clear: true };
+  const d = parseDay(q, today);
+  const preview = (list, what) => {
+    const ok = list.filter(x => x.phone), miss = list.filter(x => !x.phone);
+    if (!ok.length) return { reply: `אין למי לשלוח ${what}${miss.length ? ` (חסר טלפון: ${miss.map(x => x.name).join(', ')})` : ''}.` };
+    return { reply: `אשלח ${what} ל־${ok.length} מתאמים: ${ok.map(x => first(x.name)).join(', ')}${miss.length ? `\n(חסר טלפון: ${miss.map(x => x.name).join(', ')})` : ''}\n\nלדוגמה – ההודעה ל${first(ok[0].name)}:\n\n${ok[0].text}\n\nלשלוח? תענה *כן* או *לא*`, pending: ok };
+  };
+  if (/וודא|לוודא|אישור הגעה|לאשר הגעה/.test(q) && /שלח|תשלח/.test(q)) return preview(confirmMsgs(docs, d || addD(today, 1)), `בקשה לוודא הגעה ל${heDay(d || addD(today, 1))}`);
+  if (/סיכום\s*שבוע/.test(q)) return /שלח|תשלח/.test(q) ? preview(weeklyMsgs(docs, today), 'סיכום שבועי') : { reply: weeklyMsgs(docs, today).map(x => x.text).join('\n\n———\n\n') || 'אין נתונים לשבוע הזה.' };
+  if (/סיכום/.test(q)) { const dd = d || today; return /שלח|תשלח/.test(q) ? preview(dailyMsgs(docs, dd), `סיכום יום (${heDay(dd)})`) : { reply: dailyMsgs(docs, dd).map(x => x.text).join('\n\n———\n\n') || 'אין נתונים ליום הזה.' }; }
+  if (/יומן|פגיש/.test(q)) return { reply: calText(docs, d || today) };
+  return null; // let the caller handle board / disconnected / help
+}

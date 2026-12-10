@@ -2,6 +2,7 @@
 // Data lives in one Durable Object (SQLite-backed, free plan), one storage key per document ("doc:<path>").
 import { DurableObject } from 'cloudflare:workers';
 import { applyIngest } from './ingest-core.mjs';
+import { handle as johnny } from './johnny.mjs';
 
 const okPath = p => typeof p === 'string' && /^(config|reps|days)\/[^/]+$/.test(p);
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -48,7 +49,7 @@ function calText(docs, date) {
   const nm = id => docs['reps/' + id]?.name || '';
   return ['📅 פגישות היום', ...L.map(m => `${m.time} ${m.client} (${nm(m.rep) || m.coordRaw}) – ${m.canc ? '❌ בוטל' : m.arr === 1 ? '✅ הגיע' : '⏳ לוודא הגעה'}`)].join('\n');
 }
-async function waIncoming(env, docs, body) {
+async function waIncoming(env, docs, body, store) {
   if (body?.typeWebhook !== 'incomingMessageReceived') return;
   const chat = body.senderData?.chatId || '', md = body.messageData || {};
   const text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
@@ -58,10 +59,20 @@ async function waIncoming(env, docs, body) {
   }
   const { date, time } = ilNow(), q = text.replace(/[?!.]/g, '');
   let a;
+  const pend = await store.get('wa:pending');
+  const pending = pend && Date.now() - pend.at < 20 * 60 * 1000 ? pend.list : null;
+  const res = johnny(docs, text, pending);
+  if (res?.send) {
+    await store.delete('wa:pending'); let ok = 0; const bad = [];
+    for (const x of res.send) { const r = await waSend(env, x.phone, x.text); r.ok ? ok++ : bad.push(x.name); }
+    return waSend(env, OWNER, `✅ נשלחו ${ok} הודעות.${bad.length ? ' לא נשלח ל: ' + bad.join(', ') : ''}`);
+  }
+  if (res?.clear) await store.delete('wa:pending');
+  if (res?.pending) await store.put('wa:pending', { at: Date.now(), list: res.pending });
+  if (res?.reply) { for (let i = 0; i < res.reply.length; i += 3800) await waSend(env, OWNER, res.reply.slice(i, i + 3800)); return; }
   if (/לוח|מצב|סטטוס|תוצאות|מי מוביל/.test(q)) a = boardText(docs, date, time);
   else if (/מנותק/.test(q)) { const b = boardText(docs, date, time).split('\n').filter(l => l.includes('מנותק')); a = b.length ? '🔴 מנותקים עכשיו:\n' + b.join('\n') : 'אף אחד לא מנותק כרגע 👍'; }
-  else if (/יומן|פגישות|הגעות/.test(q)) a = calText(docs, date);
-  else a = 'היי חיים 👋 אפשר לשאול אותי:\n• "לוח" – מצב הצוות עכשיו\n• "מנותקים" – מי מנותק\n• "יומן" – הפגישות של היום';
+  else a = 'היי חיים 👋 אפשר לבקש ממני:\n• "לוח" – מצב הצוות עכשיו\n• "מנותקים" – מי מנותק\n• "יומן מחר" / "יומן יום ראשון" / "יומן 14/12" – פגישות ביום\n• "תשלח למתאמים לוודא הגעה ליום ראשון"\n• "סיכום יומי" / "תשלח סיכום יומי לכל המתאמים"\n• "סיכום שבועי" / "תשלח סיכום שבועי לכל המתאמים"\n\nכל שליחה למתאמים – רק אחרי שתאשר *כן*.';
   await waSend(env, OWNER, a);
 }
 
@@ -73,6 +84,7 @@ export class Store extends DurableObject {
     return docs;
   }
   async read() { return this.all(); }
+  async waIn(b) { return waIncoming(this.env, await this.all(), b, this.ctx.storage); }
   async write(op) {
     const s = this.ctx.storage;
     if (op.op === 'set' && okPath(op.path)) { await s.put('doc:' + op.path, op.data); return { ok: true }; }
@@ -149,7 +161,7 @@ export default {
     if (p === '/api/wa-in') { // Green API webhook
       if (!env.ROBOT_TOKEN || url.searchParams.get('k') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
       const b = await req.json().catch(() => null);
-      try { await waIncoming(env, await db.read(), b); } catch (e) {}
+      try { await db.waIn(b); } catch (e) {}
       return json({ ok: true });
     }
     if (p === '/api/wa') {

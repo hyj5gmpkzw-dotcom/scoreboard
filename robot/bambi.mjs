@@ -206,6 +206,38 @@ async function readLeads(page) {
   return out;
 }
 
+// ---- 3b) Calendar for a whole range (14 days back .. 14 ahead) from the calendar's print report.
+// The report embeds each meeting's raw record: Status (completed / canceled / new), start time, client, owner, created time.
+const ilParts = (sec) => { const f = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(sec * 1000)); const g = t => f.find(x => x.type === t).value; return { date: `${g('year')}-${g('month')}-${g('day')}`, time: `${g('hour').replace('24', '00')}:${g('minute')}` }; };
+const ilMidnight = d => { for (const off of ['+02:00', '+03:00']) { const t = Date.parse(`${d}T00:00:00${off}`) / 1000; const p = ilParts(t); if (p.date === d && p.time === '00:00') return t; } return Date.parse(`${d}T00:00:00+02:00`) / 1000; };
+const addD = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+async function readCalRange(page) {
+  const f = await frameWith(page, 'תצוגה');
+  const href = await f.locator('a[href*="Report.php?i=191"]').first().getAttribute('href');
+  const m = /'(\/reports\/Report\.php\?[^']+)'/.exec(href || ''); if (!m) throw new Error('print link not found');
+  const from = addD(date, -14), to = addD(date, 14);
+  const u = new URL('https://www.bmby.com' + m[1]);
+  u.searchParams.set('ViewType', '1'); u.searchParams.set('DateStart', String(ilMidnight(from))); u.searchParams.set('DateEnd', String(ilMidnight(addD(to, 1))));
+  u.searchParams.set('TaskStatus', '0'); u.searchParams.set('Activity', '2');
+  const res = await page.request.get(u.toString());
+  const h = new TextDecoder('utf-8').decode(await res.body());
+  const parts = h.split('[TaskID] =>').slice(1);
+  const g = (b, re) => (re.exec(b) || [])[1];
+  const items = parts.map(b => {
+    const end = b.indexOf('[TaskID] =>'); const blk = b;
+    const startSec = +g(blk, /\[DateStart\] => MongoDate Object\s*\(\s*\[sec\] => (\d+)/);
+    const ins = +g(blk, /\[DateInsert\] => MongoDate Object\s*\(\s*\[sec\] => (\d+)/);
+    const owner = g(blk, /\[UserName\] => ([^\[\n]+?)\s*\[TaskOwner\] => 1/) || g(blk, /\[UserName\] => ([^\[\n]+?)\s*\)/) || '';
+    const after = blk.slice(blk.indexOf('[SubProductID]'));
+    const ph = (after.match(/0\d{8,9}/) || [''])[0];
+    const p = ilParts(startSec), c = ins ? ilParts(ins) : null;
+    return { date: p.date, time: p.time, coord: clean(owner), client: clean(g(blk, /\[ClientName\] => ([^\[\n]+?)\s*\[/) || ''), phone: ph,
+      status: g(blk, /\[Status\] => (\w+)/) || '', created: c ? c.date : '', createdBy: g(blk, /\[CreateUserID\] => (\d+)/) || '' };
+  }).filter(x => x.date);
+  log('calendar range', from, to, items.length);
+  return { from, to, items };
+}
+
 async function main() {
   const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   const ctx = await browser.newContext({ locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(fs.existsSync(STATE) ? { storageState: STATE } : {}) });
@@ -214,7 +246,7 @@ async function main() {
   try {
     await ensureLogin(page);
     await ctx.storageState({ path: STATE });
-    for (const [k, fn] of [['activity', readActivity], ['login', readLogins], ['cal', readCalendar]]) {
+    for (const [k, fn] of [['activity', readActivity], ['login', readLogins], ['cal', readCalendar], ['calRange', readCalRange]]) {
       try { payload[k] = await fn(page); } catch (e) { log('FAILED', k, e.message); await shot(page, k); }
     }
     try { // add today's new leads to the activity rows (by rep name)

@@ -98,8 +98,27 @@ export function applyIngest(db, b) {
     if (ids.length && !working.length && now >= 15 * 60) { if (!day.eod) day.eod = { at: b.time }; }
     else if (working.length && day.eod && !day.eodSent) delete day.eod;
   }
+  // Whole calendar range (past + future days) from the print report: one source of truth for V / X.
+  const extra = [];
+  if (b.calRange && Array.isArray(b.calRange.items) && /^\d{4}-\d{2}-\d{2}$/.test(b.calRange.from || '') && /^\d{4}-\d{2}-\d{2}$/.test(b.calRange.to || '')) {
+    const by = {};
+    for (const m of b.calRange.items) (by[m.date] = by[m.date] || []).push(m);
+    for (let d = b.calRange.from; d <= b.calRange.to; d = new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10)) {
+      const k = 'days/' + d, doc = d === b.date ? day : (db.docs[k] || { entries: {} });
+      const old = Object.fromEntries((doc.cal || []).map(m => [[norm(m.client), m.time || ''].join('|'), m]));
+      doc.cal = (by[d] || []).sort((x, y) => (x.time || '').localeCompare(y.time || '')).map(m => {
+        const o = old[[norm(m.client), m.time || ''].join('|')] || {};
+        const x = { rep: idOf(m.coord) || '', coordRaw: norm(m.coord), client: norm(m.client), ph5: String(m.phone || '').replace(/\D/g, '').slice(-5), time: m.time || '', type: '', src: 'bmby', created: m.created || '' };
+        if (m.status === 'completed') x.arr = 1; else if (m.status === 'canceled') { x.canc = true; x.arr = 0; }
+        if (o.conf != null) x.conf = o.conf;
+        return x;
+      });
+      doc.calTime = b.time; doc.date = d;
+      if (d !== b.date) { db.docs[k] = doc; extra.push(k); }
+    }
+  }
   day.robotUnmatched = [...unmatched];
   day.date = b.date; day.updatedAt = Date.now(); day.updatedTime = b.time; day.robotAt = b.time;
   db.docs[key] = day;
-  return { status: 200, body: { ok: true, unmatched: [...unmatched] }, changed: [key] };
+  return { status: 200, body: { ok: true, unmatched: [...unmatched] }, changed: [key, ...extra] };
 }
