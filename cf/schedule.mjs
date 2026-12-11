@@ -20,6 +20,19 @@ export const JOBS = [
 export async function runSchedule(docs, store, send) {
   const { date, time } = ilNow(), now = hm(time), log = [];
   if ((docs['config/main'] || {}).waSchedule === false) return ['schedule off'];
+  // One-time (Fri 11.12, from 12:30): make sure Sunday reminders went out, then report to the managers.
+  if (date === '2026-12-11' && now >= hm('12:30') && !(await store.get('sched:onetime-mgr-sun:2026-12-11'))) {
+    await store.put('sched:onetime-mgr-sun:2026-12-11', time);
+    const j = JOBS.find(x => x.id === 'sunday-reps-fri'), k = 'sched:sunday-reps-fri:2026-12-11';
+    let st = await store.get(k), bad = [];
+    if (!st || typeof st !== 'object') {
+      let ok = 0;
+      for (const m of j.run(docs, date)) { if (!m.to) { bad.push(m.name || '?'); continue; } const r = await send(m.to, m.text); r.ok ? ok++ : bad.push(m.name || m.to); }
+      st = { at: time, ok, bad }; await store.put(k, st);
+    } else bad = st.bad || [];
+    await reportToManagers(docs, send, j.hello, j.report(docs, date) + (bad.length ? `\n\n⚠️ לא נשלח ל: ${bad.join(', ')}` : ''));
+    log.push('onetime manager report sent');
+  }
   for (const j of JOBS) {
     const t = hm(j.at);
     if (!j.days.includes(dow(date)) || now < t || now > t + 50) continue;
