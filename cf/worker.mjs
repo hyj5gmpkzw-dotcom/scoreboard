@@ -4,6 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { applyIngest } from './ingest-core.mjs';
 import { handle as johnny, boardCaption } from './johnny.mjs';
 import { runSchedule } from './schedule.mjs';
+import { assist } from './assist.mjs';
 
 const okPath = p => typeof p === 'string' && /^(config|reps|days)\/[^/]+$/.test(p);
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -63,7 +64,8 @@ async function waIncoming(env, docs, body, store) {
   if (body?.typeWebhook !== 'incomingMessageReceived') return;
   const chat = body.senderData?.chatId || '', md = body.messageData || {};
   const text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
-  if (chat !== OWNER) { // not Haim: no action, just let Haim know
+  if (chat !== OWNER && await assist({ env, docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
+  if (chat !== OWNER) { // not Haim and not a coordinator: no action, just let Haim know
     if (!chat.endsWith('@g.us') && text) await waSend(env, OWNER, `📩 הודעה לג׳וני מ־${body.senderData?.senderName || ''} (${chat.replace('@c.us', '')}):\n${text.slice(0, 500)}\n\nלא ביצעתי כלום – אני מקבל הוראות רק ממך.`);
     return;
   }
