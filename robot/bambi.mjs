@@ -457,6 +457,7 @@ const bambiId = (name) => { const n = clean(name); const k = Object.keys(BAMBI_I
 async function runQueue(page, ctx) {
   const site = process.env.SITE_URL.replace(/\/$/, ''), H = { 'x-robot': process.env.ROBOT_TOKEN, 'content-type': 'application/json' };
   const q = await (await fetch(site + '/api/bambi-jobs', { headers: H })).json().catch(() => ({ jobs: [] }));
+  log('queue', JSON.stringify({ n: q.n, error: q.error }));
   for (const j of q.jobs || []) {
     const owner = bambiId(j.repName), m = j.meeting || {};
     let res;
