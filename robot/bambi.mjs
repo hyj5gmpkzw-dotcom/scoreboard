@@ -488,6 +488,15 @@ async function createAppt(ctx, cid, o, shotBase) {
   if (o.dry) await n.screenshot({ path: shotBase + '.png', fullPage: true }); else await pressOK(n, shotBase);
   return vals;
 }
+
+async function setLeadStatus(ctx, cid, want) { // the status select is hidden – call Bambi's own handler
+  let c = await clientPage(ctx, cid);
+  if (c.status === want) { await c.p.close(); return c; }
+  await c.f.evaluate(([cid, v]) => { const s = document.querySelector('select[name="SLStatus"]'); if (s) s.value = v; SetMenuClientStatus(cid, v); }, [cid, want]).catch(e => log('status call', e.message));
+  await c.p.waitForTimeout(5000);
+  await c.p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', 'status-' + cid + '.png') }).catch(() => {});
+  await c.p.close(); return clientPage(ctx, cid).then(async x => { await x.p.close(); return x; });
+}
 async function assignJob(page, ctx, j, owner) {
   const dir = path.join(path.dirname(STATE), 'jobs-out'); fs.mkdirSync(dir, { recursive: true });
   const res = { id: j.id };
@@ -520,12 +529,8 @@ async function assignJob(page, ctx, j, owner) {
   if (!v.all.some(x => x.time === j.newTime && x.status !== 'canceled')) return { ...res, ok: false, error: 'meeting not found after save' };
   // lead status -> "נקבעה פגישה" (office, or at the client's home if the coordinator said so)
   const want = /בבית/.test(j.notes || '') ? '6459' : '5895';
-  c = await clientPage(ctx, cid);
-  if (c.status !== want) {
-    await c.f.selectOption('select[name="SLStatus"]', want).catch(e => log('status select', e.message));
-    await c.p.waitForTimeout(4000); await c.p.close(); c = await clientPage(ctx, cid);
-  }
-  res.newStatus = c.statusText; await c.p.close();
+  c = await setLeadStatus(ctx, cid, want);
+  res.newStatus = c.statusText;
   if (c.status !== want) return { ...res, ok: false, error: 'meeting opened, but the lead status did not change to נקבעה פגישה' };
   return { ...res, ok: true };
 }
@@ -559,6 +564,49 @@ async function runJob(page, ctx, file) {
   const shot = (t) => path.join(dir, `${job.id}-${t}`), res = { id: job.id, dry: !!job.dry, steps: [] };
   const save = () => fs.writeFileSync(path.join(dir, job.id + '.json'), JSON.stringify(res, null, 1));
   try {
+    if (job.action === 'status-test') { const hit = (await searchClient(page, job.phone))[0]; const a = await setLeadStatus(ctx, hit.ID, job.to); res.after = a.statusText; const b = await setLeadStatus(ctx, hit.ID, job.back); res.back = b.statusText; res.ok = a.status === job.to && b.status === job.back; save(); return res; }
+    if (job.action === 'practice-live') { // full assign on a real lead, then undo: cancel the meeting, owner + status back
+      const dirJ = path.join(path.dirname(STATE), 'jobs-out');
+      res.assign = await assignJob(page, ctx, job, job.owner);
+      const { shot, ...a } = res.assign; res.assign = a;
+      const hit = (await searchClient(page, job.phone))[0];
+      if (hit) {
+        const c = await clientPage(ctx, hit.ID); await c.p.screenshot({ path: path.join(dirJ, 'practice-after-assign.png') }).catch(() => {});
+        res.afterAssign = { owners: c.owners.map(o => clean(o.name)), status: c.statusText, open: c.open }; await c.p.close();
+        if (job.undo) {
+          const f = await findMeeting(page, { client: clean(hit.Name), date: job.newDate, time: job.newTime, owner: job.owner });
+          if (f.hit.length === 1) { const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + f.hit[0].taskId); await t.check('input[name=CRM_Status][value=canceled]'); await t.waitForTimeout(2500); await addNote(t, 'פגישת תרגול של ג׳וני – בוטלה'); await pressOK(t, path.join(dirJ, 'practice-cancel')); res.undoMeeting = 'canceled'; } else res.undoMeeting = 'found ' + f.hit.length;
+          let u = await clientPage(ctx, hit.ID);
+          await u.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [hit.ID, String(job.undoOwner)]); await u.p.waitForTimeout(4000); await u.p.close();
+          u = await clientPage(ctx, hit.ID);
+          if (u.status !== job.undoStatus) { await u.f.selectOption('select[name="SLStatus"]', job.undoStatus).catch(e => log('undo status', e.message)); await u.p.waitForTimeout(4000); await u.p.close(); u = await clientPage(ctx, hit.ID); }
+          await u.p.screenshot({ path: path.join(dirJ, 'practice-after-undo.png') }).catch(() => {});
+          res.afterUndo = { owners: u.owners.map(o => clean(o.name)), status: u.statusText, open: u.open }; await u.p.close();
+        }
+      }
+      res.ok = !!res.assign.ok; save(); return res;
+    }
+    if (job.action === 'assign-live') { const r = await assignJob(page, ctx, job, job.owner); Object.assign(res, r); save(); return res; }
+    if (job.action === 'revert') { // practice cleanup: cancel the meeting only, give the file back, restore status
+      const { hit } = await findMeeting(page, job); res.found = hit;
+      if (hit.length === 1) { const p2 = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + hit[0].taskId);
+        await p2.check('input[name=CRM_Status][value=canceled]'); await p2.waitForTimeout(2500); await addNote(p2, 'תרגול של ג׳וני – בוטל'); await pressOK(p2, path.join(path.dirname(STATE), 'jobs-out', job.id + '-cancel')); }
+      let c = await clientPage(ctx, job.clientId);
+      await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [job.clientId, job.backOwner]); await c.p.waitForTimeout(4000); await c.p.close();
+      c = await clientPage(ctx, job.clientId);
+      if (c.status !== job.backStatus) { await c.f.selectOption('select[name="SLStatus"]', job.backStatus).catch(e => log('status', e.message)); await c.p.waitForTimeout(4000); await c.p.close(); c = await clientPage(ctx, job.clientId); }
+      res.after = { owners: c.owners.map(o => clean(o.name)), status: c.statusText, open: c.open }; await c.p.close();
+      res.verify = (await findMeeting(page, job)).all; res.ok = true; save(); return res;
+    }
+    if (job.action === 'set-status') {
+      const net = []; let c = await clientPage(ctx, job.clientId);
+      c.p.on('response', async r => { if (/Status|status/.test(r.url())) net.push({ url: r.url(), post: r.request().postData(), body: (await r.text().catch(() => '')).slice(0, 500) }); });
+      res.before = c.statusText;
+      await c.f.evaluate(([cid, v]) => SetMenuClientStatus(cid, v), [job.clientId, job.status]).catch(e => log('setstatus', e.message));
+      await c.p.waitForTimeout(5000); await c.p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png') }).catch(() => {});
+      res.frames = c.p.frames().map(f => f.url()); await c.p.close();
+      c = await clientPage(ctx, job.clientId); res.after = c.statusText; await c.p.close(); res.net = net; res.ok = true; save(); return res;
+    }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
       res.list = [];
       for (const q of job.names) {
