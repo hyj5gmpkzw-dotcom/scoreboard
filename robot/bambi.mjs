@@ -235,7 +235,7 @@ async function readCalRange(page) {
       const after = blk.slice(Math.max(0, blk.indexOf('[SubProductID]')));
       const p = ilParts(startSec), c = ins ? ilParts(ins) : null;
       items.push({ date: p.date, time: p.time, coord: clean(owner), client: clean(g(blk, /\[ClientName\] => ([^\[\n]+?)\s*\[/) || ''), phone: (after.match(/0\d{8,9}/) || [''])[0],
-        status: g(blk, /\[Status\] => (\w+)/) || '', created: c ? c.date : '', createdBy: g(blk, /\[CreateUserID\] => (\d+)/) || '' });
+        status: g(blk, /\[Status\] => (\w+)/) || '', created: c ? c.date : '', createdBy: g(blk, /\[CreateUserID\] => (\d+)/) || '', taskId: (/^\s*(\d+)/.exec(blk) || [])[1] || '', clientId: g(blk, /\[ClientID\] => (\d+)/) || '' });
     }
   }
   log('calendar range', from, to, items.length);
@@ -300,6 +300,42 @@ async function boardShot() {
   } finally { await browser.close(); }
 }
 
+// ---- LEARN mode (read-only): open one meeting from the old calendar and dump what the edit screens look like. Never saves.
+async function learn(page) {
+  const out = path.join(path.dirname(STATE), 'learn'); fs.mkdirSync(out, { recursive: true });
+  const dump = async (name, fr) => {
+    try {
+      const info = await fr.evaluate(() => {
+        const lab = el => (el.labels?.[0]?.innerText || el.closest('td')?.previousElementSibling?.innerText || el.closest('tr')?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+        return {
+          url: location.href, title: document.title,
+          fields: [...document.querySelectorAll('input,select,textarea')].filter(e => e.type !== 'hidden' || e.name).slice(0, 250).map(e => ({ tag: e.tagName, type: e.type, name: e.name, id: e.id, value: (e.value || '').slice(0, 60), label: lab(e), options: e.tagName === 'SELECT' ? [...e.options].slice(0, 60).map(o => o.text.trim() + '=' + o.value) : undefined })),
+          buttons: [...document.querySelectorAll('button,input[type=button],input[type=submit],a,img[onclick],[onclick]')].slice(0, 300).map(e => ({ tag: e.tagName, text: (e.innerText || e.value || e.title || e.alt || '').replace(/\s+/g, ' ').trim().slice(0, 50), onclick: (e.getAttribute('onclick') || e.getAttribute('href') || '').slice(0, 160) })).filter(b => b.text || b.onclick),
+        };
+      });
+      fs.writeFileSync(path.join(out, name + '.json'), JSON.stringify(info, null, 1));
+      fs.writeFileSync(path.join(out, name + '.html'), (await fr.content()).slice(0, 400000));
+    } catch (e) { log('learn dump failed', name, e.message); }
+  };
+  await page.goto(BASE + '/MBeat/POld/CRMTasks/Calendar.php', { waitUntil: 'domcontentloaded' });
+  let f = await frameWith(page, 'תצוגה');
+  await f.locator(`xpath=//td[contains(normalize-space(),"פעילות:")][not(.//td[contains(normalize-space(),"פעילות:")])]//select`).first().selectOption({ label: 'פגישה' }); await page.waitForTimeout(2500);
+  f = await frameWith(page, 'תצוגה');
+  await pickAllUsers(f, 'נציג:'); await page.waitForTimeout(3000); f = await frameWith(page, 'תצוגה');
+  await dump('1-calendar', f); await page.screenshot({ path: path.join(out, '1-calendar.png'), fullPage: true });
+  // open a past meeting's edit window and its client file directly (read-only, nothing is saved)
+  const tid = process.env.LEARN_TASK || '198198563', cid = process.env.LEARN_CLIENT || '1132639208';
+  for (const [name, u] of [['2-taskedit', '/CRMTasks/TaskEdit.php?TaskID=' + tid], ['3-client', '/clients/Client.php?ClientID=' + cid + '&CommentID=' + tid]]) {
+    const pg = await page.context().newPage();
+    await pg.goto('https://www.bmby.com' + u, { waitUntil: 'domcontentloaded' }).catch(e => log('learn goto', e.message));
+    await pg.waitForTimeout(5000);
+    let k = 0; for (const fr of pg.frames()) await dump(`${name}-${k++}`, fr);
+    await pg.screenshot({ path: path.join(out, name + '.png'), fullPage: true }).catch(() => {});
+    await pg.close();
+  }
+  log('learn done ->', out);
+}
+
 async function main() {
   const day = readDay();
   if (time >= '20:00' && time <= '20:14' && !day.board && !process.env.LEADS_BACKFILL) {
@@ -314,6 +350,7 @@ async function main() {
     await ensureLogin(page);
     await ctx.storageState({ path: STATE });
     if (process.env.LEADS_BACKFILL) { await backfillLeads(page, process.env.LEADS_BACKFILL); return; }
+    if (process.env.LEARN) { await learn(page); return; }
     if (process.env.CAL_ONLY) { // weekend: refresh only the calendar range (for Friday/Saturday reminders)
       try { payload.cal = await readCalendar(page); } catch (e) { log('FAILED cal', e.message); }
       try { payload.calRange = await readCalRange(page); } catch (e) { log('FAILED calRange', e.message); }

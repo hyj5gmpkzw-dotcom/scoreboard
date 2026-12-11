@@ -108,7 +108,7 @@ export function applyIngest(db, b) {
       const old = Object.fromEntries((doc.cal || []).map(m => [[norm(m.client), m.time || ''].join('|'), m]));
       doc.cal = (by[d] || []).sort((x, y) => (x.time || '').localeCompare(y.time || '')).map(m => {
         const o = old[[norm(m.client), m.time || ''].join('|')] || {};
-        const x = { rep: idOf(m.coord) || '', coordRaw: norm(m.coord), client: norm(m.client), ph5: String(m.phone || '').replace(/\D/g, '').slice(-5), time: m.time || '', type: '', src: 'bmby', created: m.created || '' };
+        const x = { rep: idOf(m.coord) || '', coordRaw: norm(m.coord), client: norm(m.client), ph5: String(m.phone || '').replace(/\D/g, '').slice(-5), time: m.time || '', type: '', src: 'bmby', created: m.created || '', taskId: m.taskId || '', clientId: m.clientId || '' };
         if (m.status === 'completed') x.arr = 1; else if (m.status === 'canceled') { x.canc = true; x.arr = 0; }
         if (o.conf != null) x.conf = o.conf;
         return x;
