@@ -59,7 +59,7 @@ export async function assist({ env, docs, store, send, body, owner }) {
     const last = await store.get(k);
     if (last && Date.now() - last < 30 * 60 * 1000) return true;
     await store.put(k, Date.now());
-    await send(chat, `${first(rep.name)}, אני אולי יכול לעזור – ${g(rep)('תפנה', 'תפני')} אליי בפרטי 🙂`);
+    await send(chat, `היי ${first(rep.name)}, אולי אני יכול לעזור ${g(rep)('לך', 'לך')} עם זה.\nאנא ${g(rep)('פנה', 'פני')} אליי בפרטי ואטפל 😇`, body.idMessage);
     return true;
   }
 
@@ -136,12 +136,23 @@ export async function assist({ env, docs, store, send, body, owner }) {
     const job = { id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), rep: rep.id, repName: rep.name, chat, action: c.action, meeting: c.meeting, newDate: c.newDate || null, newTime: c.newTime || null, taskDate: c.taskDate || null, taskTime: c.taskTime || null, notes: c.notes, what: c.what };
     const jobs = (await store.get('bambi:jobs')) || []; jobs.push(job); await store.put('bambi:jobs', jobs.slice(-200));
     await store.delete(ck);
-    await say(`קיבלתי ✅ הבקשה הועברה לביצוע בבמבי. אעדכן ${G('אותך', 'אותך')} ברגע שזה יבוצע.`);
-    // Phase 1: Bambi automation not ready yet -> managers get a ready-to-do task
-    const msg = `🛠️ *בקשה מ${rep.name}* (לביצוע בבמבי)\n📌 ${meetLine(c.meeting)}\n✏️ ${c.what}\n📝 הערות: ${c.notes}`;
-    for (const [nm, ph] of [['חיים', cfg.mgrPhone], ['עידו', cfg.idoPhone]]) if (ph) await send(ph, `היי ${nm} 👋\n${msg}`);
+    await say(`קיבלתי ✅ אני מבצע את זה בבמבי עכשיו, ואעדכן ${G('אותך', 'אותך')} כשזה יסתיים (בדרך כלל תוך כמה דקות).`);
     return true;
   }
   await store.delete(ck);
   return false;
+}
+
+// After the robot ran a job in Bambi: tell the coordinator and the managers (Haim, Ido, Ben).
+export async function jobResult(docs, j, send) {
+  const cfg = docs['config/main'] || {}, rep = docs['reps/' + j.rep] || { name: j.repName }, G = g(rep);
+  const mgrs = [['חיים', cfg.mgrPhone], ['עידו', cfg.idoPhone], ['בן', cfg.partnerPhone]].filter(x => x[1]);
+  const line = meetLine(j.meeting);
+  if (j.status === 'done') {
+    if (j.chat) await send(j.chat, `בוצע בבמבי ✅\n📌 ${line}\n✏️ ${j.what}\n\nבהצלחה! 💪`);
+    for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n✅ ביצעתי בבמבי לבקשת ${j.repName}:\n📌 ${line}\n✏️ ${j.what}\n📝 הערות: ${j.notes || '-'}`);
+  } else {
+    if (j.chat) await send(j.chat, `לא הצלחתי לבצע את זה אוטומטית 🙏 העברתי לעידו והוא יטפל.\n📌 ${line}`);
+    for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n⚠️ לא הצלחתי לבצע בבמבי בקשה של ${j.repName} – צריך לבצע ידנית:\n📌 ${line}\n✏️ ${j.what}\n📝 הערות: ${j.notes || '-'}\n(סיבה: ${String(j.error || '').slice(0, 120)})`);
+  }
 }

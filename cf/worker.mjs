@@ -4,7 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { applyIngest } from './ingest-core.mjs';
 import { handle as johnny, boardCaption } from './johnny.mjs';
 import { runSchedule } from './schedule.mjs';
-import { assist } from './assist.mjs';
+import { assist, jobResult } from './assist.mjs';
 
 const okPath = p => typeof p === 'string' && /^(config|reps|days)\/[^/]+$/.test(p);
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -18,11 +18,11 @@ const isAdmin = async (req, env) => !!env.ADMIN_CODE && req.headers.get('x-auth'
 
 // ---- WhatsApp via Green API (secrets GREEN_ID, GREEN_TOKEN; optional GREEN_URL) ----
 const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) return to; let d = to.replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '972' + d.slice(1); return d.length >= 11 ? d + '@c.us' : ''; };
-async function waSend(env, to, message) {
+async function waSend(env, to, message, quotedMessageId) {
   if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
   const chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };
   const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
-  const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendMessage/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, message }) });
+  const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendMessage/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(quotedMessageId ? { chatId, message, quotedMessageId } : { chatId, message }) });
   const j = await r.json().catch(() => ({}));
   return r.ok && j.idMessage ? { ok: true, id: j.idMessage } : { ok: false, error: j.message || ('HTTP ' + r.status) };
 }
@@ -64,7 +64,7 @@ async function waIncoming(env, docs, body, store) {
   if (body?.typeWebhook !== 'incomingMessageReceived') return;
   const chat = body.senderData?.chatId || '', md = body.messageData || {};
   const text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
-  if (chat !== OWNER && await assist({ env, docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
+  if (chat !== OWNER && await assist({ env, docs, store, send: (to, t, q) => waSend(env, to, t, q), body, owner: OWNER })) return;
   if (chat !== OWNER) { // not Haim and not a coordinator: no action, just let Haim know
     if (!chat.endsWith('@g.us') && text) await waSend(env, OWNER, `📩 הודעה לג׳וני מ־${body.senderData?.senderName || ''} (${chat.replace('@c.us', '')}):\n${text.slice(0, 500)}\n\nלא ביצעתי כלום – אני מקבל הוראות רק ממך.`);
     return;
@@ -99,6 +99,19 @@ export class Store extends DurableObject {
   async waIn(b) { return waIncoming(this.env, await this.all(), b, this.ctx.storage); }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
   async cron() { const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async bambiJobs(peek) { // robot takes the pending meeting jobs
+    const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
+    if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };
+    for (const j of out) { j.status = 'running'; j.runAt = Date.now(); }
+    await s.put('bambi:jobs', jobs); return { n: out.length, jobs: out };
+  }
+  async bambiJobDone(r) {
+    const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], j = jobs.find(x => x.id === r.id);
+    if (!j || j.status === 'done' || j.status === 'failed') return { ok: false, error: 'unknown or finished job' };
+    j.status = r.ok ? 'done' : 'failed'; j.error = r.error || ''; j.doneAt = Date.now(); await s.put('bambi:jobs', jobs);
+    await jobResult(await this.all(), j, (to, t) => waSend(this.env, to, t));
+    return { ok: true };
+  }
   async boardImage(date, bytes) {
     const key = 'sched:board-image:' + date;
     if (await this.ctx.storage.get(key)) return { ok: true, already: true };
@@ -188,6 +201,12 @@ export default {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'date' }, 400);
       const r = await db.boardImage(date, new Uint8Array(await req.arrayBuffer()));
       return json(r, r.ok ? 200 : 400);
+    }
+    if (p === '/api/bambi-jobs') { // robot: GET pending meeting jobs (?peek=1 only counts), POST a result
+      if (!env.ROBOT_TOKEN || req.headers.get('x-robot') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
+      if (req.method === 'GET') return json(await db.bambiJobs(url.searchParams.get('peek') === '1'));
+      const b = await req.json().catch(() => null);
+      return json(b && b.id ? await db.bambiJobDone(b) : { error: 'bad body' });
     }
     if (p === '/api/wa-in') { // Green API webhook
       if (!env.ROBOT_TOKEN || url.searchParams.get('k') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);

@@ -336,12 +336,194 @@ async function learn(page) {
   log('learn done ->', out);
 }
 
+// ---- Explore (read-only): dump Bambi screens so Claude can learn them. Never clicks "save".
+async function explore(page, ctx) {
+  const dir = path.join(path.dirname(STATE), 'explore'); fs.mkdirSync(dir, { recursive: true });
+  const dump = async (tag) => {
+    for (const [i, pg] of ctx.pages().entries()) {
+      await pg.screenshot({ path: path.join(dir, `${tag}-p${i}.png`), fullPage: true }).catch(() => {});
+      for (const [j, fr] of pg.frames().entries()) {
+        const html = await fr.content().catch(() => '');
+        fs.writeFileSync(path.join(dir, `${tag}-p${i}-f${j}.html`), `<!-- ${fr.url()} -->\n` + html);
+      }
+    }
+    log('dumped', tag, ctx.pages().length, 'pages');
+  };
+  await page.goto('https://www.bmby.com/CRMTasks/Calendar.php?mbeat=1', { waitUntil: 'domcontentloaded' });
+  await page.waitForTimeout(3000);
+  const href = await page.locator('a[href*="Report.php?i=191"]').first().getAttribute('href').catch(() => '');
+  const m = /'(\/reports\/Report\.php\?[^']+)'/.exec(href || '');
+  if (m) {
+    const u = new URL('https://www.bmby.com' + m[1]); u.searchParams.set('Activity', '2'); u.searchParams.set('TaskStatus', '0'); u.searchParams.set('UserID', '70431,69869,66295,66296,70170,66216,66416,66351,66356,70565,67640,70273,69987,69517,69726');
+    const h = new TextDecoder('utf-8').decode(await (await page.request.get(u.toString())).body());
+    const tid = (/\[TaskID\] => (\d+)\s*\[TaskType\] => Appointment/.exec(h) || [])[1], cid = (/\[TaskType\] => Appointment[\s\S]*?\[ClientID\] => (\d+)/.exec(h) || [])[1];
+    log('appointment sample', tid, cid);
+    if (tid) { await page.goto('https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + tid, { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(3000); await dump('3-appointment'); }
+    if (cid) { await page.goto(`https://www.bmby.com/CRMTasks/TaskEdit.php?ClientID=${cid}&TaskID=0`, { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(3000); await dump('4-newtask'); }
+    if (cid) { await page.goto(`https://www.bmby.com/clients/ClientCard.php?ClientID=${cid}`, { waitUntil: 'domcontentloaded' }).catch(() => {}); await page.waitForTimeout(3000); await dump('5-client'); }
+  } else log('no print link');
+  return;
+  // open the first appointment link in the weekly calendar (read-only)
+  const link = page.locator('a[href^="javascript"]').filter({ hasText: /\d{9,}|,/ }).first();
+  if (await link.count()) {
+    await link.click().catch(e => log('click failed', e.message));
+    await page.waitForTimeout(5000);
+    await dump('2-after-click');
+  } else log('no appointment link found');
+}
+
+
+// ---- Meeting jobs (move time / move day / cancel) in Bambi. BAMBI_JOB = path of a JSON job file.
+// DRY jobs fill the forms and take screenshots but never press "אישור". "מחק" is never touched.
+const norm = (x) => String(x || '').replace(/[^֐-׿a-zA-Z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
+async function findMeeting(page, job) {
+  await page.goto(BASE + '/MBeat/POld/CRMTasks/Calendar.php', { waitUntil: 'domcontentloaded' });
+  let f = await frameWith(page, 'תצוגה');
+  await pickAllUsers(f, 'נציג:'); await page.waitForTimeout(3000); f = await frameWith(page, 'תצוגה');
+  const href = await f.locator('a[href*="Report.php?i=191"]').first().getAttribute('href');
+  const m = /'(\/reports\/Report\.php\?[^']+)'/.exec(href || ''); if (!m) throw new Error('print link not found');
+  const ws = addD(job.date, -new Date(job.date + 'T12:00:00Z').getUTCDay());
+  const u = new URL('https://www.bmby.com' + m[1]);
+  u.searchParams.set('ViewType', '1'); u.searchParams.set('DateStart', String(ilMidnight(ws))); u.searchParams.set('DateEnd', String(ilMidnight(addD(ws, 7))));
+  u.searchParams.set('TaskStatus', '0'); u.searchParams.set('Activity', '2');
+  if (job.owner) u.searchParams.set('UserID', String(job.owner));
+  let h = new TextDecoder('utf-8').decode(await (await page.request.get(u.toString())).body());
+  const fr = /<frame[^>]+src="([^"]*PrintCalendar[^"]*)"/i.exec(h);
+  if (fr && !h.includes('[TaskID]')) h = new TextDecoder('utf-8').decode(await (await page.request.get(new URL(fr[1].replace(/&amp;/g, '&'), 'https://www.bmby.com').toString())).body());
+  if (job._day) fs.writeFileSync(path.join(path.dirname(STATE), 'jobs-out', 'last-report.html'), u.toString() + '\n' + h);
+  const g = (b, re) => (re.exec(b) || [])[1];
+  const want = norm(job.client).split(' ').filter(Boolean), out = [];
+  for (const blk of h.split('[TaskID] =>').slice(1)) {
+    const sec = +g(blk, /\[DateStart\] => MongoDate Object\s*\(\s*\[sec\] => (\d+)/); if (!sec) continue;
+    const pt = ilParts(sec), client = clean(g(blk, /\[ClientName\] => ([^\[\n]+?)\s*\[/) || '');
+    if (pt.date !== job.date) continue;
+    if (job._day) job._day.push(pt.time + ' ' + client + ' ' + (g(blk, /\[TaskType\] => (\w+)/) || '') + ' ' + (g(blk, /\[Status\] => (\w+)/) || ''));
+    const nc = norm(client); if (!want.every(w => nc.includes(w))) continue;
+    out.push({ taskId: (/^\s*(\d+)/.exec(blk) || [])[1], clientId: g(blk, /\[ClientID\] => (\d+)/), client, date: pt.date, time: pt.time,
+      status: g(blk, /\[Status\] => (\w+)/) || '', type: g(blk, /\[TaskType\] => (\w+)/) || '' });
+  }
+  let hit = out.filter(x => x.type === 'Appointment' && x.status !== 'canceled');
+  if (job.time) { const t = hit.filter(x => x.time === job.time); if (t.length) hit = t; }
+  return { hit, all: out };
+}
+async function taskForm(ctx, url) {
+  const p = await ctx.newPage();
+  p.on('dialog', async d => { log('dialog:', d.message()); await d.accept().catch(() => {}); });
+  await p.goto(url, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2500);
+  return p;
+}
+const formVals = (p) => p.evaluate(() => { const f = document.forms[0] || document.querySelector('form'); const o = {};
+  for (const n of ['TaskID', 'ClientID', 'CRM_TaskType', 'CRM_Date', 'date_CRM_Date', 'HourStart', 'MinuteStart', 'HourEnd', 'MinuteEnd', 'CRM_Subject', 'CRM_Location', 'CRM_Message', 'CRM_TaskOwnerUserID', 'CRM_LeadStatus'])
+    if (f.elements[n]) o[n] = f.elements[n].value;
+  const st = [...document.querySelectorAll('input[name=CRM_Status]')].find(r => r.checked); o.CRM_Status = st ? st.value : '';
+  return o; });
+async function pressOK(p, shot) {
+  await p.screenshot({ path: shot + '-before.png', fullPage: true }).catch(() => {});
+  await Promise.all([p.waitForLoadState('domcontentloaded').catch(() => {}), p.locator('input#OK:visible, input[value="אישור"][onclick*="TaskSubmit"]:visible').first().click()]);
+  await p.waitForTimeout(4000);
+  if (!p.isClosed()) await p.screenshot({ path: shot + '-after.png', fullPage: true }).catch(() => {});
+}
+async function setTime(p, hh, mm, durMin = 60) {
+  const end = +hh * 60 + +mm + durMin;
+  await p.selectOption('select[name=HourStart]', String(+hh)); await p.selectOption('select[name=MinuteStart]', String(+mm));
+  await p.selectOption('select[name=HourEnd]', String(Math.floor(end / 60))).catch(() => {}); await p.selectOption('select[name=MinuteEnd]', String(end % 60)).catch(() => {});
+}
+async function setDate(p, iso) {
+  const [y, m, d] = iso.split('-');
+  await p.evaluate(([iso, vis]) => { const f = document.forms[0] || document.querySelector('form'); f.elements['CRM_Date'].value = vis; if (f.elements['date_CRM_Date']) f.elements['date_CRM_Date'].value = iso; }, [iso, `${d}/${m}/${y}`]);
+}
+const addNote = (p, note) => p.evaluate((n) => { const t = document.querySelector('textarea[name=CRM_Message]'); if (t) t.value = (t.value ? t.value + '\n' : '') + n; }, note);
+
+// ---- One-off WhatsApp sends through the site (job.action 'wa'): [{rep|phone, text}]
+async function waJob(job, res) {
+  const site = process.env.SITE_URL.replace(/\/$/, '');
+  const tok = (await (await fetch(site + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: job.code }) })).json()).token;
+  const docs = (await (await fetch(site + '/api/db')).json()).docs || {};
+  const reps = Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([, v]) => v);
+  res.sent = [];
+  for (const m of job.msgs) {
+    let to = m.phone;
+    if (!to && m.rep) { const r = reps.find(r => String(r.name || '').includes(m.rep)); to = r && r.phone; }
+    if (!to) { res.sent.push({ rep: m.rep, ok: false, error: 'no phone' }); continue; }
+    const r = await fetch(site + '/api/wa', { method: 'POST', headers: { 'content-type': 'application/json', 'x-auth': tok }, body: JSON.stringify({ to, text: m.text }) });
+    res.sent.push({ rep: m.rep || to, to, status: r.status, body: (await r.text()).slice(0, 200) });
+  }
+  res.ok = res.sent.every(x => x.status === 200);
+}
+
+// ---- Queue: meeting jobs that coordinators asked Johnny for (site /api/bambi-jobs). Ownership is re-checked in Bambi.
+const BAMBI_IDS = { 'אייל': '70431', 'בן ראובני': '66295', 'בן': '69869', 'גולן': '66296', 'דרור': '70170', 'חיים': '66216', 'יאשה': '66416', 'יבגני': '66351', 'ימית': '66356', 'מאי': '70565', 'מוטי': '67640', 'מיכל': '70273', 'עידו': '69987', 'קובי': '69517', 'שמוליק': '69726' };
+const bambiId = (name) => { const n = clean(name); const k = Object.keys(BAMBI_IDS).find(k => k.includes(' ') && n.includes(k)) || Object.keys(BAMBI_IDS).find(k => n.split(' ')[0] === k); return k ? BAMBI_IDS[k] : ''; };
+async function runQueue(page, ctx) {
+  const site = process.env.SITE_URL.replace(/\/$/, ''), H = { 'x-robot': process.env.ROBOT_TOKEN, 'content-type': 'application/json' };
+  const q = await (await fetch(site + '/api/bambi-jobs', { headers: H })).json().catch(() => ({ jobs: [] }));
+  for (const j of q.jobs || []) {
+    const owner = bambiId(j.repName), m = j.meeting || {};
+    let res;
+    if (!owner) res = { ok: false, error: 'unknown Bambi user for ' + j.repName };
+    else res = await runJob(page, ctx, { id: 'q-' + j.id, action: j.action, owner, client: m.client, date: m.date, time: m.time, newDate: j.newDate, newTime: j.newTime, taskDate: j.taskDate, taskTime: j.taskTime || '10:00', notes: j.notes, by: 'ג׳וני לבקשת ' + clean(j.repName).split(' ')[0] });
+    if (res.ok && j.action === 'day' && !(res.verifyNew || []).some(x => x.time === j.newTime && x.status !== 'canceled')) { res.ok = false; res.error = 'new meeting not found after save'; }
+    if (res.ok && !(res.verifyOld || []).length) { /* nothing to compare */ }
+    await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ id: j.id, ok: !!res.ok, error: res.error || '' }) }).catch(e => log('job report failed', e.message));
+    log('queue job', j.id, res.ok ? 'ok' : 'failed ' + res.error);
+  }
+  return (q.jobs || []).length;
+}
+async function runJob(page, ctx, file) {
+  const job = typeof file === 'string' ? JSON.parse(fs.readFileSync(file, 'utf8')) : file; if (typeof file === 'string') fs.unlinkSync(file);
+  const dir = path.join(path.dirname(STATE), 'jobs-out'); fs.mkdirSync(dir, { recursive: true });
+  const shot = (t) => path.join(dir, `${job.id}-${t}`), res = { id: job.id, dry: !!job.dry, steps: [] };
+  const save = () => fs.writeFileSync(path.join(dir, job.id + '.json'), JSON.stringify(res, null, 1));
+  try {
+    if (job.action === 'wa') { await waJob(job, res); delete job.code; save(); log('wa job', res.ok); return; }
+    if (job.action === 'verify') { job._day = []; const r = await findMeeting(page, job); res.candidates = r.all; res.day = job._day; res.ok = true; save(); return; }
+    job._day = []; const { hit, all } = await findMeeting(page, job); res.candidates = all; res.day = job._day; delete job._day;
+    if (hit.length !== 1) throw new Error(`found ${hit.length} matching meetings`);
+    const mt = res.meeting = hit[0];
+    const stamp = `${job.by || 'ג׳וני'} ${date} ${time}`;
+    const p = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + mt.taskId);
+    res.before = await formVals(p);
+    if (job.owner && res.before.CRM_TaskOwnerUserID !== String(job.owner)) throw new Error('meeting owner mismatch ' + res.before.CRM_TaskOwnerUserID);
+    if (job.action === 'time') {
+      const [hh, mm] = job.newTime.split(':'); await setTime(p, hh, mm);
+      await addNote(p, `שעה שונתה מ-${mt.time} ל-${job.newTime} (${stamp})${job.notes ? ' – ' + job.notes : ''}`);
+    } else { // day / cancel: mark the existing meeting canceled
+      await p.check('input[name=CRM_Status][value=canceled]'); await p.waitForTimeout(2500);
+      if (job.action === 'cancel') { await p.selectOption('select[name=SLStatus]', '5890').catch(e => log('SLStatus', e.message)); await p.waitForTimeout(1500); } // client status → לתאם פגישה מחדש
+      await addNote(p, (job.action === 'day' ? `בוטל – הועבר ל-${job.newDate.split('-').reverse().join('.')} ${job.newTime}` : 'בוטל – לתאם מחדש') + ` (${stamp})${job.notes ? ' – ' + job.notes : ''}`);
+    }
+    res.edit = await formVals(p);
+    res.popupSelects = await p.evaluate(() => [...document.querySelectorAll('select')].filter(x => !x.closest('form') || !/^(CRM_|Hour|Minute|MediaID)/.test(x.name)).map(x => ({ name: x.name, id: x.id, val: x.value, opts: [...x.options].map(o => o.value + '=' + o.text.trim()).slice(0, 60) }))).catch(() => []);
+    if (job.dry) await p.screenshot({ path: shot('1-edit.png'), fullPage: true }); else { await pressOK(p, shot('1-edit')); res.steps.push('saved existing'); }
+    if (job.action !== 'time') {
+      const isDay = job.action === 'day';
+      const n = await taskForm(ctx, `https://www.bmby.com/CRMTasks/TaskEdit.php?ClientID=${mt.clientId}&TaskID=0`);
+      if (isDay) { await n.selectOption('select[name=CRM_TaskType]', 'Appointment'); await n.waitForTimeout(1500); }
+      const nd = isDay ? job.newDate : job.taskDate, [hh, mm] = (isDay ? job.newTime : (job.taskTime || '10:00')).split(':');
+      await setDate(n, nd); await setTime(n, hh, mm, isDay ? 60 : 15);
+      await n.selectOption('select[name=CRM_TaskOwnerUserID]', res.before.CRM_TaskOwnerUserID).catch(() => {});
+      await n.fill('input[name=CRM_Subject]', isDay ? (res.before.CRM_Subject || 'פגישה') : 'לתאם מחדש');
+      if (isDay && res.before.CRM_Location) await n.fill('[name=CRM_Location]', res.before.CRM_Location).catch(() => {});
+      await addNote(n, (isDay ? `פגישה שהועברה מ-${mt.date.split('-').reverse().join('.')} ${mt.time}` : 'לתאם מחדש') + ` (${stamp})${job.notes ? ' – ' + job.notes : ''}`);
+      res.created = await formVals(n);
+      if (job.dry) await n.screenshot({ path: shot('2-new.png'), fullPage: true }); else { await pressOK(n, shot('2-new')); res.steps.push('created new'); }
+    }
+    if (!job.dry) { // verify from the calendar itself
+      const a = await findMeeting(page, { ...job, time: '' }); res.verifyOld = a.all;
+      if (job.action === 'day') res.verifyNew = (await findMeeting(page, { client: job.client, date: job.newDate, owner: job.owner })).all;
+    }
+    res.ok = true;
+  } catch (e) { res.ok = false; res.error = e.message; log('JOB FAILED', e.message); }
+  save(); log('job', job.id, res.ok ? 'ok' : 'failed');
+  return res;
+}
+
 async function main() {
   const day = readDay();
-  if (time >= '20:00' && time <= '20:14' && !day.board && !process.env.LEADS_BACKFILL) {
+  if (time >= '20:00' && time <= '20:14' && !day.board && !process.env.LEADS_BACKFILL && !process.env.EXPLORE) {
     try { if (await boardShot()) { day.board = time; writeDay(day); } } catch (e) { log('FAILED board image', e.message); }
   }
-  if (day.sleep && !process.env.FORCE && !process.env.LEADS_BACKFILL && !process.env.CAL_ONLY) { log('sleeping – everyone disconnected at', day.sleep); return; }
+  if (day.sleep && !process.env.FORCE && !process.env.LEADS_BACKFILL && !process.env.CAL_ONLY && !process.env.EXPLORE && !process.env.BAMBI_JOB && !process.env.BAMBI_QUEUE) { log('sleeping – everyone disconnected at', day.sleep); return; }
   const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   const ctx = await browser.newContext({ locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(fs.existsSync(STATE) ? { storageState: STATE } : {}) });
   const page = await ctx.newPage();
@@ -350,6 +532,10 @@ async function main() {
     await ensureLogin(page);
     await ctx.storageState({ path: STATE });
     if (process.env.LEADS_BACKFILL) { await backfillLeads(page, process.env.LEADS_BACKFILL); return; }
+    if (process.env.EXPLORE) { await explore(page, ctx); return; }
+    if (process.env.BAMBI_JOB) { await runJob(page, ctx, process.env.BAMBI_JOB); return; }
+    try { await runQueue(page, ctx); } catch (e) { log('FAILED queue', e.message); }
+    if (process.env.BAMBI_QUEUE && (process.env.QUEUE_ONLY || day.sleep || !day.awake)) return;
     if (process.env.LEARN) { await learn(page); return; }
     if (process.env.CAL_ONLY) { // weekend: refresh only the calendar range (for Friday/Saturday reminders)
       try { payload.cal = await readCalendar(page); } catch (e) { log('FAILED cal', e.message); }
