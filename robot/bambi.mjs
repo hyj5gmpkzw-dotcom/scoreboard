@@ -465,14 +465,15 @@ async function searchClient(page, phone) {
 }
 async function clientPage(ctx, cid) {
   const p = await ctx.newPage();
-  p.on('dialog', async d => { log('client dialog:', d.message()); await d.dismiss().catch(() => {}); }); // "also move the tasks?" -> no
+  p.on('dialog', async d => { log('client dialog:', d.message()); await d.accept().catch(() => {}); }); // "also move the tasks?" -> yes (Haim)
   await p.goto('https://www.bmby.com/clients/Client.php?ClientID=' + cid, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(5000);
   const f = await frameWith(p, 'בטיפול של', 20000);
   const info = await f.evaluate(() => {
     const owners = [...document.querySelectorAll('input[name="UsersMenu[]"]')].filter(x => x.checked).map(x => ({ id: x.value, name: (x.closest('tr')?.innerText || '').trim() }));
     const open = [...document.querySelectorAll('tr[id^="trTask_"]')].filter(tr => tr.querySelector('input[name="yy"]')).map(tr => [...tr.querySelectorAll('td')].slice(2, 6).map(td => td.innerText.trim()).filter(Boolean).join(' · ').slice(0, 120));
     const name = (document.querySelector('.clientName, .client_name, h1, .titleClientName')?.innerText || '').trim();
-    return { owners, open, name, rows: document.querySelectorAll('tr[id^="trTask_"]').length };
+    const st = document.querySelector('select[name="SLStatus"]');
+    return { owners, open, name, rows: document.querySelectorAll('tr[id^="trTask_"]').length, status: st ? st.value : '', statusText: st && st.selectedOptions[0] ? st.selectedOptions[0].text.trim() : '' };
   });
   return { p, f, ...info };
 }
@@ -497,6 +498,11 @@ async function assignJob(page, ctx, j, owner) {
   let c = await clientPage(ctx, cid);
   const shot = path.join(dir, `assign-${j.id}-client.png`); await c.p.screenshot({ path: shot, fullPage: false }).catch(() => {});
   res.prevOwner = c.owners.map(o => clean(o.name)).join(', ') || '?'; res.openTasks = c.open; res.shot = shot;
+  res.status = c.statusText;
+  // hard rules (Haim): a signed-contract lead is frozen until Haim approves; a suspected-spy lead is never moved
+  if (/מרגל/.test(c.statusText) || c.status === '5879') { await c.p.close(); return { ...res, ok: false, spy: true, error: 'suspected spy' }; }
+  const contract = /חוזה/.test(c.statusText) || c.status === '5894';
+  if (contract && j.approvedBy !== 'חיים') { await c.p.close(); return { ...res, ok: false, needApproval: true, contract: true }; }
   const mine = c.owners.some(o => o.id === String(owner));
   if (!mine && !j.approved && !(c.open.length === 0 && j.tcToday)) { await c.p.close(); return { ...res, ok: false, needApproval: true }; }
   res.case = mine ? 'own' : 'moved';
@@ -512,6 +518,15 @@ async function assignJob(page, ctx, j, owner) {
   await createAppt(ctx, cid, { date: j.newDate, time: j.newTime, owner, subject: 'פגישה', note: `תואם בטוצ'אט – ${stamp}${j.notes ? '\n' + j.notes : ''}` }, path.join(dir, `assign-${j.id}-appt`));
   const v = await findMeeting(page, { client: res.client, date: j.newDate, owner });
   if (!v.all.some(x => x.time === j.newTime && x.status !== 'canceled')) return { ...res, ok: false, error: 'meeting not found after save' };
+  // lead status -> "נקבעה פגישה" (office, or at the client's home if the coordinator said so)
+  const want = /בבית/.test(j.notes || '') ? '6459' : '5895';
+  c = await clientPage(ctx, cid);
+  if (c.status !== want) {
+    await c.f.selectOption('select[name="SLStatus"]', want).catch(e => log('status select', e.message));
+    await c.p.waitForTimeout(4000); await c.p.close(); c = await clientPage(ctx, cid);
+  }
+  res.newStatus = c.statusText; await c.p.close();
+  if (c.status !== want) return { ...res, ok: false, error: 'meeting opened, but the lead status did not change to נקבעה פגישה' };
   return { ...res, ok: true };
 }
 async function runQueue(page, ctx) {
@@ -523,7 +538,7 @@ async function runQueue(page, ctx) {
     let res;
     if (owner && j.action === 'assign') {
       try { res = await assignJob(page, ctx, j, owner); } catch (e) { res = { ok: false, error: e.message }; }
-      const { shot, ...body } = res;
+      const { shot, ...body } = res; if (res.spy || res.contract) log('blocked', res.status);
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...body, id: j.id, ok: !!res.ok }) }).catch(e => log('job report failed', e.message));
       if (res.needApproval && shot && fs.existsSync(shot)) await fetch(site + '/api/bambi-jobs?shot=' + j.id, { method: 'POST', headers: { 'x-robot': process.env.ROBOT_TOKEN, 'content-type': 'image/png' }, body: fs.readFileSync(shot) }).catch(e => log('shot upload failed', e.message));
       log('assign job', j.id, JSON.stringify({ ok: res.ok, needApproval: res.needApproval, err: res.error }));
@@ -544,6 +559,19 @@ async function runJob(page, ctx, file) {
   const shot = (t) => path.join(dir, `${job.id}-${t}`), res = { id: job.id, dry: !!job.dry, steps: [] };
   const save = () => fs.writeFileSync(path.join(dir, job.id + '.json'), JSON.stringify(res, null, 1));
   try {
+    if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
+      res.list = [];
+      for (const q of job.names) {
+        const data = new URLSearchParams({ action: 'GetSearchFields', 'filter[filters][0][value]': q, 'filter[filters][0][operator]': 'contains', 'filter[filters][0][field]': 'Name', 'filter[filters][0][ignoreCase]': 'true', 'filter[logic]': 'and' }).toString();
+        const arr = await (await page.request.post(BASE + '/MBeat/Ajax/Search/', { headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8', 'x-requested-with': 'XMLHttpRequest' }, data })).json().catch(() => []);
+        for (const x of (Array.isArray(arr) ? arr : []).filter(x => x.ID).sort(() => Math.random() - 0.5).slice(0, job.per || 3)) {
+          try { const c = await clientPage(ctx, x.ID); const shotP = path.join(path.dirname(STATE), 'jobs-out', `practice-${x.ID}.png`); await c.p.screenshot({ path: shotP }).catch(() => {}); await c.p.close();
+            res.list.push({ id: x.ID, name: clean(x.Name), phone: x.MatchPhone || x.MatchMobile || x.Phone || '', status: c.statusText, owners: c.owners.map(o => clean(o.name)), open: c.open.length, rows: c.rows });
+          } catch (e) { res.list.push({ id: x.ID, name: x.Name, error: e.message }); }
+        }
+      }
+      res.ok = true; save(); return res;
+    }
     if (job.action === 'assign-dry') { const r = await assignJob(page, ctx, { ...job, dry: true }, job.owner); Object.assign(res, r); save(); return res; }
     if (job.action === 'probe-search') {
       const dir2 = path.join(path.dirname(STATE), 'explore'); const net = [];

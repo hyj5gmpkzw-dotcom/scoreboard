@@ -154,11 +154,15 @@ export async function jobResult(docs, j, send) {
   const mgrs = [['חיים', cfg.mgrPhone], ['עידו', cfg.idoPhone], ['בן', cfg.partnerPhone]].filter(x => x[1]);
   const line = meetLine(j.meeting);
   if (j.action === 'assign') {
+    if (j.contract) mgrs.splice(0, mgrs.length, ...mgrs.filter(m => m[0] === 'חיים'));
     const when = `${fmtD(j.newDate)} בשעה ${j.newTime}`, cl = `${j.client || ''} ${j.phone}`.trim();
     if (j.status === 'done') {
       const msg = j.case === 'own' ? `התיק של ${cl} כבר היה על שמך 🙂\nקבעתי לך פגישה ב${when} ✅\nמפה והלאה – המשך טיפול שלך 💪` : `העברתי את התיק של ${cl} על שמך ✅\nופתחתי פגישה ב${when}.\nמפה והלאה – המשך טיפול שלך 💪`;
       if (j.chat) await send(j.chat, msg);
       for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n✅ לבקשת ${j.repName}: ${j.case === 'own' ? 'התיק כבר היה על שמו – ' : `העברתי את התיק מ${j.prevOwner || '?'} אליו${j.approvedBy ? ' (אושר ע״י ' + j.approvedBy + ')' : ''} – `}פתחתי פגישה ב${when}\n👤 ${cl}`);
+    } else if (j.spy) {
+      if (j.chat) await send(j.chat, `הליד ${cl} חשוד כמרגל 🚫 אין אישור להעברה.\n${G('פנה', 'פני')} למישהו מההנהלה לבדיקה.`);
+      for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n🚫 ${j.repName} ביקש${/^(ימית|מאי|מיכל)/.test(j.repName) ? 'ה' : ''} להעביר אליו את הליד ${cl} – הליד בסטטוס "חשוד כמרגל", לא העברתי.`);
     } else if (j.status === 'rejected') {
       if (j.chat) await send(j.chat, `לגבי הלקוח ${cl}: לא אושר להעביר את התיק אליך. ${G('דבר', 'דברי')} עם עידו 🙏`);
     } else {
@@ -202,6 +206,7 @@ async function assignStep({ docs, store, say, rep, G, c, text, today, ck, save, 
 // The robot looked at the client file: it needs a manager's OK. Text for Haim / Ido (sent with the screenshot).
 export function approvalText(j) {
   const L = [`🔐 *צריך אישור* – ${j.repName} מבקש${/^(ימית|מאי|מיכל)/.test(j.repName) ? 'ת' : ''}:`, `👤 לקוח: ${j.client || ''} ${j.phone}`, `📅 פגישה: ${fmtD(j.newDate)} בשעה ${j.newTime}`, `📂 התיק כרגע אצל: ${j.prevOwner || '?'}`];
+  if (j.contract) L.splice(1, 0, '🔒 *הליד בסטטוס "נחתם חוזה"* – מוקפא עד האישור שלך');
   if (j.openTasks?.length) L.push(`⚠️ יש בתיק ${j.openTasks.length} משימות פתוחות:`, ...j.openTasks.slice(0, 5).map(x => `• ${x}`));
   if (!j.tcToday) L.push('ℹ️ המתאם לא עבד היום בטוצ\'אט');
   L.push('', `להעביר את התיק ${/^(ימית|מאי|מיכל)/.test(j.repName) ? 'אליה' : 'אליו'} ולפתוח את הפגישה? תענה רק במספר:`, '1. כן', '2. לא');

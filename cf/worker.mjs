@@ -109,12 +109,12 @@ export class Store extends DurableObject {
   async bambiJobDone(r) {
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], j = jobs.find(x => x.id === r.id);
     if (!j || j.status === 'done' || j.status === 'failed') return { ok: false, error: 'unknown or finished job' };
-    for (const k of ['case', 'prevOwner', 'client', 'openTasks', 'notFound']) if (r[k] !== undefined) j[k] = r[k];
+    for (const k of ['case', 'prevOwner', 'client', 'openTasks', 'notFound', 'spy', 'contract', 'status', 'newStatus']) if (r[k] !== undefined) j[k] = r[k];
     if (r.needApproval) { // send the client-file screenshot + question to Haim and Ido; their "1"/"2" decides
       j.status = 'approval'; await s.put('bambi:jobs', jobs);
       const cfg = (await this.all())['config/main'] || {};
-      for (const ph of [cfg.mgrPhone, cfg.idoPhone].filter(Boolean)) { const c = waChat(ph); await s.put('approve:' + c, { id: j.id, at: Date.now() }); }
-      if (j.chat) await waSend(this.env, j.chat, `הלקוח ${j.client || j.phone} רשום כרגע אצל ${j.prevOwner || 'מתאם אחר'}${j.openTasks?.length ? ' ויש לו משימה פתוחה' : ''}. ביקשתי אישור מחיים / עידו – אעדכן אותך 🙏`);
+      for (const ph of (j.contract ? [cfg.mgrPhone] : [cfg.mgrPhone, cfg.idoPhone]).filter(Boolean)) { const c = waChat(ph); await s.put('approve:' + c, { id: j.id, at: Date.now(), owner: !!j.contract }); }
+      if (j.chat) await waSend(this.env, j.chat, j.contract ? `הלקוח ${j.client || j.phone} בסטטוס "נחתם חוזה" 🔒 הפעולה מוקפאת עד אישור של חיים. אעדכן אותך.` : `הלקוח ${j.client || j.phone} רשום כרגע אצל ${j.prevOwner || 'מתאם אחר'}${j.openTasks?.length ? ' ויש לו משימה פתוחה' : ''}. ביקשתי אישור מחיים / עידו – אעדכן אותך 🙏`);
       return { ok: true, approval: true };
     }
     j.status = r.ok ? 'done' : 'failed'; j.error = r.error || ''; j.doneAt = Date.now(); await s.put('bambi:jobs', jobs);
@@ -125,7 +125,7 @@ export class Store extends DurableObject {
     const jobs = (await this.ctx.storage.get('bambi:jobs')) || [], j = jobs.find(x => x.id === id);
     if (!j) return { ok: false };
     const cfg = (await this.all())['config/main'] || {}, cap = approvalText(j);
-    for (const ph of [cfg.mgrPhone, cfg.idoPhone].filter(Boolean)) { const r = await waSendFile(this.env, ph, bytes, 'תיק-לקוח.png', cap); if (!r.ok) await waSend(this.env, ph, cap); }
+    for (const ph of (j.contract ? [cfg.mgrPhone] : [cfg.mgrPhone, cfg.idoPhone]).filter(Boolean)) { const r = await waSendFile(this.env, ph, bytes, 'תיק-לקוח.png', cap); if (!r.ok) await waSend(this.env, ph, cap); }
     return { ok: true };
   }
   // Haim / Ido answered "1"/"2" to an approval request
@@ -135,7 +135,7 @@ export class Store extends DurableObject {
     const jobs = (await s.get('bambi:jobs')) || [], j = jobs.find(x => x.id === a.id);
     for (const k of (await s.list({ prefix: 'approve:' })).keys()) { const v = await s.get(k); if (v?.id === a.id) await s.delete(k); }
     if (!j || j.status !== 'approval') { await waSend(this.env, chat, 'הבקשה הזו כבר טופלה 👍'); return true; }
-    const docs = await this.all(), cfg = docs['config/main'] || {}, others = [cfg.mgrPhone, cfg.idoPhone].filter(Boolean).map(waChat).filter(c => c !== chat);
+    const docs = await this.all(), cfg = docs['config/main'] || {}, others = j?.contract ? [] : [cfg.mgrPhone, cfg.idoPhone].filter(Boolean).map(waChat).filter(c => c !== chat);
     if (ans === '1') { j.status = 'pending'; j.approved = true; j.approvedBy = who; await s.put('bambi:jobs', jobs); await waSend(this.env, chat, '👍 אושר – מבצע בבמבי ואעדכן.'); for (const o of others) await waSend(this.env, o, `ℹ️ ${who} אישר את הבקשה של ${j.repName} (${j.client || j.phone}).`); }
     else { j.status = 'rejected'; await s.put('bambi:jobs', jobs); await waSend(this.env, chat, '👍 לא בוצע. עדכנתי את המתאם.'); for (const o of others) await waSend(this.env, o, `ℹ️ ${who} לא אישר את הבקשה של ${j.repName} (${j.client || j.phone}).`); await jobResult(docs, j, (to, t) => waSend(this.env, to, t)); }
     return true;
