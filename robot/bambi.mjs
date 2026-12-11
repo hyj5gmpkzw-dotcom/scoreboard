@@ -579,7 +579,7 @@ async function runJob(page, ctx, file) {
           let u = await clientPage(ctx, hit.ID);
           await u.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [hit.ID, String(job.undoOwner)]); await u.p.waitForTimeout(4000); await u.p.close();
           u = await clientPage(ctx, hit.ID);
-          if (u.status !== job.undoStatus) { await u.f.selectOption('select[name="SLStatus"]', job.undoStatus).catch(e => log('undo status', e.message)); await u.p.waitForTimeout(4000); await u.p.close(); u = await clientPage(ctx, hit.ID); }
+          if (u.status !== job.undoStatus) { await u.p.close(); await setLeadStatus(ctx, hit.ID, job.undoStatus); u = await clientPage(ctx, hit.ID); }
           await u.p.screenshot({ path: path.join(dirJ, 'practice-after-undo.png') }).catch(() => {});
           res.afterUndo = { owners: u.owners.map(o => clean(o.name)), status: u.statusText, open: u.open }; await u.p.close();
         }
@@ -594,7 +594,7 @@ async function runJob(page, ctx, file) {
       let c = await clientPage(ctx, job.clientId);
       await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [job.clientId, job.backOwner]); await c.p.waitForTimeout(4000); await c.p.close();
       c = await clientPage(ctx, job.clientId);
-      if (c.status !== job.backStatus) { await c.f.selectOption('select[name="SLStatus"]', job.backStatus).catch(e => log('status', e.message)); await c.p.waitForTimeout(4000); await c.p.close(); c = await clientPage(ctx, job.clientId); }
+      if (c.status !== job.backStatus) { await c.p.close(); await setLeadStatus(ctx, job.clientId, job.backStatus); c = await clientPage(ctx, job.clientId); }
       res.after = { owners: c.owners.map(o => clean(o.name)), status: c.statusText, open: c.open }; await c.p.close();
       res.verify = (await findMeeting(page, job)).all; res.ok = true; save(); return res;
     }
@@ -659,7 +659,7 @@ async function runJob(page, ctx, file) {
       await addNote(p, `שעה שונתה מ-${mt.time} ל-${job.newTime} (${stamp})${job.notes ? ' – ' + job.notes : ''}`);
     } else { // day / cancel: mark the existing meeting canceled
       await p.check('input[name=CRM_Status][value=canceled]'); await p.waitForTimeout(2500);
-      if (job.action === 'cancel') { await p.selectOption('select[name=SLStatus]', '5890').catch(e => log('SLStatus', e.message)); await p.waitForTimeout(1500); } // client status → לתאם פגישה מחדש
+
       await addNote(p, (job.action === 'day' ? `בוטל – הועבר ל-${job.newDate.split('-').reverse().join('.')} ${job.newTime}` : 'בוטל – לתאם מחדש') + ` (${stamp})${job.notes ? ' – ' + job.notes : ''}`);
     }
     res.edit = await formVals(p);
@@ -677,6 +677,10 @@ async function runJob(page, ctx, file) {
       await addNote(n, (isDay ? `פגישה שהועברה מ-${mt.date.split('-').reverse().join('.')} ${mt.time}` : 'לתאם מחדש') + ` (${stamp})${job.notes ? ' – ' + job.notes : ''}`);
       res.created = await formVals(n);
       if (job.dry) await n.screenshot({ path: shot('2-new.png'), fullPage: true }); else { await pressOK(n, shot('2-new')); res.steps.push('created new'); }
+    }
+    if (job.action === 'cancel' && !job.dry) { // lead status -> "לתאם פגישה מחדש"
+      const c = await setLeadStatus(ctx, mt.clientId, '5890'); res.newStatus = c.statusText;
+      if (c.status !== '5890') { res.ok = false; res.error = 'canceled + task opened, but lead status did not change'; save(); return res; }
     }
     if (!job.dry) { // verify from the calendar itself
       const a = await findMeeting(page, { ...job, time: '' }); res.verifyOld = a.all;
