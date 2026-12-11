@@ -13,6 +13,10 @@ const digits = s => String(s || '').replace(/\D/g, '');
 const chatOf = ph => { let d = digits(ph); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '972' + d.slice(1); return d.length >= 11 ? d + '@c.us' : ''; };
 const INTENT = /להזיז|להעביר|לדחות|לבטל|ביטל|בוטל|לא מגיע|לא יגיע|לא יוכל להגיע|לשנות (את )?(ה)?שעה|לשנות (את )?(ה)?פגישה|דחיית|הזזת/;
 const CONV_TTL = 40 * 60 * 1000;
+// "I set a meeting in ToChat – put the lead on me and open the meeting"
+const ASSIGN = /תיאמתי|קבעתי|תאמתי|שים (את )?(ה)?ליד|(תעביר|להעביר|תשים|לשים) (את )?(ה)?(ליד|תיק) (עליי|אליי|על שמי)|על שמי|(תפתח|תקבע|לפתוח|לקבוע) (לו |לה )?(את )?(ה)?פגישה/;
+const phoneOf = t => (digits(String(t).replace(/(\d)[\s-]+(?=\d)/g, '$1')).match(/0?5\d{8}|0[2-9]\d{7}/) || [''])[0];
+const fmtD = d => `${heDay(d)}`;
 
 const repByChat = (docs, chat) => Object.entries(docs).filter(([k, x]) => k.startsWith('reps/') && x.active !== false && x.phone && chatOf(x.phone) === chat).map(([k, x]) => ({ id: k.slice(5), ...x }))[0];
 const g = rep => (FEMALE.has(first(rep.name)) || rep.female) ? (m, f) => f : (m) => m;
@@ -75,6 +79,7 @@ export async function assist({ env, docs, store, send, body, owner }) {
 
   if (/^(בטל|ביטול|עזוב|תעזוב)$/.test(text.trim())) { await store.delete(ck); await say('ביטלתי, לא נעשה כלום. 👍'); return true; }
 
+  if ((!c && ASSIGN.test(text)) || c?.step === 'assign') return assignStep({ docs, store, say, rep, G, c, text, today, ck, save, chat, n });
   if (!c && (parseTime(text) || /0\d[\d\s-]{7,}/.test(text))) c = { step: 'details' }; // details already in the first message
   if (!c) {
     await save({ step: 'details' });
@@ -148,6 +153,20 @@ export async function jobResult(docs, j, send) {
   const cfg = docs['config/main'] || {}, rep = docs['reps/' + j.rep] || { name: j.repName }, G = g(rep);
   const mgrs = [['חיים', cfg.mgrPhone], ['עידו', cfg.idoPhone], ['בן', cfg.partnerPhone]].filter(x => x[1]);
   const line = meetLine(j.meeting);
+  if (j.action === 'assign') {
+    const when = `${fmtD(j.newDate)} בשעה ${j.newTime}`, cl = `${j.client || ''} ${j.phone}`.trim();
+    if (j.status === 'done') {
+      const msg = j.case === 'own' ? `התיק של ${cl} כבר היה על שמך 🙂\nקבעתי לך פגישה ב${when} ✅\nמפה והלאה – המשך טיפול שלך 💪` : `העברתי את התיק של ${cl} על שמך ✅\nופתחתי פגישה ב${when}.\nמפה והלאה – המשך טיפול שלך 💪`;
+      if (j.chat) await send(j.chat, msg);
+      for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n✅ לבקשת ${j.repName}: ${j.case === 'own' ? 'התיק כבר היה על שמו – ' : `העברתי את התיק מ${j.prevOwner || '?'} אליו${j.approvedBy ? ' (אושר ע״י ' + j.approvedBy + ')' : ''} – `}פתחתי פגישה ב${when}\n👤 ${cl}`);
+    } else if (j.status === 'rejected') {
+      if (j.chat) await send(j.chat, `לגבי הלקוח ${cl}: לא אושר להעביר את התיק אליך. ${G('דבר', 'דברי')} עם עידו 🙏`);
+    } else {
+      if (j.chat) await send(j.chat, j.notFound ? `לא מצאתי בבמבי לקוח עם הטלפון ${j.phone} 🤔 העברתי לעידו.` : `לא הצלחתי לבצע את זה אוטומטית 🙏 העברתי לעידו והוא יטפל.`);
+      for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n⚠️ בקשה של ${j.repName} – צריך לבצע ידנית:\n${j.what}\n👤 ${cl}\n(סיבה: ${j.notFound ? 'הלקוח לא נמצא בבמבי' : String(j.error || '').slice(0, 120)})`);
+    }
+    return;
+  }
   if (j.status === 'done') {
     if (j.chat) await send(j.chat, `בוצע בבמבי ✅\n📌 ${line}\n✏️ ${j.what}\n\nבהצלחה! 💪`);
     for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n✅ ביצעתי בבמבי לבקשת ${j.repName}:\n📌 ${line}\n✏️ ${j.what}\n📝 הערות: ${j.notes || '-'}`);
@@ -155,4 +174,36 @@ export async function jobResult(docs, j, send) {
     if (j.chat) await send(j.chat, `לא הצלחתי לבצע את זה אוטומטית 🙏 העברתי לעידו והוא יטפל.\n📌 ${line}`);
     for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n⚠️ לא הצלחתי לבצע בבמבי בקשה של ${j.repName} – צריך לבצע ידנית:\n📌 ${line}\n✏️ ${j.what}\n📝 הערות: ${j.notes || '-'}\n(סיבה: ${String(j.error || '').slice(0, 120)})`);
   }
+}
+
+async function assignStep({ docs, store, say, rep, G, c, text, today, ck, save, chat, n }) {
+  c = c && c.step === 'assign' ? c : { step: 'assign' };
+  if (c.confirm) {
+    if (n === '2') { await store.delete(ck); await say('ביטלתי, לא נעשה כלום. 👍'); return true; }
+    if (n !== '1') { await say(`${G('תענה', 'תעני')} רק במספר: 1 = כן, 2 = לא`); return true; }
+    const day = docs['days/' + today] || {}, tc = day.tc?.[rep.id], tcToday = !!(tc && (+tc.calls || 0) > 0) || !!day.tcActive?.[rep.id];
+    const what = `לשים את הליד על ${rep.name} ולפתוח פגישה ב${fmtD(c.newDate)} בשעה ${c.newTime}`;
+    const job = { id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), rep: rep.id, repName: rep.name, chat, action: 'assign', phone: c.phone, newDate: c.newDate, newTime: c.newTime, tcToday, notes: c.notes, what, meeting: { client: 'טלפון ' + c.phone, ph5: '', date: c.newDate, time: c.newTime } };
+    const jobs = (await store.get('bambi:jobs')) || []; jobs.push(job); await store.put('bambi:jobs', jobs.slice(-200));
+    await store.delete(ck);
+    await say(`קיבלתי ✅ אני בודק את התיק בבמבי ואעדכן ${G('אותך', 'אותך')} תוך כמה דקות.`);
+    return true;
+  }
+  const ph = phoneOf(text), d = parseDay(text, today), t = (() => { const m = /(\d{1,2})[:.](\d{2})/.exec(String(text).replace(/0\d[\d\s-]{7,}/g, ' ')); if (m && +m[1] < 24) return `${String(+m[1]).padStart(2, '0')}:${m[2]}`; const h = /(?:בשעה|שעה|ב-?)\s*(\d{1,2})(?!\d)/.exec(text); return h && +h[1] >= 7 && +h[1] <= 21 ? `${String(+h[1]).padStart(2, '0')}:00` : null; })();
+  c = { ...c, phone: ph || c.phone, newDate: d || c.newDate, newTime: t || c.newTime, notes: ((c.notes || '') + ' ' + text).trim().slice(0, 400) };
+  const miss = [!c.phone && 'מספר הטלפון של הלקוח', !c.newDate && 'באיזה יום הפגישה', !c.newTime && 'באיזו שעה'].filter(Boolean);
+  if (miss.length) { await save(c); await say(`${G('שלח', 'שלחי')} לי בבקשה:\n${miss.map(x => '• ' + x).join('\n')}`); return true; }
+  if (c.newDate < today) { await save({ ...c, newDate: null }); await say('התאריך כבר עבר. באיזה יום הפגישה?'); return true; }
+  await save({ ...c, confirm: true });
+  await say(`רק לוודא:\n📞 לקוח: ${c.phone}\n📅 פגישה: ${fmtD(c.newDate)} בשעה ${c.newTime}\n👤 על השם שלך\n\nלבצע? ${G('תענה', 'תעני')} רק במספר:\n1. כן\n2. לא`);
+  return true;
+}
+
+// The robot looked at the client file: it needs a manager's OK. Text for Haim / Ido (sent with the screenshot).
+export function approvalText(j) {
+  const L = [`🔐 *צריך אישור* – ${j.repName} מבקש${/^(ימית|מאי|מיכל)/.test(j.repName) ? 'ת' : ''}:`, `👤 לקוח: ${j.client || ''} ${j.phone}`, `📅 פגישה: ${fmtD(j.newDate)} בשעה ${j.newTime}`, `📂 התיק כרגע אצל: ${j.prevOwner || '?'}`];
+  if (j.openTasks?.length) L.push(`⚠️ יש בתיק ${j.openTasks.length} משימות פתוחות:`, ...j.openTasks.slice(0, 5).map(x => `• ${x}`));
+  if (!j.tcToday) L.push('ℹ️ המתאם לא עבד היום בטוצ\'אט');
+  L.push('', `להעביר את התיק ${/^(ימית|מאי|מיכל)/.test(j.repName) ? 'אליה' : 'אליו'} ולפתוח את הפגישה? תענה רק במספר:`, '1. כן', '2. לא');
+  return L.join('\n');
 }

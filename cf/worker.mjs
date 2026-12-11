@@ -4,7 +4,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { applyIngest } from './ingest-core.mjs';
 import { handle as johnny, boardCaption } from './johnny.mjs';
 import { runSchedule } from './schedule.mjs';
-import { assist, jobResult } from './assist.mjs';
+import { assist, jobResult, approvalText } from './assist.mjs';
 
 const okPath = p => typeof p === 'string' && /^(config|reps|days)\/[^/]+$/.test(p);
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -60,10 +60,11 @@ function calText(docs, date) {
   const nm = id => docs['reps/' + id]?.name || '';
   return ['📅 פגישות היום', ...L.map(m => `${m.time} ${m.client} (${nm(m.rep) || m.coordRaw}) – ${m.canc ? '❌ בוטל' : m.arr === 1 ? '✅ הגיע' : '⏳ לוודא הגעה'}`)].join('\n');
 }
-async function waIncoming(env, docs, body, store) {
+async function waIncoming(env, docs, body, store, approveFn) {
   if (body?.typeWebhook !== 'incomingMessageReceived') return;
   const chat = body.senderData?.chatId || '', md = body.messageData || {};
   const text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
+  if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
   if (chat !== OWNER && await assist({ env, docs, store, send: (to, t, q) => waSend(env, to, t, q), body, owner: OWNER })) return;
   if (chat !== OWNER) { // not Haim and not a coordinator: no action, just let Haim know
     if (!chat.endsWith('@g.us') && text) await waSend(env, OWNER, `📩 הודעה לג׳וני מ־${body.senderData?.senderName || ''} (${chat.replace('@c.us', '')}):\n${text.slice(0, 500)}\n\nלא ביצעתי כלום – אני מקבל הוראות רק ממך.`);
@@ -96,7 +97,7 @@ export class Store extends DurableObject {
     return docs;
   }
   async read() { return this.all(); }
-  async waIn(b) { return waIncoming(this.env, await this.all(), b, this.ctx.storage); }
+  async waIn(b) { return waIncoming(this.env, await this.all(), b, this.ctx.storage, (c, a, w) => this.approve(c, a, w)); }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
   async cron() { const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
@@ -108,9 +109,36 @@ export class Store extends DurableObject {
   async bambiJobDone(r) {
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], j = jobs.find(x => x.id === r.id);
     if (!j || j.status === 'done' || j.status === 'failed') return { ok: false, error: 'unknown or finished job' };
+    for (const k of ['case', 'prevOwner', 'client', 'openTasks', 'notFound']) if (r[k] !== undefined) j[k] = r[k];
+    if (r.needApproval) { // send the client-file screenshot + question to Haim and Ido; their "1"/"2" decides
+      j.status = 'approval'; await s.put('bambi:jobs', jobs);
+      const cfg = (await this.all())['config/main'] || {};
+      for (const ph of [cfg.mgrPhone, cfg.idoPhone].filter(Boolean)) { const c = waChat(ph); await s.put('approve:' + c, { id: j.id, at: Date.now() }); }
+      if (j.chat) await waSend(this.env, j.chat, `הלקוח ${j.client || j.phone} רשום כרגע אצל ${j.prevOwner || 'מתאם אחר'}${j.openTasks?.length ? ' ויש לו משימה פתוחה' : ''}. ביקשתי אישור מחיים / עידו – אעדכן אותך 🙏`);
+      return { ok: true, approval: true };
+    }
     j.status = r.ok ? 'done' : 'failed'; j.error = r.error || ''; j.doneAt = Date.now(); await s.put('bambi:jobs', jobs);
     await jobResult(await this.all(), j, (to, t) => waSend(this.env, to, t));
     return { ok: true };
+  }
+  async bambiShot(id, bytes) { // client-file screenshot for an approval
+    const jobs = (await this.ctx.storage.get('bambi:jobs')) || [], j = jobs.find(x => x.id === id);
+    if (!j) return { ok: false };
+    const cfg = (await this.all())['config/main'] || {}, cap = approvalText(j);
+    for (const ph of [cfg.mgrPhone, cfg.idoPhone].filter(Boolean)) { const r = await waSendFile(this.env, ph, bytes, 'תיק-לקוח.png', cap); if (!r.ok) await waSend(this.env, ph, cap); }
+    return { ok: true };
+  }
+  // Haim / Ido answered "1"/"2" to an approval request
+  async approve(chat, ans, who) {
+    const s = this.ctx.storage, a = await s.get('approve:' + chat);
+    if (!a || Date.now() - a.at > 24 * 3600e3) return false;
+    const jobs = (await s.get('bambi:jobs')) || [], j = jobs.find(x => x.id === a.id);
+    for (const k of (await s.list({ prefix: 'approve:' })).keys()) { const v = await s.get(k); if (v?.id === a.id) await s.delete(k); }
+    if (!j || j.status !== 'approval') { await waSend(this.env, chat, 'הבקשה הזו כבר טופלה 👍'); return true; }
+    const docs = await this.all(), cfg = docs['config/main'] || {}, others = [cfg.mgrPhone, cfg.idoPhone].filter(Boolean).map(waChat).filter(c => c !== chat);
+    if (ans === '1') { j.status = 'pending'; j.approved = true; j.approvedBy = who; await s.put('bambi:jobs', jobs); await waSend(this.env, chat, '👍 אושר – מבצע בבמבי ואעדכן.'); for (const o of others) await waSend(this.env, o, `ℹ️ ${who} אישר את הבקשה של ${j.repName} (${j.client || j.phone}).`); }
+    else { j.status = 'rejected'; await s.put('bambi:jobs', jobs); await waSend(this.env, chat, '👍 לא בוצע. עדכנתי את המתאם.'); for (const o of others) await waSend(this.env, o, `ℹ️ ${who} לא אישר את הבקשה של ${j.repName} (${j.client || j.phone}).`); await jobResult(docs, j, (to, t) => waSend(this.env, to, t)); }
+    return true;
   }
   async boardImage(date, bytes) {
     const key = 'sched:board-image:' + date;
@@ -205,6 +233,7 @@ export default {
     if (p === '/api/bambi-jobs') { // robot: GET pending meeting jobs (?peek=1 only counts), POST a result
       if (!env.ROBOT_TOKEN || req.headers.get('x-robot') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
       if (req.method === 'GET') return json(await db.bambiJobs(url.searchParams.get('peek') === '1'));
+      if (url.searchParams.get('shot')) return json(await db.bambiShot(url.searchParams.get('shot'), new Uint8Array(await req.arrayBuffer())));
       const b = await req.json().catch(() => null);
       return json(b && b.id ? await db.bambiJobDone(b) : { error: 'bad body' });
     }
