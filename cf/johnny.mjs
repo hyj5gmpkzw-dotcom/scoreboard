@@ -259,3 +259,12 @@ export function boardCaption(docs, d) {
   if (imp) L.push('', `🚀 השיפור הכי גדול מאתמול: ${imp.n} – כל הכבוד! 👏`);
   return L.join('\n');
 }
+
+// Meetings of a day grouped by coordinator, for the managers' report.
+export function mgrCalList(docs, d) {
+  const L = (docs['days/' + d]?.cal || []).filter(m => !m.canc).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+  if (!L.length) return `📅 אין פגישות ב${heDay(d)}.`;
+  const by = {};
+  for (const m of L) (by[m.rep || m.coordRaw] = by[m.rep || m.coordRaw] || []).push(m);
+  return [`📅 *הפגישות ב${heDay(d)}* (${L.length})`, ...Object.entries(by).map(([k, ms]) => `\n*${repName(docs, k, ms[0])}* (${ms.length}):\n` + ms.map(m => `• ${m.time} ${m.client}`).join('\n'))].join('\n');
+}

@@ -95,6 +95,7 @@ export class Store extends DurableObject {
   }
   async read() { return this.all(); }
   async waIn(b) { return waIncoming(this.env, await this.all(), b, this.ctx.storage); }
+  async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
   async cron() { const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async boardImage(date, bytes) {
     const key = 'sched:board-image:' + date;
@@ -199,6 +200,7 @@ export default {
       if (b.status) return json({ configured: !!(env.GREEN_ID && env.GREEN_TOKEN) });
       if (b.groups) { const r = await fetch(`${greenBase(env)}/getChats/${env.GREEN_TOKEN}`); const j = await r.json().catch(() => []); return json((Array.isArray(j) ? j : []).filter(c => String(c.id || '').endsWith('@g.us')).map(c => ({ id: c.id, name: c.name || c.subject || '' }))); }
       if (b.cron) return json(await db.cron());
+      if (b.schedLog) return json(await db.schedLog());
       if (b.setWebhook) { // point Green API's incoming-message webhook at this site
         const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
         const r = await fetch(`${base}/waInstance${env.GREEN_ID}/setSettings/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ webhookUrl: url.origin + '/api/wa-in?k=' + env.ROBOT_TOKEN, incomingWebhook: 'yes', outgoingWebhook: 'no', outgoingMessageWebhook: 'no', outgoingAPIMessageWebhook: 'no', stateWebhook: 'no' }) });
