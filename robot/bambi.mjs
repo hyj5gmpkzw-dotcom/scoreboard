@@ -267,7 +267,7 @@ async function readFallen(page, q = 'נפלו בין הכיסאות') {
     const hr = hc.closest('tr'), t = hr.closest('table'), cells = [...hr.cells].map(c => c.innerText.trim());
     const ix = re => cells.findIndex(c => re.test(c)), iN = ix(/שם המתעניין|^שם/), iSt = ix(/^סטא?טוס$/), iT = ix(/פגישה\/משימה/), iU = ix(/איש מכירות/), iSrc = ix(/מקור הגעה/), iL = ix(/קשר אחרון/);
     const tx = (r, i) => i >= 0 ? (r.cells[i]?.innerText || '').replace(/\s+/g, ' ').trim() : '';
-    const rows = [...t.rows].slice([...t.rows].indexOf(hr) + 1).filter(r => r.cells.length === cells.length && tx(r, iN)).map(r => ({ name: tx(r, iN), status: tx(r, iSt), task: tx(r, iT), user: tx(r, iU), src: tx(r, iSrc), last: tx(r, iL) }));
+    const rows = [...t.rows].slice([...t.rows].indexOf(hr) + 1).filter(r => r.cells.length === cells.length && tx(r, iN)).map(r => ({ cid: (r.innerHTML.match(/ClientID=(\d+)/) || [])[1] || (r.querySelector('input[type=checkbox]') || {}).value || '', name: tx(r, iN), status: tx(r, iSt), task: tx(r, iT), user: tx(r, iU), src: tx(r, iSrc), last: tx(r, iL) }));
     const pages = (document.querySelector('.w-moveToPage select') || { options: [1] }).options.length;
     const total = +((document.body.innerText.match(/(\d+)\s*רשומות נמצאו/) || [])[1] || 0);
     return { rows, pages, total };
@@ -283,7 +283,15 @@ async function readFallen(page, q = 'נפלו בין הכיסאות') {
   const none = rows.filter(r => !future(r.task)); none.forEach(r => { r.overdue = !!r.task; });
   const count = (arr, k) => Object.entries(arr.reduce((a, r) => { const v = r[k] || 'ללא'; a[v] = (a[v] || 0) + 1; return a; }, {})).sort((a, b) => b[1] - a[1]);
   const byUserStatus = {}; for (const r of none) { const u = r.user || 'ללא'; (byUserStatus[u] = byUserStatus[u] || {})[r.status || 'ללא'] = ((byUserStatus[u] || {})[r.status || 'ללא'] || 0) + 1; }
-  return { query: q, total: first.total || rows.length, read: rows.length, noFuture: none.length, overdue: none.filter(r => r.overdue).length, byStatus: count(none, 'status'), byUser: count(none, 'user'), byUserStatus, list: none.slice(0, 300).map(r => ({ name: r.name, status: r.status, user: r.user, last: r.last })) };
+  return { query: q, total: first.total || rows.length, read: rows.length, noFuture: none.length, overdue: none.filter(r => r.overdue).length, byStatus: count(none, 'status'), byUser: count(none, 'user'), byUserStatus, list: none.slice(0, 300).map(r => ({ cid: r.cid, name: r.name, status: r.status, user: r.user, last: r.last })) };
+}
+
+// Last notes in a client file (rows of the tasks/comments list, newest first).
+async function clientNotes(ctx, cid, n = 4) {
+  const c = await clientPage(ctx, cid);
+  const rows = await c.f.evaluate((n) => [...document.querySelectorAll('tr[id^="trTask_"]')].slice(0, n).map(tr => ({ text: tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 400), open: !!tr.querySelector('input[name="yy"]'), icons: [...tr.querySelectorAll('img,span[class*=icon]')].map(i => (i.getAttribute('src') || i.className || '').split('/').pop()).join(' ') })), n);
+  await c.p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', `notes-${cid}.png`) }).catch(() => {});
+  const r = { status: c.statusText, owners: c.owners.map(o => clean(o.name)), rows }; await c.p.close(); return r;
 }
 async function readLeads(page) {
   await page.goto(BASE + '/MBeat/Pages/CallCenter/RepresentativesActivityReport/', { waitUntil: 'domcontentloaded' });
@@ -834,6 +842,9 @@ async function runJob(page, ctx, file) {
       for (const fr of page.frames()) { const l = fr.getByText(job.q, { exact: false }).first(); if (await l.count().catch(() => 0)) { await l.click().catch(e => log('click', e.message)); res.clicked = true; break; } }
       await page.waitForTimeout(9000); await dump('2'); res.pages = ctx.pages().map(p => p.url()); res.frames = page.frames().map(f => f.url()); res.ok = true; save(); return res; }
     if (job.action === 'fallen-test') { res.f = await readFallen(page); res.ok = true; save(); return res; }
+    if (job.action === 'fallen-notes') { const f = await readFallen(page); res.items = [];
+      for (const x of f.list.filter(x => !job.status || x.status === job.status)) res.items.push({ ...x, notes: x.cid ? await clientNotes(ctx, x.cid).catch(e => ({ error: e.message })) : null });
+      res.ok = true; save(); return res; }
     if (job.action === 'docs-list') { const hit = (await searchClient(page, job.phone))[0]; const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${hit.ID}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2500); res.text = await p.evaluate(() => document.body.innerText); await p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await p.close(); res.ok = true; save(); return res; }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
       res.list = [];
