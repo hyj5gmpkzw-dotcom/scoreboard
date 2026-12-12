@@ -68,6 +68,15 @@ async function waIncoming(env, docs, body, store, approveFn) {
   let text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
   if (await docsFlow({ docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
+  if (chat !== OWNER && text && !chat.endsWith('@g.us')) { // a rep answering "why did you stop working?"
+    const ask = await store.get('offask:' + chat);
+    if (ask && Date.now() - ask.at < 3 * 3600e3) {
+      await store.delete('offask:' + chat);
+      const cfg = docs['config/main'] || {};
+      for (const ph of new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone].filter(Boolean))) await waSend(env, ph, `📩 ${ask.name} ענה למה הפסיק לעבוד (במבי כבוי מ־${ask.since}):\n"${text.slice(0, 500)}"`);
+      return waSend(env, chat, 'תודה, העברתי למנהלים 👍');
+    }
+  }
   if (chat !== OWNER && await assist({ env, docs, store, send: (to, t, q) => waSend(env, to, t, q), body, owner: OWNER })) return;
   if (chat === OWNER && text) { // Haim only: fix new leads -> Ben Reuveni + status "חדש"
     const fx = await store.get('nlfix:' + chat);
@@ -283,7 +292,7 @@ export class Store extends DurableObject {
     const db = { docs: await this.all() };
     const r = applyIngest(db, b);
     const day = b && b.date ? db.docs['days/' + b.date] : null;
-    if (day && r.status === 200) { try { if (await this.alerts(db.docs, day, b.time)) r.changed.push('days/' + b.date); } catch (e) {} }
+    if (day && r.status === 200 && !b.tochatError && b.login) { try { if (await this.alerts(db.docs, day, b.time)) r.changed.push('days/' + b.date); } catch (e) {} }
     for (const k of [...new Set(r.changed)]) await this.ctx.storage.put('doc:' + k, db.docs[k]);
     if (b && b.nlNotify && r.status === 200) { try { const { newLeadsAlert } = await import('./johnny.mjs'); const t = newLeadsAlert(db.docs); const c = db.docs['config/main'] || {}; if (t) for (const to of [c.mgrPhone, c.partnerPhone, c.idoPhone].filter(Boolean)) await waSend(this.env, to, t); } catch (e) {} }
     return r;
@@ -302,9 +311,12 @@ export class Store extends DurableObject {
       if (!offNow) { if (day.offAlert[id]) { delete day.offAlert[id]; changed = true; } continue; }
       if (day.offAlert[id]) continue;
       day.offAlert[id] = time; changed = true;
-      const rep = docs['reps/' + id] || {}, first = String(rep.name || '').split(' ')[0];
-      if (rep.phone) await waSend(env, rep.phone, `היי ${first}, המערכת זיהתה שהתנתקת (יציאה אחרונה ב־${lg.last}). שים לב להתחבר מחדש, ואם אתה באמצע עבודה – בדוק למה זוהית כמנותק.`);
-      for (const ph of new Set([cfg.mgrPhone, cfg.idoPhone].filter(Boolean))) await waSend(env, ph, `⚠️ ${rep.name || 'מתאם'} מנותק מ־${lg.last} (כבר ${now - last} דק׳).`);
+      const rep = docs['reps/' + id] || {}, first = String(rep.name || '').split(' ')[0], fem = /^(ימית|מאי|מיכל)$/.test(first) || rep.female;
+      if (rep.phone) {
+        await waSend(env, rep.phone, `היי ${first}, ראיתי שהבמבי שלך כבוי מ־${lg.last} (כבר ${now - last} דקות) ו${fem ? 'את' : 'אתה'} גם לא ${fem ? 'מחוברת' : 'מחובר'} לטוצ'אט.\nלמה ${fem ? 'הפסקת' : 'הפסקת'} את העבודה? ${fem ? 'כתבי' : 'כתוב'} לי בקצרה 🙏\nואם זו טעות – ${fem ? 'התחברי' : 'התחבר'} מחדש לבמבי.`);
+        await this.ctx.storage.put('offask:' + waChat(rep.phone), { id, name: rep.name, since: lg.last, at: Date.now() });
+      }
+      for (const ph of new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone].filter(Boolean))) await waSend(env, ph, `⚠️ ${rep.name || 'מתאם'} הפסיק${fem ? 'ה' : ''} לעבוד: הבמבי כבוי מ־${lg.last} (כבר ${now - last} דק׳) וגם לא פעיל${fem ? 'ה' : ''} בטוצ'אט.\nשאלתי ${fem ? 'אותה' : 'אותו'} למה – אעביר לכם את התשובה.`);
     }
     return changed;
   }
