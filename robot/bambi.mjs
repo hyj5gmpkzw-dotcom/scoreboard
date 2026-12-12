@@ -610,9 +610,10 @@ async function searchClient(page, phone) {
   const arr = await r.json().catch(() => []), tail = dg(phone).slice(-9);
   return (Array.isArray(arr) ? arr : []).filter(x => x.ID && [x.MatchPhone, x.MatchMobile, x.MatchPhone2, x.Phone].some(p => p && dg(p).endsWith(tail)));
 }
+const DIALOGS = [];
 async function clientPage(ctx, cid) {
   const p = await ctx.newPage();
-  p.on('dialog', async d => { log('client dialog:', d.message()); await d.accept().catch(() => {}); }); // "also move the tasks?" -> yes (Haim)
+  p.on('dialog', async d => { DIALOGS.push(d.message()); log('client dialog:', d.message()); if (process.env.DIALOG_DISMISS) await d.dismiss().catch(() => {}); else await d.accept().catch(() => {}); }); // "also move the tasks?" -> yes (Haim)
   await p.goto('https://www.bmby.com/clients/Client.php?ClientID=' + cid, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(5000);
   const f = await frameWith(p, 'בטיפול של', 20000);
   const info = await f.evaluate(() => {
@@ -890,6 +891,13 @@ async function runJob(page, ctx, file) {
       const rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].map(tr => ({ id: tr.id.replace('trTask_', ''), text: tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 120), crown: !!tr.querySelector('img[src*="man2b"]'), html: tr.innerHTML.slice(0, 1500) }))); await c.p.close(); res.rows = rows;
       const cr = rows.find(x => x.crown); if (cr) { const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + cr.id); await t.screenshot({ path: path.join(dir2, 'crown.png'), fullPage: true }); fs.writeFileSync(path.join(dir2, 'crown.html'), await t.content()); res.crownUrl = t.url(); await t.close(); }
       res.ok = true; save(); return res; }
+    if (job.action === 'owner-toggle') { if (job.dismiss) process.env.DIALOG_DISMISS = '1'; res.out = []; for (const cid of job.cids) { let c = await clientPage(ctx, cid); const before = c.owners.map(o => o.id + ' ' + clean(o.name));
+        const net = []; c.p.on('request', r => { if (/Sales|sales/.test(r.url())) net.push(r.url() + ' ' + (r.postData() || '')); });
+        await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [cid, job.uid]); await c.p.waitForTimeout(4000); await c.p.close();
+        c = await clientPage(ctx, cid); res.out.push({ cid, before, after: c.owners.map(o => o.id + ' ' + clean(o.name)), net, dialogs: DIALOGS.splice(0) }); await c.p.close(); }
+      res.ok = true; save(); return res; }
+    if (job.action === 'owner-info') { res.out = []; for (const cid of job.cids) { const c = await clientPage(ctx, cid); const info = await c.f.evaluate(() => ({ info: (document.querySelector('.clientSalePersonInfo') || {}).innerText, sel: (document.querySelector('.clientSalePersonSelect select') || {}).value, menu: (document.getElementById('UsersMenu_id') || {}).title })); res.out.push({ cid, ...info, owners: c.owners.map(o => clean(o.name)) }); await c.p.close(); }
+      const nl = await readNewLeads(page, ctx); res.off = (nl.off || []).filter(x => job.cids.includes(x.cid)); res.ok = true; save(); return res; }
     if (job.action === 'docs-list') { const hit = (await searchClient(page, job.phone))[0]; const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${hit.ID}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2500); res.text = await p.evaluate(() => document.body.innerText); await p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await p.close(); res.ok = true; save(); return res; }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
       res.list = [];
