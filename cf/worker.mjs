@@ -187,6 +187,7 @@ export class Store extends DurableObject {
     try { return await waIncoming(this.env, await this.all(), b, s, (c, a, w) => this.approve(c, a, w)); }
     catch (e) { await s.put('wa:lastErr', { at: new Date().toISOString(), err: String(e && e.stack || e).slice(0, 800) }); throw e; }
   }
+  async setConv(p) { await this.ctx.storage.put('assist:conv:' + p.chat, { ...p.value, at: Date.now() }); return { ok: true }; }
   async jobPatch(p) { // admin: fix a job that was not executed yet (e.g. a wrong time)
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [];
     const j = jobs.slice().reverse().find(x => (p.id ? x.id === p.id : x.chat === p.chat) && ['pending', 'approval'].includes(x.status));
@@ -394,6 +395,7 @@ export default {
       if (b.schedLog) return json(await db.schedLog());
       if (b.debug) return json(await db.waDebug());
       if (b.jobPatch) return json(await db.jobPatch(b.jobPatch));
+      if (b.setConv && /^\d+@c\.us$/.test(b.setConv.chat || '')) return json(await db.setConv(b.setConv));
       if (b.green && /^(getStateInstance|getSettings|lastIncomingMessages|getWaSettings)$/.test(b.green)) { const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, ''); const r = await fetch(`${base}/waInstance${env.GREEN_ID}/${b.green}/${env.GREEN_TOKEN}${b.green === 'lastIncomingMessages' ? '?minutes=60' : ''}`); const t = await r.text(); return json({ status: r.status, body: t.slice(0, 6000) }); }
       if (b.setWebhook) { // point Green API's incoming-message webhook at this site
         const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
