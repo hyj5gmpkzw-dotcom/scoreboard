@@ -164,8 +164,9 @@ export async function assist({ env, docs, store, send, body, owner }) {
   }
   if (c.step === 'notes') {
     const m = c.meeting, what = c.action === 'time' ? `לשנות את השעה ל־${c.newTime} (באותו יום)` : c.action === 'day' ? `לסמן את הפגישה "בוטל" ולפתוח תיאום חדש ב${heDay(c.newDate)} בשעה ${c.newTime}` : `לסמן את הפגישה "בוטל" ולפתוח משימה "לתאם מחדש" ל${heDay(c.taskDate)} בשעה 10:00 (סטטוס: לתאם מחדש)`;
-    await save({ ...c, step: 'confirm', notes: text.slice(0, 400), what });
-    await say(`רק לוודא:\n📌 ${meetLine(m)}\n✏️ ${what}\n📝 הערות: ${text.slice(0, 400)}\n\nלבצע? ${G('תענה', 'תעני')} רק במספר:\n1. כן\n2. לא`);
+    const nt = /^\s*(בלי|אין|לא|-)\s*[.!]?\s*$/.test(text) ? '' : text.slice(0, 400);
+    await save({ ...c, step: 'confirm', notes: nt, what });
+    await say(`רק לוודא:\n📌 ${meetLine(m)}\n✏️ ${what}\n📝 תיאור: ${nt || '—'}\n\nלבצע? ${G('תענה', 'תעני')} רק במספר:\n1. כן\n2. לא`);
     return true;
   }
   if (c.step === 'confirm') {
@@ -227,12 +228,14 @@ async function assignStep({ docs, store, say, rep, G, c, text, today, ck, save, 
     return true;
   }
   const ph = phoneOf(text), d = parseDay(text, today), t = (() => { const m = /(\d{1,2})[:.](\d{2})/.exec(String(text).replace(/0\d[\d\s-]{7,}/g, ' ')); if (m && +m[1] < 24) return `${String(+m[1]).padStart(2, '0')}:${m[2]}`; const h = /(?:בשעה|שעה|ב-?)\s*(\d{1,2})(?!\d)/.exec(text); return h && +h[1] >= 7 && +h[1] <= 21 ? `${String(+h[1]).padStart(2, '0')}:00` : null; })();
-  c = { ...c, phone: ph || c.phone, newDate: d || c.newDate, newTime: t || c.newTime, notes: ((c.notes || '') + ' ' + text).trim().slice(0, 400) };
+  if (c.askDesc) { c = { ...c, askDesc: false, notes: /^\s*(בלי|אין|לא|-)\s*[.!]?\s*$/.test(text) ? '' : text.slice(0, 400) }; }
+  else c = { ...c, phone: ph || c.phone, newDate: d || c.newDate, newTime: t || c.newTime };
   const miss = [!c.phone && 'מספר הטלפון של הלקוח', !c.newDate && 'באיזה יום הפגישה', !c.newTime && 'באיזו שעה'].filter(Boolean);
   if (miss.length) { await save(c); await say(`${G('שלח', 'שלחי')} לי בבקשה:\n${miss.map(x => '• ' + x).join('\n')}`); return true; }
   if (c.newDate < today) { await save({ ...c, newDate: null }); await say('התאריך כבר עבר. באיזה יום הפגישה?'); return true; }
+  if (c.notes === undefined) { await save({ ...c, askDesc: true }); await say(`מה לרשום בתיאור של הפגישה? (למשל: מתעניין בנטעים, יגיע עם אשתו)\nאם אין מה להוסיף – ${G('כתוב', 'כתבי')} "בלי"`); return true; }
   await save({ ...c, confirm: true });
-  await say(`רק לוודא:\n📞 לקוח: ${c.phone}\n📅 פגישה: ${fmtD(c.newDate)} בשעה ${c.newTime}\n👤 על השם שלך\n\nלבצע? ${G('תענה', 'תעני')} רק במספר:\n1. כן\n2. לא`);
+  await say(`רק לוודא:\n📞 לקוח: ${c.phone}\n📅 פגישה: ${fmtD(c.newDate)} בשעה ${c.newTime}\n👤 על השם שלך\n📝 תיאור: ${c.notes || '—'}\n\nלבצע? ${G('תענה', 'תעני')} רק במספר:\n1. כן\n2. לא`);
   return true;
 }
 
@@ -249,7 +252,7 @@ export function approvalText(j) {
 // Route what the brain understood into the same safe steps (ownership checks, confirm 1/2, queue).
 async function brainRoute({ u, docs, store, say, rep, G, today, ck, save, chat, text }) {
   if (u.intent === 'assign') {
-    const c = { step: 'assign', phone: u.phone || '', newDate: u.new_date || u.date || null, newTime: u.new_time || u.time || null, notes: text.slice(0, 400) };
+    const c = { step: 'assign', phone: u.phone || '', newDate: u.new_date || u.date || null, newTime: u.new_time || u.time || null, notes: u.notes || undefined };
     return assignStep({ docs, store, say, rep, G, c, text: '', today, ck, save, chat, n: null });
   }
   if (u.intent === 'docs') {
@@ -284,7 +287,8 @@ async function brainRoute({ u, docs, store, say, rep, G, today, ck, save, chat, 
   if (action === 'day') { if (!u.new_date || !u.new_time || u.new_date < today) { await save({ ...c, step: 'newDay' }); await say(`מצאתי: ${meetLine(m)}\nלאיזה יום ובאיזו שעה להזיז?`); return true; } c = { ...c, newDate: u.new_date, newTime: u.new_time }; }
   if (action === 'cancel') { let t = addD(today, 1); while (dow(t) > 4) t = addD(t, 1); c = { ...c, taskDate: t, taskTime: '10:00' }; }
   const what = action === 'time' ? `לשנות את השעה ל־${c.newTime} (באותו יום)` : action === 'day' ? `לסמן את הפגישה "בוטל" ולפתוח תיאום חדש ב${heDay(c.newDate)} בשעה ${c.newTime}` : `לסמן את הפגישה "בוטל" ולפתוח משימה "לתאם מחדש" ל${heDay(c.taskDate)} בשעה 10:00 (סטטוס: לתאם מחדש)`;
-  const notes = u.notes || text.slice(0, 300);
+  if (!u.notes) { await save({ ...c, step: 'notes' }); await say(`מצאתי: ${meetLine(m)}\n\nמה לרשום בתיאור? (למשל: הלקוח ביקש להזיז כי הוא בעבודה)\nאם אין מה להוסיף – ${G('כתוב', 'כתבי')} "בלי"`); return true; }
+  const notes = u.notes;
   await save({ ...c, step: 'confirm', notes, what });
   await say(`רק לוודא:\n📌 ${meetLine(m)}\n✏️ ${what}\n📝 הערות: ${notes}\n\nלבצע? ${G('תענה', 'תעני')} רק במספר:\n1. כן\n2. לא`);
   return true;
