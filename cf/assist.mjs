@@ -76,7 +76,9 @@ export async function assist({ env, docs, store, send, body, owner }) {
   if (c && Date.now() - c.at > CONV_TTL) c = null;
   const save = async x => { await store.put(ck, { ...x, at: Date.now() }); };
   const say = t => send(chat, t);
-  const n = (/^\s*(\d)\s*$/.exec(text) || [])[1];
+  let n = (/^\s*(\d)\s*$/.exec(text) || [])[1];
+  if (!n && /^\s*(כן|כן\.?|יאללה|אוקיי|אישור|מאשר|מאשרת)\s*[!.]?\s*$/.test(text)) n = '1';
+  if (!n && /^\s*(לא|ביטול)\s*[!.]?\s*$/.test(text)) n = '2';
 
   if (/^(בטל|ביטול|עזוב|תעזוב)$/.test(text.trim())) { await store.delete(ck); await say('ביטלתי, לא נעשה כלום. 👍'); return true; }
 

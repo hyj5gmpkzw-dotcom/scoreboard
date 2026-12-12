@@ -57,7 +57,9 @@ export async function docsFlow({ docs, store, send, body, owner }) {
   }
 
   if (/^(בטל|ביטול|עזוב)$/.test(text)) { await store.delete(ck); await say('ביטלתי 👍 לא הועלה כלום.'); return true; }
-  const n = (text.match(/^\s*(\d)\s*$/) || [])[1];
+  let n = (text.match(/^\s*(\d)\s*$/) || [])[1];
+  if (!n && /^\s*(כן|כן\.?|יאללה|אוקיי|אישור|מאשר|מאשרת)\s*[!.]?\s*$/.test(text)) n = '1';
+  if (!n && /^\s*(לא|ביטול)\s*[!.]?\s*$/.test(text)) n = '2';
 
   if (!c.phone) {
     const ph = phoneOf(text);

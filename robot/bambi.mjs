@@ -544,7 +544,7 @@ async function docsJob(page, ctx, j) {
   if (hits.length > 1 && String(j.phone).replace(/\D/g, '').length < 9) return { ...res, ok: false, error: `נמצאו ${hits.length} לקוחות עם הספרות האלה – צריך שם או טלפון מלא` };
   const cid = hits[0].ID; res.client = clean(hits[0].Name);
   const dir = path.join(path.dirname(STATE), 'jobs-out', 'docs-' + j.id); fs.mkdirSync(dir, { recursive: true });
-  const docsText = async () => new TextDecoder('windows-1255').decode(await (await page.request.get(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${cid}&TypeID=1`)).body()).replace(/<[^>]+>/g, ' ');
+  const docsText = async () => { const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${cid}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2000); const t = await p.evaluate(() => document.body.innerText).catch(() => ''); await p.close(); return t; };
   const cnt = (t, d) => t.split(d).length - 1;
   const before = await docsText();
   res.up = [];
@@ -559,7 +559,6 @@ async function docsJob(page, ctx, j) {
     await up.setInputFiles('#fileselect', fp);
     await up.waitForTimeout(8000);
     await up.screenshot({ path: path.join(dir, `${i + 1}-after.png`) }).catch(() => {});
-    if (!up.isClosed()) { const save = up.locator('input[value="שמור"]:visible'); if (await save.count().catch(() => 0)) { await save.first().click().catch(() => {}); await up.waitForTimeout(4000); } }
     if (!up.isClosed()) await up.close().catch(() => {});
     res.up.push({ i, file: path.basename(fp) });
   }
@@ -666,6 +665,7 @@ async function runJob(page, ctx, file) {
       res.net = net; res.cid = cid; for (const pp of ctx.pages()) if (pp !== page) await pp.close().catch(() => {});
       res.ok = true; save(); return res;
     }
+    if (job.action === 'docs-list') { const hit = (await searchClient(page, job.phone))[0]; const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${hit.ID}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2500); res.text = await p.evaluate(() => document.body.innerText); await p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await p.close(); res.ok = true; save(); return res; }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
       res.list = [];
       for (const q of job.names) {
