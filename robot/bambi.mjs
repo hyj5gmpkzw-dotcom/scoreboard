@@ -702,6 +702,10 @@ async function runJob(page, ctx, file) {
       }
       res.ok = true; save(); return res;
     }
+    if (job.action === 'api') { const site = process.env.SITE_URL.replace(/\/$/, '');
+      const tok = (await (await fetch(site + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: job.code }) })).json()).token;
+      const r = await fetch(site + job.path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-auth': tok }, body: JSON.stringify(job.body) });
+      res.status = r.status; res.body = await r.text(); res.ok = true; delete job.code; save(); return res; }
     if (job.action === 'wa') { await waJob(job, res); delete job.code; save(); log('wa job', res.ok); return; }
     if (job.action === 'verify') { job._day = []; const r = await findMeeting(page, job); res.candidates = r.all; res.day = job._day; res.ok = true; save(); return; }
     job._day = []; const { hit, all } = await findMeeting(page, job); res.candidates = all; res.day = job._day; delete job._day;
