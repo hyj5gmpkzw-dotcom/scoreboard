@@ -186,6 +186,14 @@ export class Store extends DurableObject {
     try { return await waIncoming(this.env, await this.all(), b, s, (c, a, w) => this.approve(c, a, w)); }
     catch (e) { await s.put('wa:lastErr', { at: new Date().toISOString(), err: String(e && e.stack || e).slice(0, 800) }); throw e; }
   }
+  async jobPatch(p) { // admin: fix a job that was not executed yet (e.g. a wrong time)
+    const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [];
+    const j = jobs.slice().reverse().find(x => (p.id ? x.id === p.id : x.chat === p.chat) && ['pending', 'approval'].includes(x.status));
+    if (!j) return { ok: false, jobs: jobs.slice(-5).map(x => ({ id: x.id, chat: x.chat, status: x.status, action: x.action, newDate: x.newDate, newTime: x.newTime })) };
+    Object.assign(j, p.set || {}); if (j.meeting && j.action === 'assign') { j.meeting.date = j.newDate; j.meeting.time = j.newTime; }
+    if (j.action === 'assign') j.what = j.what.replace(/בשעה \d{1,2}:\d{2}/, 'בשעה ' + j.newTime);
+    await s.put('bambi:jobs', jobs); return { ok: true, job: { id: j.id, status: j.status, newDate: j.newDate, newTime: j.newTime, what: j.what } };
+  }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
   async cron() { const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
@@ -384,6 +392,7 @@ export default {
       if (b.cron) return json(await db.cron());
       if (b.schedLog) return json(await db.schedLog());
       if (b.debug) return json(await db.waDebug());
+      if (b.jobPatch) return json(await db.jobPatch(b.jobPatch));
       if (b.green && /^(getStateInstance|getSettings|lastIncomingMessages|getWaSettings)$/.test(b.green)) { const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, ''); const r = await fetch(`${base}/waInstance${env.GREEN_ID}/${b.green}/${env.GREEN_TOKEN}${b.green === 'lastIncomingMessages' ? '?minutes=60' : ''}`); const t = await r.text(); return json({ status: r.status, body: t.slice(0, 6000) }); }
       if (b.setWebhook) { // point Green API's incoming-message webhook at this site
         const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');

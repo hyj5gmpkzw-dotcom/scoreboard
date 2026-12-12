@@ -101,6 +101,23 @@ export async function assist({ env, docs, store, send, body, owner }) {
 
   if (/^(בטל|ביטול|עזוב|תעזוב)$/.test(text.trim())) { await store.delete(ck); await say('ביטלתי, לא נעשה כלום. 👍'); return true; }
 
+  // "תתקן את השעה ל-15:00" right after a request: update the job if it was not executed yet
+  if (!c && /(תתקן|תשנה|טעות|לא נכון|תעדכן)/.test(text)) {
+    const jobs = (await store.get('bambi:jobs')) || [], j = jobs.slice().reverse().find(x => x.chat === chat && ['pending', 'approval'].includes(x.status) && Date.now() - Date.parse(x.at) < 60 * 60e3 && x.newTime);
+    if (j) {
+      const d2 = parseDay(text, today), tm = /(\d{1,2}):(\d{2})/.exec(text), th = /(?:בשעה|לשעה|שעה|ל-?)\s*(\d{1,2})(?![\d:./])/.exec(text);
+      const t2 = tm ? `${tm[1].padStart(2, '0')}:${tm[2]}` : th ? `${th[1].padStart(2, '0')}:00` : null;
+      if (d2 || t2) {
+        if (d2) j.newDate = d2; if (t2) j.newTime = t2;
+        if (j.meeting && j.action === 'assign') { j.meeting.date = j.newDate; j.meeting.time = j.newTime; }
+        j.what = j.action === 'assign' ? `לשים את הליד על ${rep.name} ולפתוח פגישה ב${fmtD(j.newDate)} בשעה ${j.newTime}` : j.what;
+        await store.put('bambi:jobs', jobs);
+        await say(`תיקנתי ✅ הפגישה תיפתח ב${fmtD(j.newDate)} בשעה ${j.newTime}.`);
+        if (j.status === 'approval') { const cfg = docs['config/main'] || {}; for (const ph of [cfg.mgrPhone, cfg.idoPhone].filter(Boolean)) await send(chatOf(ph), `✏️ עדכון לבקשה של ${rep.name} (${j.client || j.phone}): השעה תוקנה ל־${fmtD(j.newDate)} בשעה ${j.newTime}. האישור (1/2) עדיין בתוקף.`); }
+        return true;
+      }
+    }
+  }
   // coordinator reports that tomorrow's meetings were confirmed – nothing to do, just cheer
   const CONF = /(אישר|אישרו|אישרה|מאושר|מאושרת|מאושרים|מאושרות|וידאתי|אימתתי|הגעה מאושרת|כולם מגיעים|מגיעים מחר)/;
   if (!c && CONF.test(text) && !/להזיז|לבטל|ביטל|לא מגיע|לא יגיע|לשנות/.test(text)) { await store.put('assist:conf:' + chat, Date.now()); await say(await cheer(store, chat, G('', 'f') === 'f')); return true; }
@@ -218,7 +235,9 @@ async function assignStep({ docs, store, say, rep, G, c, text, today, ck, save, 
   c = c && c.step === 'assign' ? c : { step: 'assign' };
   if (c.confirm) {
     if (n === '2') { await store.delete(ck); await say('ביטלתי, לא נעשה כלום. 👍'); return true; }
-    if (n !== '1') { await say(`${G('תענה', 'תעני')} רק במספר: 1 = כן, 2 = לא`); return true; }
+    if (n !== '1') { const d2 = parseDay(text, today), t2 = (/(\d{1,2}):(\d{2})/.exec(text) || [])[0] || ((/(?:בשעה|לשעה|שעה)\s*(\d{1,2})(?!\d)/.exec(text) || [])[1] ? String(+(/(?:בשעה|לשעה|שעה)\s*(\d{1,2})/.exec(text))[1]).padStart(2, '0') + ':00' : null);
+      if (d2 || t2) { c = { ...c, newDate: d2 || c.newDate, newTime: t2 ? t2.padStart(5, '0') : c.newTime }; await save({ ...c, confirm: true }); await say(`תיקנתי 👍\n📞 לקוח: ${c.phone}\n📅 פגישה: ${fmtD(c.newDate)} בשעה ${c.newTime}\n📝 תיאור: ${c.notes || '—'}\n\nלבצע? ${G('תענה', 'תעני')} רק במספר:\n1. כן\n2. לא`); return true; }
+      await say(`${G('תענה', 'תעני')} רק במספר: 1 = כן, 2 = לא (או ${G('כתוב', 'כתבי')} שעה/יום לתיקון)`); return true; }
     const day = docs['days/' + today] || {}, tc = day.tc?.[rep.id], tcToday = !!(tc && (+tc.calls || 0) > 0) || !!day.tcActive?.[rep.id];
     const what = `לשים את הליד על ${rep.name} ולפתוח פגישה ב${fmtD(c.newDate)} בשעה ${c.newTime}`;
     const job = { id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), rep: rep.id, repName: rep.name, chat, action: 'assign', phone: c.phone, newDate: c.newDate, newTime: c.newTime, tcToday, notes: c.notes, what, meeting: { client: 'טלפון ' + c.phone, ph5: '', date: c.newDate, time: c.newTime } };
@@ -227,7 +246,7 @@ async function assignStep({ docs, store, say, rep, G, c, text, today, ck, save, 
     await say(`קיבלתי ✅ אני בודק את התיק בבמבי ואעדכן ${G('אותך', 'אותך')} תוך כמה דקות.`);
     return true;
   }
-  const ph = phoneOf(text), d = parseDay(text, today), t = (() => { const m = /(\d{1,2})[:.](\d{2})/.exec(String(text).replace(/0\d[\d\s-]{7,}/g, ' ')); if (m && +m[1] < 24) return `${String(+m[1]).padStart(2, '0')}:${m[2]}`; const h = /(?:בשעה|שעה|ב-?)\s*(\d{1,2})(?!\d)/.exec(text); return h && +h[1] >= 7 && +h[1] <= 21 ? `${String(+h[1]).padStart(2, '0')}:00` : null; })();
+  const ph = phoneOf(text), d = parseDay(text, today), t = (() => { const clean0 = String(text).replace(/0\d[\d\s-]{7,}/g, ' ').replace(/\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b/g, ' ').replace(/\b\d{1,2}\/\d{1,2}\b/g, ' '); const m = /(\d{1,2}):(\d{2})/.exec(clean0) || (/\b(\d{1,2})\.(\d{2})\b/.test(clean0) && !/יום|תאריך/.test(text) ? /(\d{1,2})\.(\d{2})/.exec(clean0) : null); if (m && +m[1] < 24) return `${String(+m[1]).padStart(2, '0')}:${m[2]}`; const h = /(?:בשעה|שעה|לשעה|ב-?)\s*(\d{1,2})(?![\d.\/])/.exec(clean0); return h && +h[1] >= 7 && +h[1] <= 21 ? `${String(+h[1]).padStart(2, '0')}:00` : null; })();
   if (c.askDesc) { c = { ...c, askDesc: false, notes: /^\s*(בלי|אין|לא|-)\s*[.!]?\s*$/.test(text) ? '' : text.slice(0, 400) }; }
   else c = { ...c, phone: ph || c.phone, newDate: d || c.newDate, newTime: t || c.newTime };
   const miss = [!c.phone && 'מספר הטלפון של הלקוח', !c.newDate && 'באיזה יום הפגישה', !c.newTime && 'באיזו שעה'].filter(Boolean);
