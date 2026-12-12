@@ -14,6 +14,25 @@ const digits = s => String(s || '').replace(/\D/g, '');
 const chatOf = ph => { let d = digits(ph); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '972' + d.slice(1); return d.length >= 11 ? d + '@c.us' : ''; };
 const INTENT = /להזיז|להעביר|לדחות|לבטל|ביטל|בוטל|לא מגיע|לא יגיע|לא יוכל להגיע|לשנות (את )?(ה)?שעה|לשנות (את )?(ה)?פגישה|דחיית|הזזת/;
 const CONV_TTL = 40 * 60 * 1000;
+// cheer when a coordinator reports confirmed meetings (rotates, never the same twice in a row)
+const CHEERS = [
+  'מעולה 👌🏆\nכנראה שהעסקה מתקרבת',
+  'יששש! 🔥\nפגישה מאושרת = חצי עסקה ביד',
+  'אלופה/אלוף 💪\nככה בונים יום מכירות',
+  'וואו, איזה כיף לשמוע 🤩\nהלקוח בדרך – העסקה בדרך',
+  'מושלם ✅\nעוד צעד אחד מהחתימה',
+  'זה מה שאני אוהב לראות 🙌\nאישור הגעה = כסף על השולחן',
+  'אש 🔥🔥\nממשיכים ככה עד הסגירה',
+  'כל הכבוד! 🏅\nפגישה מאושרת היא הפגישה הכי טובה',
+  'בום 💥\nמחר יש מכירה באוויר',
+  'נהדר 👏\nהקרקע מוכנה – עכשיו רק לסגור 🏆',
+];
+async function cheer(store, chat, fem) {
+  const k = 'assist:cheer:' + chat, last = (await store.get(k)) ?? -1;
+  let i = Math.floor(Math.random() * CHEERS.length); if (i === last) i = (i + 1) % CHEERS.length;
+  await store.put(k, i);
+  return CHEERS[i].replace('אלופה/אלוף', fem ? 'אלופה' : 'אלוף');
+}
 // "I set a meeting in ToChat – put the lead on me and open the meeting"
 const ASSIGN = /תיאמתי|קבעתי|תאמתי|שים (את )?(ה)?ליד|(תעביר|להעביר|תשים|לשים) (את )?(ה)?(ליד|תיק) (עליי|אליי|על שמי)|על שמי|(תפתח|תקבע|לפתוח|לקבוע) (לו |לה )?(את )?(ה)?פגישה/;
 const phoneOf = t => (digits(String(t).replace(/(\d)[\s-]+(?=\d)/g, '$1')).match(/0?5\d{8}|0[2-9]\d{7}/) || [''])[0];
@@ -84,7 +103,7 @@ export async function assist({ env, docs, store, send, body, owner }) {
 
   // coordinator reports that tomorrow's meetings were confirmed – nothing to do, just cheer
   const CONF = /(אישר|אישרו|אישרה|מאושר|מאושרת|מאושרים|מאושרות|וידאתי|אימתתי|הגעה מאושרת|כולם מגיעים|מגיעים מחר)/;
-  if (!c && CONF.test(text) && !/להזיז|לבטל|ביטל|לא מגיע|לא יגיע|לשנות/.test(text)) { await store.put('assist:conf:' + chat, Date.now()); await say('מעולה 👌🏆\nכנראה שהעסקה מתקרבת'); return true; }
+  if (!c && CONF.test(text) && !/להזיז|לבטל|ביטל|לא מגיע|לא יגיע|לשנות/.test(text)) { await store.put('assist:conf:' + chat, Date.now()); await say(await cheer(store, chat, G('', 'f') === 'f')); return true; }
   if (!c && /^\s*(לשניהם|לכולם|כולם|שניהם|גם|כן)\s*[.!]?\s*$/.test(text) && Date.now() - ((await store.get('assist:conf:' + chat)) || 0) < 30 * 60e3) { await say('מעולה 👌🏆'); return true; }
   if ((!c || c.step === 'details') && !n && env?.ANTHROPIC_API_KEY) {
     const u = await understand(env, text, { today, role: 'מתאם פגישות', name: rep.name });
@@ -239,7 +258,7 @@ async function brainRoute({ u, docs, store, say, rep, G, today, ck, save, chat, 
     await say(`בשמחה 👍 ${G('שלח', 'שלחי')} לי עכשיו את ${(u.docs || []).length ? u.docs.map(k => k === 'id' ? 'תעודת הזהות' : 'הסכם הסודיות').join(' ואת ') : 'המסמכים'}${u.phone || u.phone_tail ? '' : `, ואת מספר הטלפון של הלקוח`}.`);
     return true;
   }
-  if (u.intent === 'confirmed') { await store.put('assist:conf:' + chat, Date.now()); await say('מעולה 👌🏆\nכנראה שהעסקה מתקרבת'); return true; }
+  if (u.intent === 'confirmed') { await store.put('assist:conf:' + chat, Date.now()); await say(await cheer(store, chat, G('', 'f') === 'f')); return true; }
   if (!['move_time', 'move_day', 'cancel'].includes(u.intent)) {
     if (u.reply && (u.intent === 'greeting' || u.intent === 'other')) { await say(u.reply + `\nאני יכול לעזור לך להזיז / לבטל פגישה שלך, לפתוח פגישה שתיאמת בטוצ'אט, או להעלות מסמכים ללקוח.`); return true; }
     return false;
