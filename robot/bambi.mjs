@@ -535,6 +535,30 @@ async function assignJob(page, ctx, j, owner) {
   return { ...res, ok: true };
 }
 
+
+// Bambi's own uploader puts the description raw in the URL; the server reads it as windows-1255. Do the same request, encoded right.
+const cp1255 = (t) => [...String(t)].map(ch => { const c = ch.charCodeAt(0); if (c >= 0x5D0 && c <= 0x5EA) return '%' + (c - 0x5D0 + 0xE0).toString(16).toUpperCase(); if (/[A-Za-z0-9_.\-]/.test(ch)) return ch; if (c < 128) return '%' + c.toString(16).padStart(2, '0').toUpperCase(); return ''; }).join('');
+async function bmbyUpload(page, cid, fp, desc) {
+  const url = `https://www.bmby.com/tools/FilesUpload/index.php?UnitType=Client&UnitID=${cid}&act=1&FileDescription=${cp1255(desc)}`;
+  const name = path.basename(fp);
+  const r = await page.request.post(url, { headers: { 'X-FILENAME': Buffer.from(name, 'utf8').toString('latin1'), 'content-type': 'application/octet-stream', 'x-requested-with': 'XMLHttpRequest' }, data: fs.readFileSync(fp) });
+  return { status: r.status(), body: (await r.text().catch(() => '')).slice(0, 200) };
+}
+
+// The upload request does not keep the description; set it in the document's edit form (AddDocumentUF.php).
+async function docIds(ctx, cid) {
+  const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${cid}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(1500);
+  const rows = await p.evaluate(() => [...document.querySelectorAll('a[onclick*="AddDocumentUF.php?FileID="]')].map(a => { const id = (/FileID=(\d+)/.exec(a.getAttribute('onclick')) || [])[1]; const tr = a.closest('tr'); return { id, text: tr ? tr.innerText.replace(/\s+/g, ' ').trim() : '' }; }));
+  await p.close(); return rows;
+}
+async function setDocDesc(ctx, cid, fileId, desc) {
+  const p = await ctx.newPage();
+  p.on('dialog', async d => { log('doc edit dialog:', d.message()); await d.accept().catch(() => {}); });
+  await p.goto(`https://www.bmby.com/clients/AddDocumentUF.php?FileID=${fileId}&ClientID=${cid}`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(1500);
+  await p.fill('textarea[name=FileDescription]', desc);
+  await Promise.all([p.waitForLoadState('domcontentloaded').catch(() => {}), p.click('#bSubmit')]);
+  await p.waitForTimeout(3000); if (!p.isClosed()) await p.close().catch(() => {});
+}
 // ---- Docs: upload files sent to Johnny on WhatsApp into the client file (מסמכי מתעניין -> הוספת מסמך)
 async function docsJob(page, ctx, j) {
   const res = { id: j.id };
@@ -546,28 +570,25 @@ async function docsJob(page, ctx, j) {
   const dir = path.join(path.dirname(STATE), 'jobs-out', 'docs-' + j.id); fs.mkdirSync(dir, { recursive: true });
   const docsText = async () => { const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${cid}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2000); const t = await p.evaluate(() => document.body.innerText).catch(() => ''); await p.close(); return t; };
   const cnt = (t, d) => t.split(d).length - 1;
-  const before = await docsText();
+  const before = await docsText(), idsBefore = new Set((await docIds(ctx, cid)).map(r => r.id));
   res.up = [];
   for (const [i, f] of j.files.entries()) {
     const r = await fetch(f.url); if (!r.ok) { res.up.push({ i, ok: false, error: 'download ' + r.status }); continue; }
     const ext = (/\.(\w{2,5})$/.exec(f.name || '') || [])[1] || (/(jpe?g|png|pdf|webp|heic)/.exec(f.mime || '') || [])[1] || 'jpg';
     const fp = path.join(dir, `${i + 1}-${f.desc.replace(/\s+/g, '_')}.${ext}`); fs.writeFileSync(fp, Buffer.from(await r.arrayBuffer()));
-    const up = await ctx.newPage();
-    up.on('dialog', async d => { log('upload dialog:', d.message()); await d.dismiss().catch(() => {}); });
-    await up.goto(`https://www.bmby.com/tools/FilesUpload/index.php?UnitType=Client&UnitID=${cid}`, { waitUntil: 'domcontentloaded' }); await up.waitForTimeout(2000);
-    await up.fill('#FileDescription', f.desc);
-    await up.setInputFiles('#fileselect', fp);
-    await up.waitForTimeout(8000);
-    await up.screenshot({ path: path.join(dir, `${i + 1}-after.png`) }).catch(() => {});
-    if (!up.isClosed()) await up.close().catch(() => {});
-    res.up.push({ i, file: path.basename(fp) });
+    res.up.push({ i, file: path.basename(fp), ...(await bmbyUpload(page, cid, fp, f.desc)) });
   }
   // verify in the documents list
+  const fresh = (await docIds(ctx, cid)).filter(r => !idsBefore.has(r.id)).sort((a, b) => +a.id - +b.id);
+  const okFiles = j.files.filter((f, i) => res.up[i] && res.up[i].status === 200);
+  for (const [k, r] of fresh.entries()) if (okFiles[k]) await setDocDesc(ctx, cid, r.id, okFiles[k].desc);
+  res.fresh = fresh.map(r => r.id);
   const txt = await docsText();
   const need = {}; for (const f of j.files) need[f.desc] = (need[f.desc] || 0) + 1;
   res.found = Object.fromEntries(Object.keys(need).map(d => [d, cnt(txt, d) - cnt(before, d)]));
   res.ok = Object.entries(need).every(([d, k]) => cnt(txt, d) - cnt(before, d) >= k);
   if (!res.ok) res.error = 'not all documents appear in the client file';
+  else fs.rmSync(dir, { recursive: true, force: true });
   return res;
 }
 async function runQueue(page, ctx) {
@@ -665,6 +686,11 @@ async function runJob(page, ctx, file) {
       res.net = net; res.cid = cid; for (const pp of ctx.pages()) if (pp !== page) await pp.close().catch(() => {});
       res.ok = true; save(); return res;
     }
+    if (job.action === 'fetch') { const dir2 = path.join(path.dirname(STATE), 'explore'); for (const [n, u] of job.urls) { const r = await page.request.get(u); fs.writeFileSync(path.join(dir2, n), Buffer.from(await r.body())); } res.ok = true; save(); return res; }
+    if (job.action === 'upload-test') { const hit = (await searchClient(page, job.phone))[0]; res.r = await bmbyUpload(page, hit.ID, job.file, job.desc); res.ok = true; save(); return res; }
+    if (job.action === 'docs-fixdesc') { const hit = (await searchClient(page, job.phone))[0]; const rows = await docIds(ctx, hit.ID); res.done = [];
+      for (const r of rows) { const d = /הסכם/.test(r.text) ? 'הסכם סודיות חתום' : /צילום|תעודת/.test(r.text) ? 'צילום תעודת זהות' : ''; if (d && !r.text.includes(d)) { await setDocDesc(ctx, hit.ID, r.id, d); res.done.push(r.id); } }
+      res.after = (await docIds(ctx, hit.ID)).map(r => r.text); res.ok = true; save(); return res; }
     if (job.action === 'docs-list') { const hit = (await searchClient(page, job.phone))[0]; const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${hit.ID}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2500); res.text = await p.evaluate(() => document.body.innerText); await p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await p.close(); res.ok = true; save(); return res; }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
       res.list = [];
