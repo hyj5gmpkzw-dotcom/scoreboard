@@ -293,6 +293,41 @@ async function clientNotes(ctx, cid, n = 4) {
   await c.p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', `notes-${cid}.png`) }).catch(() => {});
   const r = { status: c.statusText, owners: c.owners.map(o => clean(o.name)), rows }; await c.p.close(); return r;
 }
+
+// "חידוש לידים" (Haim): reopen the blue-crown (To Contact) task as active, delete the last task (by the closer),
+// move the file to Ben Reuveni with its tasks. Each step is checked; the last task is deleted only if it is newer than the crown row.
+async function renewLead(ctx, cid, shotDir) {
+  const r = { cid, steps: [] };
+  let c = await clientPage(ctx, cid);
+  const rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].map(tr => ({ id: tr.id.replace('trTask_', ''), text: tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 200), open: !!tr.querySelector('input[name="yy"]'), crown: !!tr.querySelector('img[src*="man2b"]') })));
+  await c.p.close();
+  const ci = rows.findIndex(x => x.crown && /To Contact/i.test(x.text));
+  if (ci < 0) throw new Error('blue-crown (To Contact) row not found');
+  const crown = rows[ci], last = ci > 0 ? rows[0] : null;
+  r.crown = crown.text; r.last = last ? last.text : '';
+  // 1) crown task -> active
+  let t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + crown.id);
+  await t.check('input[name=CRM_Status][value=new]'); await t.waitForTimeout(1500);
+  await pressOK(t, path.join(shotDir, `renew-${cid}-crown`)); r.steps.push('crown active');
+  // 2) delete the newest task (the closer's handoff), only when it is above the crown row
+  if (last) {
+    t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + last.id);
+    const body = await t.locator('body').innerText().catch(() => '');
+    await t.screenshot({ path: path.join(shotDir, `renew-${cid}-del-before.png`) }).catch(() => {});
+    await Promise.all([t.waitForLoadState('domcontentloaded').catch(() => {}), t.locator('input#Delete, input[value="מחק"]').first().click()]);
+    await t.waitForTimeout(3500); if (!t.isClosed()) await t.close().catch(() => {});
+    r.steps.push('deleted last task');
+  }
+  // 3) file -> Ben Reuveni (with its tasks)
+  c = await clientPage(ctx, cid);
+  await c.f.evaluate(([cid]) => SetMenuClientSalespersor(cid, '66295'), [cid]); await c.p.waitForTimeout(4000); await c.p.close();
+  c = await clientPage(ctx, cid);
+  const after = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].slice(0, 3).map(tr => (tr.querySelector('input[name="yy"]') ? 'OPEN ' : '') + tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 150)));
+  r.after = { owners: c.owners.map(o => clean(o.name)), status: c.statusText, rows: after };
+  await c.p.screenshot({ path: path.join(shotDir, `renew-${cid}-after.png`) }).catch(() => {}); await c.p.close();
+  r.ok = r.after.owners.length === 1 && /בן ראובני/.test(r.after.owners[0]) && /^OPEN/.test(after[0] || '');
+  return r;
+}
 async function readLeads(page) {
   await page.goto(BASE + '/MBeat/Pages/CallCenter/RepresentativesActivityReport/', { waitUntil: 'domcontentloaded' });
   const grid = async () => page.evaluate(() => { const g = window.jQuery && jQuery(".k-grid[bound-id='AgentActRep']").data('kendoGrid'); return g ? g.dataSource.data().toJSON() : null; }).catch(() => null);
@@ -844,6 +879,11 @@ async function runJob(page, ctx, file) {
     if (job.action === 'fallen-test') { res.f = await readFallen(page); res.ok = true; save(); return res; }
     if (job.action === 'fallen-notes') { const f = await readFallen(page); res.items = [];
       for (const x of f.list.filter(x => !job.status || x.status === job.status)) res.items.push({ ...x, notes: x.cid ? await clientNotes(ctx, x.cid).catch(e => ({ error: e.message })) : null });
+      res.ok = true; save(); return res; }
+    if (job.action === 'renew') { const dir2 = path.join(path.dirname(STATE), 'jobs-out'); res.spy = []; res.renew = [];
+      for (const cid of job.spy || []) { const c = await setLeadStatus(ctx, cid, '5879'); res.spy.push({ cid, status: c.statusText }); }
+      for (const cid of job.cids || []) { try { res.renew.push(await renewLead(ctx, cid, dir2)); } catch (e) { res.renew.push({ cid, ok: false, error: e.message }); } }
+      const nl = await readNewLeads(page, ctx); res.inNewLeads = (job.cids || []).map(c => [c, (nl.cids || []).includes(c)]); res.newLeadsTotal = nl.total;
       res.ok = true; save(); return res; }
     if (job.action === 'docs-list') { const hit = (await searchClient(page, job.phone))[0]; const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${hit.ID}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2500); res.text = await p.evaluate(() => document.body.innerText); await p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await p.close(); res.ok = true; save(); return res; }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
