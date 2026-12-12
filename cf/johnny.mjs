@@ -273,3 +273,22 @@ export function mgrCalList(docs, d) {
   for (const m of L) (by[m.rep || m.coordRaw] = by[m.rep || m.coordRaw] || []).push(m);
   return [`📅 *הפגישות ב${heDay(d)}* (${L.length})`, ...Object.entries(by).map(([k, ms]) => `\n*${repName(docs, k, ms[0])}* (${ms.length}):\n` + ms.map(m => `• ${m.time} ${m.client}`).join('\n'))].join('\n');
 }
+
+// Compact numbers for free questions ("what is our month forecast?"): month to date per coordinator + team.
+export function dataSnapshot(docs, today) {
+  const ms = today.slice(0, 8) + '01', me = addD(new Date(Date.UTC(+today.slice(0, 4), +today.slice(5, 7), 1)).toISOString().slice(0, 10), -1);
+  let done = 0, left = 0; for (let d = ms; d <= me; d = addD(d, 1)) { if (dow(d) > 4) continue; d <= today ? done++ : left++; }
+  const reps = activeReps(docs).map(r => {
+    const o = { name: r.name, meetings_in_month: 0, arrived: 0, canceled: 0, future_scheduled: 0, tasks_month: 0, leads_month: 0 };
+    for (let d = ms; d <= me; d = addD(d, 1)) {
+      for (const m of docs['days/' + d]?.cal || []) if (m.rep === r.id) { o.meetings_in_month++; if (m.arr === 1) o.arrived++; if (m.canc) o.canceled++; if (d > today && !m.canc) o.future_scheduled++; }
+      const e = docs['days/' + d]?.entries?.[r.id]; if (e && d <= today) { const v = x => +(x && typeof x === 'object' ? x.v : x) || 0; o.tasks_month += v(e.tasks); o.leads_month += v(e.leads); o.meetings_set_month = (o.meetings_set_month || 0) + v(e.meetings); }
+    }
+    const f = forecastNums(docs, r.id, today); o.arrivals_forecast_month_end = f ? f.f : o.arrived;
+    return o;
+  }).filter(o => o.meetings_in_month || o.tasks_month);
+  const sum = k => reps.reduce((a, o) => a + (o[k] || 0), 0);
+  return { today, month: today.slice(0, 7), workdays_done: done, workdays_left: left,
+    team: { meetings_in_month: sum('meetings_in_month'), arrived: sum('arrived'), canceled: sum('canceled'), future_scheduled: sum('future_scheduled'), arrivals_forecast_month_end: sum('arrivals_forecast_month_end'), tasks_month: sum('tasks_month'), leads_month: sum('leads_month'), meetings_set_month: sum('meetings_set_month') },
+    reps, note: 'arrivals_forecast = arrivals so far projected by pace over remaining Sun–Thu workdays; meetings_in_month = meetings dated this month (including future/canceled); meetings_set_month = meetings the coordinators SET (booked) so far this month' };
+}

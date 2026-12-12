@@ -12,7 +12,7 @@ async function understand1(env, text, { today, role, name }) {
   const sys = `אתה ג'וני, העוזר של חברת נדל"ן "דרך ארץ". קרא הודעת ווצאפ אחת והחזר JSON בלבד, בלי טקסט נוסף.
 היום: ${today} (יום ${dow}). השולח: ${name} (${role}).
 שדות:
-intent: אחד מ- move_time (שינוי שעה באותו יום), move_day (העברת פגישה ליום אחר), cancel (פגישה בוטלה), assign (תיאם פגישה בטוצ'אט וביקש לשים את הליד עליו/לפתוח פגישה), docs (שולח/יעלה מסמכים: ת"ז, הסכם סודיות), board (מצב הלוח/הצוות), disconnected (מי מנותק), calendar (יומן פגישות של יום), daily_summary, weekly_summary, greeting, other
+intent: אחד מ- move_time (שינוי שעה באותו יום), move_day (העברת פגישה ליום אחר), cancel (פגישה בוטלה), assign (תיאם פגישה בטוצ'אט וביקש לשים את הליד עליו/לפתוח פגישה), docs (שולח/יעלה מסמכים: ת"ז, הסכם סודיות), board (מצב הלוח/הצוות), disconnected (מי מנותק), calendar (יומן פגישות של יום), daily_summary, weekly_summary, question (שאלה על נתונים/מספרים/תחזית/ביצועים של הצוות או של מתאם), greeting, other
 client: שם הלקוח אם נאמר, אחרת ""
 phone: טלפון מלא של הלקוח (ספרות בלבד) אם נאמר, אחרת ""
 phone_tail: ספרות אחרונות של הטלפון אם נאמרו רק חלק, אחרת ""
@@ -38,4 +38,16 @@ reply: רק ל-greeting/other: תשובה קצרה וחמה בעברית (משפ
     o.phone = String(o.phone || '').replace(/\D/g, ''); o.phone_tail = String(o.phone_tail || '').replace(/\D/g, '');
     return o;
   } catch (e) { return { error: String(e).slice(0, 200) }; }
+}
+
+// Answer a question about the team's numbers from a data snapshot (numbers come from the system, not invented).
+export async function answer(env, question, snapshot) {
+  if (!env.ANTHROPIC_API_KEY) return null;
+  const sys = `אתה ג'וני, העוזר של חיים מרקו (מנכ"ל דרך ארץ). ענה בעברית, קצר וברור לווצאפ (עד 8 שורות), רק לפי הנתונים ב-JSON. אם הנתון לא קיים – אמור שאין לך אותו. בלי להמציא. מספרים עגולים. אפשר אימוג'י אחד-שניים.`;
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: env.BRAIN_MODEL || 'claude-haiku-5-5', max_tokens: 600, system: sys, messages: [{ role: 'user', content: `נתונים:\n${JSON.stringify(snapshot)}\n\nשאלה: ${question}` }] }) });
+    if (!r.ok) return null;
+    const j = await r.json(); return (j.content || []).map(x => x.text || '').join('').trim() || null;
+  } catch { return null; }
 }

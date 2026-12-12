@@ -6,7 +6,7 @@ import { handle as johnny, boardCaption } from './johnny.mjs';
 import { runSchedule } from './schedule.mjs';
 import { assist, jobResult, approvalText } from './assist.mjs';
 import { docsFlow, docsResult, startDocs } from './docs.mjs';
-import { understand } from './brain.mjs';
+import { understand, answer } from './brain.mjs';
 
 const okPath = p => typeof p === 'string' && /^(config|reps|days)\/[^/]+$/.test(p);
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -78,6 +78,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
     const u = await understand(env, text, { today: date, role: 'מנכ"ל', name: 'חיים' });
     if (u && !u.error) {
       if (u.intent === 'docs') { await startDocs(store, chat, { phone: u.phone || u.phone_tail, client: u.client, expect: u.docs || [] }); return waSend(env, OWNER, `בשמחה 👍 שלח לי את ${(u.docs || []).length ? u.docs.map(k => k === 'id' ? 'תעודת הזהות' : 'הסכם הסודיות').join(' ואת ') : 'המסמכים'}${u.phone || u.phone_tail ? '' : ' ואת מספר הטלפון של הלקוח'}.`); }
+      if (u.intent === 'question') { const { dataSnapshot } = await import('./johnny.mjs'); const a = await answer(env, text, dataSnapshot(docs, date)); if (a) return waSend(env, OWNER, a); }
       if (u.intent === 'board') text = 'לוח'; else if (u.intent === 'disconnected') text = 'מנותקים';
       else if (u.intent === 'weekly_summary' && !/סיכום.*שבוע|שבועי/.test(text)) text = 'סיכום שבועי ' + text;
       else if (u.intent === 'daily_summary' && !/סיכום/.test(text)) text = 'סיכום יומי ' + text;
