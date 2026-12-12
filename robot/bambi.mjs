@@ -534,6 +534,41 @@ async function assignJob(page, ctx, j, owner) {
   if (c.status !== want) return { ...res, ok: false, error: 'meeting opened, but the lead status did not change to נקבעה פגישה' };
   return { ...res, ok: true };
 }
+
+// ---- Docs: upload files sent to Johnny on WhatsApp into the client file (מסמכי מתעניין -> הוספת מסמך)
+async function docsJob(page, ctx, j) {
+  const res = { id: j.id };
+  const hits = await searchClient(page, j.phone);
+  if (!hits.length) return { ...res, ok: false, notFound: true, error: 'client not found' };
+  const cid = hits[0].ID; res.client = clean(hits[0].Name);
+  const dir = path.join(path.dirname(STATE), 'jobs-out', 'docs-' + j.id); fs.mkdirSync(dir, { recursive: true });
+  const docsText = async () => new TextDecoder('windows-1255').decode(await (await page.request.get(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${cid}&TypeID=1`)).body()).replace(/<[^>]+>/g, ' ');
+  const cnt = (t, d) => t.split(d).length - 1;
+  const before = await docsText();
+  res.up = [];
+  for (const [i, f] of j.files.entries()) {
+    const r = await fetch(f.url); if (!r.ok) { res.up.push({ i, ok: false, error: 'download ' + r.status }); continue; }
+    const ext = (/\.(\w{2,5})$/.exec(f.name || '') || [])[1] || (/(jpe?g|png|pdf|webp|heic)/.exec(f.mime || '') || [])[1] || 'jpg';
+    const fp = path.join(dir, `${i + 1}-${f.desc.replace(/\s+/g, '_')}.${ext}`); fs.writeFileSync(fp, Buffer.from(await r.arrayBuffer()));
+    const up = await ctx.newPage();
+    up.on('dialog', async d => { log('upload dialog:', d.message()); await d.dismiss().catch(() => {}); });
+    await up.goto(`https://www.bmby.com/tools/FilesUpload/index.php?UnitType=Client&UnitID=${cid}`, { waitUntil: 'domcontentloaded' }); await up.waitForTimeout(2000);
+    await up.fill('#FileDescription', f.desc);
+    await up.setInputFiles('#fileselect', fp);
+    await up.waitForTimeout(8000);
+    await up.screenshot({ path: path.join(dir, `${i + 1}-after.png`) }).catch(() => {});
+    if (!up.isClosed()) { const save = up.locator('input[value="שמור"]:visible'); if (await save.count().catch(() => 0)) { await save.first().click().catch(() => {}); await up.waitForTimeout(4000); } }
+    if (!up.isClosed()) await up.close().catch(() => {});
+    res.up.push({ i, file: path.basename(fp) });
+  }
+  // verify in the documents list
+  const txt = await docsText();
+  const need = {}; for (const f of j.files) need[f.desc] = (need[f.desc] || 0) + 1;
+  res.found = Object.fromEntries(Object.keys(need).map(d => [d, cnt(txt, d) - cnt(before, d)]));
+  res.ok = Object.entries(need).every(([d, k]) => cnt(txt, d) - cnt(before, d) >= k);
+  if (!res.ok) res.error = 'not all documents appear in the client file';
+  return res;
+}
 async function runQueue(page, ctx) {
   const site = process.env.SITE_URL.replace(/\/$/, ''), H = { 'x-robot': process.env.ROBOT_TOKEN, 'content-type': 'application/json' };
   const q = await (await fetch(site + '/api/bambi-jobs', { headers: H })).json().catch(() => ({ jobs: [] }));
@@ -541,6 +576,12 @@ async function runQueue(page, ctx) {
   for (const j of q.jobs || []) {
     const owner = bambiId(j.repName), m = j.meeting || {};
     let res;
+    if (j.action === 'docs') {
+      try { res = await docsJob(page, ctx, j); } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id, ok: !!res.ok }) }).catch(e => log('job report failed', e.message));
+      log('docs job', j.id, JSON.stringify({ ok: res.ok, err: res.error, found: res.found }));
+      continue;
+    }
     if (owner && j.action === 'assign') {
       try { res = await assignJob(page, ctx, j, owner); } catch (e) { res = { ok: false, error: e.message }; }
       const { shot, ...body } = res; if (res.spy || res.contract) log('blocked', res.status);
@@ -606,6 +647,22 @@ async function runJob(page, ctx, file) {
       await c.p.waitForTimeout(5000); await c.p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png') }).catch(() => {});
       res.frames = c.p.frames().map(f => f.url()); await c.p.close();
       c = await clientPage(ctx, job.clientId); res.after = c.statusText; await c.p.close(); res.net = net; res.ok = true; save(); return res;
+    }
+    if (job.action === 'probe-docs') { // read-only: open a client's documents tab and the add-document form, no save
+      const dir2 = path.join(path.dirname(STATE), 'explore'); const net = [];
+      const data = new URLSearchParams({ action: 'GetSearchFields', 'filter[filters][0][value]': job.q, 'filter[filters][0][operator]': 'contains', 'filter[filters][0][field]': 'Name', 'filter[filters][0][ignoreCase]': 'true', 'filter[logic]': 'and' }).toString();
+      const arr = await (await page.request.post(BASE + '/MBeat/Ajax/Search/', { headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8', 'x-requested-with': 'XMLHttpRequest' }, data })).json().catch(() => []);
+      res.hits = (arr || []).map(x => ({ id: x.ID, name: x.Name })); const cid = job.cid || (arr[0] || {}).ID;
+      const c = await clientPage(ctx, cid);
+      c.p.on('request', r => { if (!/\.(js|css|png|gif|svg|woff)/.test(r.url()) && !/analytics|google/.test(r.url())) net.push({ url: r.url(), method: r.method(), post: (r.postData() || '').slice(0, 300) }); });
+      const shot = async (t) => { await c.p.screenshot({ path: path.join(dir2, `d-${t}.png`) }).catch(() => {}); for (const [i, fr] of c.p.frames().entries()) fs.writeFileSync(path.join(dir2, `d-${t}-f${i}.html`), `<!-- ${fr.url()} -->\n` + await fr.content().catch(() => '')); };
+      const clickText = async (t) => { for (const fr of c.p.frames()) { const l = fr.getByText(t, { exact: true }).first(); if (await l.count().catch(() => 0)) { await l.click().catch(e => log('click', t, e.message)); return true; } } return false; };
+      res.tab = await clickText('מסמכי מתעניין'); await c.p.waitForTimeout(4000); await shot('1-tab');
+      res.add = await clickText('הוספת מסמך'); await c.p.waitForTimeout(4000); await shot('2-add');
+      res.pages = ctx.pages().map(p => p.url());
+      for (const [i, pp] of ctx.pages().entries()) if (pp !== page && pp !== c.p) { await pp.screenshot({ path: path.join(dir2, `d-3-popup${i}.png`) }).catch(() => {}); for (const [j2, fr] of pp.frames().entries()) fs.writeFileSync(path.join(dir2, `d-3-popup${i}-f${j2}.html`), `<!-- ${fr.url()} -->\n` + await fr.content().catch(() => '')); }
+      res.net = net; res.cid = cid; for (const pp of ctx.pages()) if (pp !== page) await pp.close().catch(() => {});
+      res.ok = true; save(); return res;
     }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
       res.list = [];

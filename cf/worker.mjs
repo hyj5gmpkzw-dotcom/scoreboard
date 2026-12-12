@@ -5,6 +5,7 @@ import { applyIngest } from './ingest-core.mjs';
 import { handle as johnny, boardCaption } from './johnny.mjs';
 import { runSchedule } from './schedule.mjs';
 import { assist, jobResult, approvalText } from './assist.mjs';
+import { docsFlow, docsResult } from './docs.mjs';
 
 const okPath = p => typeof p === 'string' && /^(config|reps|days)\/[^/]+$/.test(p);
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -64,6 +65,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (body?.typeWebhook !== 'incomingMessageReceived') return;
   const chat = body.senderData?.chatId || '', md = body.messageData || {};
   const text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
+  if (await docsFlow({ docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
   if (chat !== OWNER && await assist({ env, docs, store, send: (to, t, q) => waSend(env, to, t, q), body, owner: OWNER })) return;
   if (chat !== OWNER) { // not Haim and not a coordinator: no action, just let Haim know
@@ -118,6 +120,7 @@ export class Store extends DurableObject {
       return { ok: true, approval: true };
     }
     j.status = r.ok ? 'done' : 'failed'; j.error = r.error || ''; j.doneAt = Date.now(); await s.put('bambi:jobs', jobs);
+    if (j.action === 'docs') await docsResult(await this.all(), j, (to, t) => waSend(this.env, to, t)); else
     await jobResult(await this.all(), j, (to, t) => waSend(this.env, to, t));
     return { ok: true };
   }
