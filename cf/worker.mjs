@@ -112,6 +112,12 @@ export class Store extends DurableObject {
   async waIn(b) {
     const s = this.ctx.storage, log = (await s.get('wa:lastIn')) || [];
     log.push({ at: new Date().toISOString(), t: b?.typeWebhook, chat: b?.senderData?.chatId, type: b?.messageData?.typeMessage, keys: Object.keys(b?.messageData || {}) }); await s.put('wa:lastIn', log.slice(-15));
+    // Green re-sends old notifications after a redeploy / outage: ignore duplicates and anything older than 3 minutes
+    const id = b?.idMessage, ts = +b?.timestamp || 0;
+    if (b?.typeWebhook === 'incomingMessageReceived') {
+      if (ts && Date.now() / 1000 - ts > 180) return;
+      if (id) { if (await s.get('wa:seen:' + id)) return; await s.put('wa:seen:' + id, Date.now()); }
+    }
     try { return await waIncoming(this.env, await this.all(), b, s, (c, a, w) => this.approve(c, a, w)); }
     catch (e) { await s.put('wa:lastErr', { at: new Date().toISOString(), err: String(e && e.stack || e).slice(0, 800) }); throw e; }
   }
