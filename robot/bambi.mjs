@@ -691,7 +691,7 @@ async function runJob(page, ctx, file) {
     if (job.action === 'docs-fixdesc') { const hit = (await searchClient(page, job.phone))[0]; const rows = await docIds(ctx, hit.ID); res.done = [];
       for (const r of rows) { const d = /הסכם/.test(r.text) ? 'הסכם סודיות חתום' : /צילום|תעודת/.test(r.text) ? 'צילום תעודת זהות' : ''; if (d && !r.text.includes(d)) { await setDocDesc(ctx, hit.ID, r.id, d); res.done.push(r.id); } }
       res.after = (await docIds(ctx, hit.ID)).map(r => r.text); res.ok = true; save(); return res; }
-    if (job.action === 'docs-delete') { res.del = []; for (const id of job.ids) { const r = await page.request.get(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${job.cid}&TypeID=1&DeleteID=${id}`); res.del.push([id, r.status()]); }
+    if (job.action === 'docs-delete') { res.del = []; for (const id of job.ids) { const r = await page.request.get(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${job.cid}&TypeID=1&DeleteID=${id}`); res.del.push([id, r.status()]); await page.waitForTimeout(6000); }
       res.after = (await docIds(ctx, job.cid)).map(r => r.id + ' ' + r.text); res.ok = true; save(); return res; }
     if (job.action === 'docs-list') { const hit = (await searchClient(page, job.phone))[0]; const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${hit.ID}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2500); res.text = await p.evaluate(() => document.body.innerText); await p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await p.close(); res.ok = true; save(); return res; }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
