@@ -120,5 +120,9 @@ export function applyIngest(db, b) {
   day.robotUnmatched = [...unmatched];
   day.date = b.date; day.updatedAt = Date.now(); day.updatedTime = b.time; day.robotAt = b.time;
   db.docs[key] = day;
+  for (const c of Array.isArray(b.campaigns) ? b.campaigns : []) { // Bambi "יחסי המרה" report, per month
+    if (!/^\d{4}-\d{2}$/.test(c.month || '') || !Array.isArray(c.rows)) continue;
+    db.docs['campaigns/' + c.month] = { at: asOf, range: String(c.range || '').slice(0, 40), rows: c.rows.slice(0, 80) }; extra.push('campaigns/' + c.month);
+  }
   return { status: 200, body: { ok: true, unmatched: [...unmatched], eod: !!day.eod }, changed: [key, ...extra] };
 }

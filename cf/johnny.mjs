@@ -290,5 +290,7 @@ export function dataSnapshot(docs, today) {
   const sum = k => reps.reduce((a, o) => a + (o[k] || 0), 0);
   return { today, month: today.slice(0, 7), workdays_done: done, workdays_left: left,
     team: { meetings_in_month: sum('meetings_in_month'), arrived: sum('arrived'), canceled: sum('canceled'), future_scheduled: sum('future_scheduled'), arrivals_forecast_month_end: sum('arrivals_forecast_month_end'), tasks_month: sum('tasks_month'), leads_month: sum('leads_month'), meetings_set_month: sum('meetings_set_month') },
-    reps, note: 'arrivals_forecast = arrivals so far projected by pace over remaining Sun–Thu workdays; meetings_in_month = meetings dated this month (including future/canceled); meetings_set_month = meetings the coordinators SET (booked) so far this month' };
+    campaigns_this_month: docs['campaigns/' + today.slice(0, 7)] || null,
+    campaigns_last_month: (() => { const t = new Date(today + 'T12:00:00Z'); t.setUTCMonth(t.getUTCMonth() - 1); return docs['campaigns/' + t.toISOString().slice(0, 7)] || null; })(),
+    reps, note: 'arrivals_forecast = arrivals so far projected by pace over remaining Sun–Thu workdays; meetings_in_month = meetings dated this month (including future/canceled); meetings_set_month = meetings the coordinators SET (booked) so far this month; campaigns_* = Bambi conversion-ratio report per campaign (media): leads, relevant, meetingsSet, meetingsDone (=arrived), canceled, opportunities, deals' };
 }

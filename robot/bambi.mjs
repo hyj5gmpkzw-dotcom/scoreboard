@@ -182,6 +182,32 @@ async function readToChat() {
 }
 
 // ---- 1b) Leads per rep: the newer "פעילות נציגים" page (Bambi 3D). Reads the Kendo grid's data directly.
+
+// Campaigns: Bambi "דו"ח יחסי המרה" (ConversionRatios), this month + last month. The filter is saved per user,
+// so it is put back to "החודש הקודם" at the end (what Haim had).
+async function readCampaigns(page) {
+  const out = [];
+  await page.goto(BASE + '/MBeat/Pages/Reports/ConversionRatios/', { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(5000);
+  for (const per of ['ThisMonth', 'LastMonth']) {
+    await page.locator('li.main_filter md-icon-button').first().click(); await page.waitForTimeout(800);
+    await page.locator('.select_time_range .selection').first().click(); await page.waitForTimeout(500);
+    await page.locator('li#' + per).first().click(); await page.waitForTimeout(500);
+    await page.locator('ul.popup_master_btns.filter md-filled-button.accept').first().click();
+    await page.waitForTimeout(6000);
+    const r = await page.evaluate(() => {
+      const el = [...document.querySelectorAll('.k-grid')].find(e => { const k = jQuery(e).data('kendoGrid'); return k && k.columns.some(c => c.field === 'Media'); });
+      const k = el && jQuery(el).data('kendoGrid'); if (!k) return null;
+      const rows = k.dataSource.data().map(x => ({ media: x.Media, type: x.MediaType, leads: x.TotalLeads, unique: x.UniqueLeads, newLeads: x.NewLeads, relevant: x.RelevantLeads, notRelevant: x.NotRelevant, notHandled: x.NotHandledLeads, meetingsSet: x.MeetingsCreated, meetingsCoordinated: x.MeetingsCoordinated, meetingsDone: x.MeetingsCompleted, meetingsCanceled: x.MeetingsCanceled, opportunities: x.SaleOpportunityCount, deals: x.TransactionsCount, dealsAmount: x.TransactionsAmount }));
+      const range = (document.querySelector('.periodTimeRange .selected, .dates .periodTimeRange span:not([class=""])') || {}).innerText || (document.body.innerText.match(/\d{2}\.\d{2}\.\d{2}\s*-\s*\d{2}\.\d{2}\.\d{2}/) || [''])[0];
+      return { rows, range };
+    });
+    if (!r) { log('campaigns: grid not found', per); continue; }
+    const t = new Date(date + 'T12:00:00Z'); if (per === 'LastMonth') t.setUTCMonth(t.getUTCMonth() - 1);
+    out.push({ month: t.toISOString().slice(0, 7), range: r.range, rows: r.rows });
+    log('campaigns', per, r.rows.length, 'rows', r.rows.reduce((a, x) => a + (+x.leads || 0), 0), 'leads');
+  }
+  return out;
+}
 async function readLeads(page) {
   await page.goto(BASE + '/MBeat/Pages/CallCenter/RepresentativesActivityReport/', { waitUntil: 'domcontentloaded' });
   const grid = async () => page.evaluate(() => { const g = window.jQuery && jQuery(".k-grid[bound-id='AgentActRep']").data('kendoGrid'); return g ? g.dataSource.data().toJSON() : null; }).catch(() => null);
@@ -693,6 +719,14 @@ async function runJob(page, ctx, file) {
       res.after = (await docIds(ctx, hit.ID)).map(r => r.text); res.ok = true; save(); return res; }
     if (job.action === 'docs-delete') { res.del = []; for (const id of job.ids) { const r = await page.request.get(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${job.cid}&TypeID=1&DeleteID=${id}`); res.del.push([id, r.status()]); await page.waitForTimeout(6000); }
       res.after = (await docIds(ctx, job.cid)).map(r => r.id + ' ' + r.text); res.ok = true; save(); return res; }
+    if (job.action === 'probe-campaign') { const dir2 = path.join(path.dirname(STATE), 'explore');
+      await page.goto(BASE + '/MBeat/Pages/Reports/ConversionRatios/', { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(6000);
+      await page.screenshot({ path: path.join(dir2, 'cr-1.png') });
+      const loc = page.getByText(/\d{2}\.\d{2}\.\d{2}\s*-\s*\d{2}\.\d{2}\.\d{2}/).first(); res.range = await loc.innerText().catch(() => '');
+      await loc.click().catch(e => log('click range', e.message)); await page.waitForTimeout(2500);
+      await page.screenshot({ path: path.join(dir2, 'cr-2.png') }); fs.writeFileSync(path.join(dir2, 'cr-2.html'), await page.content());
+      res.ok = true; save(); return res; }
+    if (job.action === 'campaigns') { const c = await readCampaigns(page); const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/ingest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-robot': process.env.ROBOT_TOKEN }, body: JSON.stringify({ date, time, campaigns: c }) }); res.sent = r.status; res.c = c.map(x => ({ month: x.month, range: x.range, n: x.rows.length })); res.ok = true; save(); return res; }
     if (job.action === 'docs-list') { const hit = (await searchClient(page, job.phone))[0]; const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${hit.ID}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2500); res.text = await p.evaluate(() => document.body.innerText); await p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await p.close(); res.ok = true; save(); return res; }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
       res.list = [];
@@ -805,7 +839,10 @@ async function main() {
     if (process.env.CAL_ONLY) { // weekend: refresh only the calendar range (for Friday/Saturday reminders)
       try { payload.cal = await readCalendar(page); } catch (e) { log('FAILED cal', e.message); }
       try { payload.calRange = await readCalRange(page); } catch (e) { log('FAILED calRange', e.message); }
-      await ctx.storageState({ path: STATE });
+      if (!process.env.CAL_ONLY && (readDay().camp !== date || process.env.CAMPAIGNS)) { // once a day
+      try { payload.campaigns = await readCampaigns(page); if (payload.campaigns.length) writeDay({ ...readDay(), camp: date }); } catch (e) { log('FAILED campaigns', e.message); }
+    }
+    await ctx.storageState({ path: STATE });
     } else {
     if (!day.awake && !process.env.FORCE) { // morning gate: wait for the first rep to log in
       const lg = await readLogins(page).catch(e => { log('FAILED login check', e.message); return null; });
