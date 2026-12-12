@@ -746,6 +746,25 @@ async function runQueue(page, ctx) {
   for (const j of q.jobs || []) {
     const owner = bambiId(j.repName), m = j.meeting || {};
     let res;
+    if (j.action === 'fallen-notes') { // Haim: quick picture of each "fallen" lead (last notes)
+      try { const f = await readFallen(page); const items = [];
+        for (const x of f.list.filter(x => !j.statusFilter || x.status === j.statusFilter).slice(0, 40)) { const n = x.cid ? await clientNotes(ctx, x.cid, 3).catch(e => ({ error: e.message })) : {}; items.push({ cid: x.cid, name: x.name, status: x.status, user: x.user, notes: (n.rows || []).map(r => (r.open ? '⏳ ' : '✔ ') + r.text.replace(/^\d+\s+/, '').slice(0, 140)) }); }
+        res = { ok: true, items, total: f.noFuture };
+      } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message)); continue;
+    }
+    if (j.action === 'fallen-act') { // Haim chose per lead: renew / spy / ben
+      const out = [];
+      for (const a of j.acts || []) {
+        try {
+          if (a.act === 'spy') { const c = await setLeadStatus(ctx, a.cid, '5879'); out.push({ ...a, ok: c.status === '5879' }); }
+          else if (a.act === 'ben') { let c = await clientPage(ctx, a.cid); if (/מרגל|חוזה/.test(c.statusText)) { out.push({ ...a, ok: false, error: c.statusText }); await c.p.close(); continue; } await c.f.evaluate(([cid]) => SetMenuClientSalespersor(cid, '66295'), [a.cid]); await c.p.waitForTimeout(3500); await c.p.close(); c = await clientPage(ctx, a.cid); out.push({ ...a, ok: c.owners.some(o => o.id === '66295'), owners: c.owners.map(o => clean(o.name)).join(', ') }); await c.p.close(); }
+          else if (a.act === 'renew') { const c0 = await clientPage(ctx, a.cid); const st = c0.statusText; await c0.p.close(); if (/מרגל|חוזה/.test(st)) { out.push({ ...a, ok: false, error: st }); continue; } const r = await renewLead(ctx, a.cid, path.join(path.dirname(STATE), 'jobs-out')); out.push({ ...a, ok: !!(r.after && /^OPEN/.test(r.after.rows[0] || '')), owners: (r.after?.owners || []).join(', ') }); }
+        } catch (e) { out.push({ ...a, ok: false, error: e.message }); }
+      }
+      res = { ok: true, out };
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message)); continue;
+    }
     if (j.action === 'fallen') {
       try { res = { ok: true, fallen: await readFallen(page) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message));

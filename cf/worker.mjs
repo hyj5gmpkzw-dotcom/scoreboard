@@ -84,6 +84,31 @@ async function waIncoming(env, docs, body, store, approveFn) {
   }
   { // "כמה לידים חדשים?" – Haim, Ben Reuveni, Ido: ask the robot to read Bambi now
     const cfg = docs['config/main'] || {}, mgrs = [OWNER, waChat(cfg.partnerPhone), waChat(cfg.idoPhone)];
+    // Haim: quick picture of the fallen leads (last notes), then act per number: "חדש 1,3" / "מרגל 2" / "לבן 4"
+    if (chat === OWNER && text && /נפלו\s*בין\s*הכיסאות|בלי\s*משימה\s*עתידית/.test(text) && /תמונת\s*מצב|פירוט|משימות\s*אחרונות|הערות/.test(text)) {
+      const st = (text.match(/סטטוס\s+(.+)$/) || [])[1] || (/\bחדש\b/.test(text.replace(/תמונת מצב/, '')) ? 'חדש' : '');
+      const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'fallen-notes', chat, statusFilter: st.trim() }); await store.put('bambi:jobs', jobs.slice(-200));
+      return waSend(env, chat, `נכנס לתיקים של הלידים שנפלו בין הכיסאות${st ? ` (סטטוס ${st})` : ''} וקורא את המשימות האחרונות ⏳ (כמה דקות)`);
+    }
+    if (chat === OWNER && text) {
+      const sel = await store.get('fallen:sel:' + chat);
+      const pend = await store.get('fallen:act:' + chat);
+      if (pend && /^\s*(1|2|כן|לא)\s*$/.test(text)) {
+        await store.delete('fallen:act:' + chat);
+        if (/^\s*(2|לא)\s*$/.test(text)) return waSend(env, chat, '👍 לא שיניתי כלום.');
+        const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'fallen-act', acts: pend.acts, chat }); await store.put('bambi:jobs', jobs.slice(-200));
+        return waSend(env, chat, `מבצע בבמבי ${pend.acts.length} פעולות ⏳ אעדכן כשאסיים.`);
+      }
+      if (sel && Date.now() - sel.at < 6 * 3600e3 && /^\s*(חדש|חידוש|מרגל|לבן|העבר|תעביר)/.test(text)) {
+        const acts = [], words = { 'חדש': 'renew', 'חידוש': 'renew', 'מרגל': 'spy', 'לבן': 'ben', 'העבר': 'ben', 'תעביר': 'ben' }, label = { renew: 'חידוש (כתר פעיל + מחיקת משימה אחרונה + לבן ראובני)', spy: 'סטטוס חשוד כמרגל', ben: 'העברה לבן ראובני' };
+        for (const part of text.split(/\n|;/)) { const m = /^\s*(חדש|חידוש|מרגל|לבן|העבר|תעביר)[^\d]*([\d,\s\-–]+)/.exec(part); if (!m) continue;
+          const nums = []; for (const t of m[2].split(/[,\s]+/).filter(Boolean)) { const r = /^(\d+)[\-–](\d+)$/.exec(t); if (r) for (let i = +r[1]; i <= +r[2]; i++) nums.push(i); else nums.push(+t); }
+          for (const k of nums) { const it = sel.items[k - 1]; if (it) acts.push({ n: k, cid: it.cid, name: it.name, act: words[m[1]] }); } }
+        if (!acts.length) return waSend(env, chat, 'לא הבנתי אילו מספרים. דוגמה: "חדש 1,3" / "מרגל 2" / "לבן 4-6"');
+        await store.put('fallen:act:' + chat, { acts, at: Date.now() });
+        return waSend(env, chat, `רק לוודא:\n${acts.map(a => `${a.n}. ${a.name} – ${label[a.act]}`).join('\n')}\n\nלבצע? תענה רק במספר:\n1. כן\n2. לא`);
+      }
+    }
     if (text && mgrs.includes(chat) && /נפלו\s*בין\s*הכיסאות|בלי\s*משימה\s*עתידית/.test(text)) {
       const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'fallen', chat }); await store.put('bambi:jobs', jobs.slice(-200));
       return waSend(env, chat, 'בודק בבמבי את "נפלו בין הכיסאות" – לידים בלי משימה עתידית ⏳ (כדקה)');
@@ -173,6 +198,20 @@ export class Store extends DurableObject {
       return { ok: true, approval: true };
     }
     j.status = r.ok ? 'done' : 'failed'; j.error = r.error || ''; j.doneAt = Date.now(); await s.put('bambi:jobs', jobs);
+    if (j.action === 'fallen-notes') {
+      if (!r.ok) { await waSend(this.env, j.chat, 'לא הצלחתי לקרוא 🙏 ' + String(r.error || '').slice(0, 100)); return { ok: true }; }
+      const items = r.items || []; await s.put('fallen:sel:' + j.chat, { at: Date.now(), items: items.map(x => ({ cid: x.cid, name: x.name })) });
+      const L = [`🪑 *תמונת מצב – ${items.length} לידים בלי משימה עתידית*`, ''];
+      items.forEach((x, i) => { L.push(`*${i + 1}. ${x.name}* – ${x.status} – ${x.user}`); for (const n of x.notes || []) L.push('   ' + n); L.push(''); });
+      L.push('מה לעשות? כתוב למשל:', '• חדש 1,3 – כתר כחול פעיל, מחיקת המשימה האחרונה, העברה לבן ראובני', '• מרגל 2 – סטטוס חשוד כמרגל', '• לבן 4-6 – רק העברה לבן ראובני', '(אפשר כמה שורות בהודעה אחת)');
+      const t = L.join('\n'); for (let i = 0; i < t.length; i += 3800) await waSend(this.env, j.chat, t.slice(i, i + 3800));
+      return { ok: true };
+    }
+    if (j.action === 'fallen-act') {
+      const out = r.out || [], ok = out.filter(x => x.ok), bad = out.filter(x => !x.ok), lab = { renew: 'חודש', spy: 'חשוד כמרגל', ben: 'עבר לבן ראובני' };
+      await waSend(this.env, j.chat, [`✅ בוצע ${ok.length} מתוך ${out.length}:`, ...ok.map(x => `• ${x.name} – ${lab[x.act]}${x.owners ? ` (בטיפול: ${x.owners})` : ''}`), ...(bad.length ? ['', '⚠️ לא הצליח:', ...bad.map(x => `• ${x.name} – ${String(x.error || '').slice(0, 60)}`)] : [])].join('\n'));
+      return { ok: true };
+    }
     if (j.action === 'fallen') {
       const { fallenText } = await import('./johnny.mjs');
       if (r.ok && r.fallen) { const n0 = ilNow(); await s.put('doc:fallen/latest', { at: n0.date + 'T' + n0.time, ...r.fallen, list: (r.fallen.list || []).slice(0, 300) }); }
