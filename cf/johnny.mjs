@@ -294,3 +294,19 @@ export function dataSnapshot(docs, today) {
     campaigns_last_month: (() => { const t = new Date(today + 'T12:00:00Z'); t.setUTCMonth(t.getUTCMonth() - 1); return docs['campaigns/' + t.toISOString().slice(0, 7)] || null; })(),
     reps, note: 'arrivals_forecast = arrivals so far projected by pace over remaining Sun–Thu workdays; meetings_in_month = meetings dated this month (including future/canceled); meetings_set_month = meetings the coordinators SET (booked) so far this month; campaigns_* = Bambi conversion-ratio report per campaign (media): leads, relevant, meetingsSet, meetingsDone (=arrived), canceled, opportunities, deals' };
 }
+
+// Campaign block for the weekly managers' report (Haim + Ben Reuveni only): month to date from Bambi's conversion-ratio report.
+export function campaignBlock(docs, today) {
+  const c = docs['campaigns/' + today.slice(0, 7)]; if (!c || !c.rows?.length) return '';
+  const rows = c.rows.filter(r => (+r.leads || 0) >= 5).sort((a, b) => (+b.leads || 0) - (+a.leads || 0)).slice(0, 8);
+  const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '-';
+  const L = ['', `📣 *קמפיינים – ${MONTHS[+today.slice(5, 7) - 1]} עד היום* (לידים · רלוונטיים · תואמו · בוצעו)`];
+  for (const r of rows) L.push(`• ${r.media}: ${r.leads} · ${pct(r.relevant, r.leads)} · ${r.meetingsSet || 0} · ${r.meetingsDone || 0}${r.deals ? ` · 💰 ${r.deals} עסקאות` : ''}`);
+  const tot = k => c.rows.reduce((a, r) => a + (+r[k] || 0), 0);
+  L.push(`סה"כ: ${tot('leads')} לידים · ${tot('meetingsSet')} תואמו · ${tot('meetingsDone')} בוצעו`);
+  const best = rows.filter(r => r.leads >= 30).map(r => ({ r, x: (r.meetingsDone || 0) / r.leads })).sort((a, b) => b.x - a.x)[0];
+  const idle = rows.filter(r => r.relevant >= 20 && !(r.meetingsSet > 0));
+  if (best && best.r.meetingsDone) L.push(`🏆 הכי יעיל: ${best.r.media} – פגישה שבוצעה על כל ${Math.round(1 / best.x)} לידים`);
+  for (const r of idle) L.push(`⚠️ ${r.media}: ${r.relevant} לידים רלוונטיים ועדיין אף פגישה`);
+  return L.join('\n');
+}
