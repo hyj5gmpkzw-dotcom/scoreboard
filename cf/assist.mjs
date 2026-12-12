@@ -218,7 +218,7 @@ export async function jobResult(docs, j, send) {
       if (j.chat) await send(j.chat, `לגבי הלקוח ${cl}: לא אושר להעביר את התיק אליך. ${G('דבר', 'דברי')} עם עידו 🙏`);
     } else {
       if (j.chat) await send(j.chat, j.notFound ? `לא מצאתי בבמבי לקוח עם הטלפון ${j.phone} 🤔 העברתי לעידו.` : `לא הצלחתי לבצע את זה אוטומטית 🙏 העברתי לעידו והוא יטפל.`);
-      for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n⚠️ בקשה של ${j.repName} – צריך לבצע ידנית:\n${j.what}\n👤 ${cl}\n(סיבה: ${j.notFound ? 'הלקוח לא נמצא בבמבי' : String(j.error || '').slice(0, 120)})`);
+      for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n⚠️ בקשה של ${j.repName} – צריך לבצע ידנית:\n${j.what}\n👤 ${cl}\n(סיבה: ${j.notFound ? 'הלקוח לא נמצא בבמבי' : String(j.error || '').split('\n')[0].replace(/\u001b\[[0-9;]*m/g, '').slice(0, 90)})`);
     }
     return;
   }
@@ -227,7 +227,7 @@ export async function jobResult(docs, j, send) {
     for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n✅ ביצעתי בבמבי לבקשת ${j.repName}:\n📌 ${line}\n✏️ ${j.what}\n📝 הערות: ${j.notes || '-'}`);
   } else {
     if (j.chat) await send(j.chat, `לא הצלחתי לבצע את זה אוטומטית 🙏 העברתי לעידו והוא יטפל.\n📌 ${line}`);
-    for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n⚠️ לא הצלחתי לבצע בבמבי בקשה של ${j.repName} – צריך לבצע ידנית:\n📌 ${line}\n✏️ ${j.what}\n📝 הערות: ${j.notes || '-'}\n(סיבה: ${String(j.error || '').slice(0, 120)})`);
+    for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n⚠️ לא הצלחתי לבצע בבמבי בקשה של ${j.repName} – צריך לבצע ידנית:\n📌 ${line}\n✏️ ${j.what}\n📝 הערות: ${j.notes || '-'}\n(סיבה: ${String(j.error || '').split('\n')[0].replace(/\u001b\[[0-9;]*m/g, '').slice(0, 90)})`);
   }
 }
 

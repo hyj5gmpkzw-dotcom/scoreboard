@@ -571,9 +571,12 @@ async function pressOK(p, shot) {
   if (!p.isClosed()) await p.screenshot({ path: shot + '-after.png', fullPage: true }).catch(() => {});
 }
 async function setTime(p, hh, mm, durMin = 60) {
+  // Bambi's minute lists are in steps (e.g. 0/15/30/45): take the nearest option instead of failing
+  const near = async (sel, v) => { const opts = await p.$$eval(`select[name=${sel}] option`, o => o.map(x => x.value)).catch(() => []); if (!opts.length) return String(v); return opts.map(Number).filter(n => !isNaN(n)).sort((a, b) => Math.abs(a - v) - Math.abs(b - v))[0] + ''; };
+  mm = +(await near('MinuteStart', +mm));
   const end = +hh * 60 + +mm + durMin;
   await p.selectOption('select[name=HourStart]', String(+hh)); await p.selectOption('select[name=MinuteStart]', String(+mm));
-  await p.selectOption('select[name=HourEnd]', String(Math.floor(end / 60))).catch(() => {}); await p.selectOption('select[name=MinuteEnd]', String(end % 60)).catch(() => {});
+  await p.selectOption('select[name=HourEnd]', String(Math.floor(end / 60))).catch(() => {}); await p.selectOption('select[name=MinuteEnd]', await near('MinuteEnd', end % 60)).catch(() => {});
 }
 async function setDate(p, iso) {
   const [y, m, d] = iso.split('-');
