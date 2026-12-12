@@ -136,6 +136,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
     return;
   }
   const { date, time } = ilNow();
+  if (/^\s*(מאושר|מאשר|אושר|אישור)\s*[.!]?\s*$/.test(text) && !(await store.get('approve:' + chat)) && !(await store.get('wa:pending'))) return waSend(env, OWNER, 'אין כרגע בקשה שמחכה לאישור שלך 👍\nבקשה שצריכה אישור מגיעה עם "1. כן / 2. לא" – ואז עונים 1.');
   if (env.ANTHROPIC_API_KEY && text && !/^(כן|לא|\d)$/.test(text.trim()) && !(await store.get('wa:pending'))) { // Haim in free text
     const u = await understand(env, text, { today: date, role: 'מנכ"ל', name: 'חיים' });
     if (u && !u.error) {
