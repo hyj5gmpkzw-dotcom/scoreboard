@@ -24,7 +24,7 @@ $mins = $il.Hour * 60 + $il.Minute
 # New leads (open blue crown) for the 08:30 managers' message: every day, once, from 08:10.
 $ds = $null; try { $ds = Get-Content "$Dir\day-state.json" -Raw | ConvertFrom-Json } catch {}
 $today = $il.ToString('yyyy-MM-dd'); $doneSlots = @(); if ($ds -and $ds.nlDate -eq $today) { $doneSlots = @($ds.nlSlots) }
-$slots = if ($il.DayOfWeek -in 'Friday','Saturday') { @(510) } else { @(510, 630, 750, 870, 990, 1110) }   # 08:30, 10:30 ... 18:30
+$slots = if ($il.DayOfWeek -eq 'Saturday') { @() } elseif ($il.DayOfWeek -eq 'Friday') { @(510) } else { @(510, 630, 750, 870, 990, 1110) }   # 08:30, 10:30 ... 18:30
 foreach ($sl in $slots) { if ($mins -ge ($sl - 5) -and $mins -le ($sl + 40) -and -not ($doneSlots -contains "$sl")) { $env:NEWLEADS = '1'; $env:NL_SLOT = "$sl"; if ($il.DayOfWeek -notin 'Friday','Saturday') { $env:NL_FIX = '1' }; $Force = $true; break } }
 $calOnly = ($il.DayOfWeek -eq 'Friday' -and $mins -ge 640 -and $mins -le 655) -or ($il.DayOfWeek -eq 'Saturday' -and $mins -ge 1120 -and $mins -le 1135)
 $outside = ($il.DayOfWeek -in 'Friday','Saturday' -or $mins -lt 450 -or $mins -gt 1215)
