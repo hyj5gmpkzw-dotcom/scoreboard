@@ -93,6 +93,7 @@ export async function assist({ env, docs, store, send, body, owner }) {
   const G = g(rep), ck = 'assist:conv:' + chat;
   let c = await store.get(ck);
   if (c && Date.now() - c.at > CONV_TTL) c = null;
+  if (c && !['details', 'pick', 'action', 'newTime', 'newDay', 'notes', 'confirm', 'assign', 'home_addr'].includes(c.step)) { await store.delete(ck); c = null; }
   const save = async x => { await store.put(ck, { ...x, at: Date.now() }); };
   const say = t => send(chat, t);
   let n = (/^\s*(\d)\s*$/.exec(text) || [])[1];
@@ -109,6 +110,18 @@ export async function assist({ env, docs, store, send, body, owner }) {
     await store.delete(ck);
     await say(`קיבלתי ✅ מעדכן בבמבי: סטטוס "נקבעה פגישה בבית הלקוח" והכתובת בתוך הפגישה. אעדכן ${G('אותך', 'אותך')} תוך כמה דקות.`);
     return true;
+  }
+  // "תוסיף כתובת ..." after a meeting at the client's home
+  if (!c && /כתובת/.test(text) && text.replace(/.*כתובת\s*:?\s*/, '').trim().length > 5) {
+    const jobs = (await store.get('bambi:jobs')) || [];
+    const last = jobs.slice().reverse().find(x => x.chat === chat && ['home', 'assign', 'day', 'time'].includes(x.action) && x.status === 'done' && Date.now() - Date.parse(x.at) < 72 * 3600e3);
+    if (last) {
+      const m = last.action === 'home' ? last.meeting : { client: last.client || last.meeting?.client || '', ph5: (last.phone || '').slice(-5), phone: last.phone || '', date: last.newDate || last.meeting?.date, time: last.newTime || last.meeting?.time };
+      const address = text.replace(/.*כתובת\s*:?\s*/, '').trim().slice(0, 200);
+      jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), rep: rep.id, repName: rep.name, chat, action: 'home', meeting: m, address, what: `פגישה בבית הלקוח – ${address}` }); await store.put('bambi:jobs', jobs.slice(-200));
+      await say(`קיבלתי ✅ מוסיף את הכתובת "${address}" לפגישה עם ${m.client || m.phone} (${heDay(m.date)} ${m.time}) ומעדכן סטטוס בית לקוח.`);
+      return true;
+    }
   }
   if (!c && /בבית\s*(של\s*)?ה?לקוח|אצל\s*הלקוח\s*בבית|פגישת?\s*בית|בבית\s*שלו|בבית\s*שלה/.test(text)) {
     const jobs = (await store.get('bambi:jobs')) || [];
