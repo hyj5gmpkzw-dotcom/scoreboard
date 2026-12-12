@@ -21,6 +21,11 @@ try {
 $il = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId((Get-Date), 'Israel Standard Time')
 $mins = $il.Hour * 60 + $il.Minute
 # Weekend: one calendar refresh before the Friday 11:00 and Saturday 19:00 reminders.
+# New leads (open blue crown) for the 08:30 managers' message: every day, once, from 08:10.
+$ds = $null; try { $ds = Get-Content "$Dir\day-state.json" -Raw | ConvertFrom-Json } catch {}
+$today = $il.ToString('yyyy-MM-dd'); $doneSlots = @(); if ($ds -and $ds.nlDate -eq $today) { $doneSlots = @($ds.nlSlots) }
+$slots = if ($il.DayOfWeek -in 'Friday','Saturday') { @(510) } else { @(510, 630, 750, 870, 990, 1110) }   # 08:30, 10:30 ... 18:30
+foreach ($sl in $slots) { if ($mins -ge ($sl - 5) -and $mins -le ($sl + 40) -and -not ($doneSlots -contains "$sl")) { $env:NEWLEADS = '1'; $env:NL_SLOT = "$sl"; if ($il.DayOfWeek -notin 'Friday','Saturday') { $env:NL_FIX = '1' }; $Force = $true; break } }
 $calOnly = ($il.DayOfWeek -eq 'Friday' -and $mins -ge 640 -and $mins -le 655) -or ($il.DayOfWeek -eq 'Saturday' -and $mins -ge 1120 -and $mins -le 1135)
 $outside = ($il.DayOfWeek -in 'Friday','Saturday' -or $mins -lt 450 -or $mins -gt 1215)
 if ($env:BAMBI_QUEUE -and $outside -and -not $calOnly) { $env:QUEUE_ONLY = '1' }
@@ -47,7 +52,7 @@ if (-not $skipMain) {
   }
 }
 # Until the next tick: check Johnny's queue every 20 seconds and run a job right away.
-foreach ($n in 'BAMBI_JOB','EXPLORE','CAL_ONLY','LEARN','LEADS_BACKFILL','HEADED') { Remove-Item "env:$n" -ErrorAction SilentlyContinue }
+foreach ($n in 'BAMBI_JOB','EXPLORE','CAL_ONLY','LEARN','LEADS_BACKFILL','HEADED','NEWLEADS','NL_FIX','NL_SLOT') { Remove-Item "env:$n" -ErrorAction SilentlyContinue }
 $env:BAMBI_QUEUE = '1'; $env:QUEUE_ONLY = '1'; $env:FORCE = '1'
 while (((Get-Date) - $T0).TotalSeconds -lt 265) {
   Start-Sleep -Seconds 20

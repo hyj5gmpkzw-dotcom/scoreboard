@@ -326,3 +326,18 @@ export function newLeadsText(docs, today, forHaim) {
   }
   return L.join('\n');
 }
+
+// Scheduled new-leads check (every 2h Sun–Thu from 08:30): message for Haim / Ben / Ido.
+export function newLeadsAlert(docs) {
+  const n = docs['newleads/latest'], p = docs['newleads/prev']; if (!n) return null;
+  const firstToday = !p || !p.at || p.at.slice(0, 10) !== n.at.slice(0, 10);
+  const seen = new Set(p?.cids || []), fresh = (n.cids || []).filter(c => !seen.has(c)).length;
+  const ok = (n.fixed || []).filter(x => x.ok), bad = (n.fixed || []).filter(x => !x.ok);
+  if (!firstToday && !fresh && !ok.length && !bad.length) return null;
+  const short = s => String(s).replace(/^מתחם תחנת\s*/, '').replace(/[״"]/g, '');
+  const L = [`🆕 יש ${n.total} לידים חדשים${!firstToday && fresh ? ` (${fresh} נכנסו מאז הבדיקה הקודמת)` : ''}`];
+  for (const [src, c] of n.bySource || []) L.push(`${c} ${short(src)}`);
+  if (ok.length) L.push('', `🔧 העברתי ${ok.length} לידים לבן ראובני ושיניתי לסטטוס "חדש"`);
+  if (bad.length) L.push(`⚠️ לא שיניתי ${bad.length}: ${bad.map(x => `${x.name}${x.error ? ' (' + x.error.replace(/^לא נגעתי – /, '') + ')' : ''}`).join(', ')}`);
+  return L.join('\n');
+}

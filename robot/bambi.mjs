@@ -231,7 +231,7 @@ async function readNewLeads(page, ctx) {
   await p.close().catch(() => {});
   const by = {}, byUser = {};
   for (const x of r.rows) { const s = (x.src || 'ללא מקור').split(',')[0].replace(/\s+/g, ' ').trim() || 'ללא מקור'; by[s] = (by[s] || 0) + 1; const u = (x.user || '').replace(/\s+/g, ' ').trim(); if (u) byUser[u] = (byUser[u] || 0) + 1; }
-  return { total: r.total || r.rows.length, listed: r.rows.length, off: r.rows.filter(x => x.cid && (x.status !== 'חדש' || !/בן ראובני/.test(x.user))).map(x => ({ cid: x.cid, name: x.name, status: x.status, user: x.user })), bySource: Object.entries(by).sort((a, b) => b[1] - a[1]), byUser: Object.entries(byUser).sort((a, b) => b[1] - a[1]) };
+  return { cids: r.rows.map(x => x.cid).filter(Boolean), total: r.total || r.rows.length, listed: r.rows.length, off: r.rows.filter(x => x.cid && (x.status !== 'חדש' || !/בן ראובני/.test(x.user))).map(x => ({ cid: x.cid, name: x.name, status: x.status, user: x.user })), bySource: Object.entries(by).sort((a, b) => b[1] - a[1]), byUser: Object.entries(byUser).sort((a, b) => b[1] - a[1]) };
 }
 
 // Haim's request only: put every "born new" lead (open crown) on Ben Reuveni with status "חדש".
@@ -896,7 +896,13 @@ async function main() {
     if (process.env.LEADS_BACKFILL) { await backfillLeads(page, process.env.LEADS_BACKFILL); return; }
     if (process.env.EXPLORE) { await explore(page, ctx); return; }
     if (process.env.BAMBI_JOB) { await runJob(page, ctx, process.env.BAMBI_JOB); return; }
-    if (process.env.NEWLEADS) { const nl = await readNewLeads(page, ctx); const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/ingest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-robot': process.env.ROBOT_TOKEN }, body: JSON.stringify({ date, time, newLeads: nl }) }); log('newleads', nl.total, '->', r.status); writeDay({ ...readDay(), newleads: date }); await ctx.storageState({ path: STATE }); return; }
+    if (process.env.NEWLEADS) { // scheduled check (run.ps1 slots): read, auto-fix (Sun–Thu), report to the site which notifies Haim / Ben / Ido
+      const nl = await readNewLeads(page, ctx); let fixed = [];
+      if (process.env.NL_FIX && (nl.off || []).length) fixed = await fixNewLeads(ctx, nl.off);
+      const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/ingest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-robot': process.env.ROBOT_TOKEN }, body: JSON.stringify({ date, time, newLeads: { ...nl, fixed: fixed.map(x => ({ name: x.name, ok: !!x.ok, error: x.error || '' })) }, nlNotify: true }) });
+      log('newleads', nl.total, 'off', (nl.off || []).length, 'fixed', fixed.filter(x => x.ok).length, '->', r.status);
+      const d0 = readDay(); writeDay({ ...d0, newleads: date, nlDate: date, nlSlots: [...(d0.nlDate === date ? d0.nlSlots || [] : []), process.env.NL_SLOT || time] });
+      await ctx.storageState({ path: STATE }); return; }
     try { await runQueue(page, ctx); } catch (e) { log('FAILED queue', e.message); }
     if (process.env.BAMBI_QUEUE && (process.env.QUEUE_ONLY || day.sleep || !day.awake)) return;
     if (process.env.LEARN) { await learn(page); return; }

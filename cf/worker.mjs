@@ -236,6 +236,7 @@ export class Store extends DurableObject {
     const day = b && b.date ? db.docs['days/' + b.date] : null;
     if (day && r.status === 200) { try { if (await this.alerts(db.docs, day, b.time)) r.changed.push('days/' + b.date); } catch (e) {} }
     for (const k of [...new Set(r.changed)]) await this.ctx.storage.put('doc:' + k, db.docs[k]);
+    if (b && b.nlNotify && r.status === 200) { try { const { newLeadsAlert } = await import('./johnny.mjs'); const t = newLeadsAlert(db.docs); const c = db.docs['config/main'] || {}; if (t) for (const to of [c.mgrPhone, c.partnerPhone, c.idoPhone].filter(Boolean)) await waSend(this.env, to, t); } catch (e) {} }
     return r;
   }
   // A rep who logged in today and has been out of Bambi 10+ min (and isn't active in ToChat) gets one WhatsApp per disconnect; so does the manager.
