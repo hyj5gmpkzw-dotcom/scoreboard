@@ -203,7 +203,7 @@ export class Store extends DurableObject {
       j.status = 'approval'; await s.put('bambi:jobs', jobs);
       const cfg = (await this.all())['config/main'] || {};
       for (const ph of (j.contract ? [cfg.mgrPhone] : [cfg.mgrPhone, cfg.idoPhone]).filter(Boolean)) { const c = waChat(ph); await s.put('approve:' + c, { id: j.id, at: Date.now(), owner: !!j.contract }); }
-      if (j.chat) await waSend(this.env, j.chat, j.contract ? `הלקוח ${j.client || j.phone} בסטטוס "נחתם חוזה" 🔒 הפעולה מוקפאת עד אישור של חיים. אעדכן אותך.` : `הלקוח ${j.client || j.phone} רשום כרגע אצל ${j.prevOwner || 'מתאם אחר'}${j.openTasks?.length ? ' ויש לו משימה פתוחה' : ''}. ביקשתי אישור מחיים / עידו – אעדכן אותך 🙏`);
+      if (j.chat) await waSend(this.env, j.chat, j.contract ? `הלקוח ${j.client || j.phone} בסטטוס "נחתם חוזה" 🔒 הפעולה מוקפאת עד אישור של חיים. אעדכן אותך.` : `אני צריך לבדוק עם עידו או חיים כי הליד לא עליך.\nמאשר איתם את זה ומעדכן אותך 🙏`);
       return { ok: true, approval: true };
     }
     j.status = r.ok ? 'done' : 'failed'; j.error = r.error || ''; j.doneAt = Date.now(); await s.put('bambi:jobs', jobs);
