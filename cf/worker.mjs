@@ -261,6 +261,7 @@ export default {
       if (b.cron) return json(await db.cron());
       if (b.schedLog) return json(await db.schedLog());
       if (b.debug) return json(await db.waDebug());
+      if (b.green && /^(getStateInstance|getSettings|lastIncomingMessages|getWaSettings)$/.test(b.green)) { const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, ''); const r = await fetch(`${base}/waInstance${env.GREEN_ID}/${b.green}/${env.GREEN_TOKEN}${b.green === 'lastIncomingMessages' ? '?minutes=60' : ''}`); const t = await r.text(); return json({ status: r.status, body: t.slice(0, 6000) }); }
       if (b.setWebhook) { // point Green API's incoming-message webhook at this site
         const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
         const r = await fetch(`${base}/waInstance${env.GREEN_ID}/setSettings/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ webhookUrl: url.origin + '/api/wa-in?k=' + env.ROBOT_TOKEN, incomingWebhook: 'yes', outgoingWebhook: 'no', outgoingMessageWebhook: 'no', outgoingAPIMessageWebhook: 'no', stateWebhook: 'no' }) });
