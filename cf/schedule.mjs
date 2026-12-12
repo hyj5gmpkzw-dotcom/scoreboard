@@ -1,5 +1,5 @@
 // Fixed WhatsApp schedule (Israel time). Runs from the Worker's cron every 15 minutes; each job fires once per day.
-import { ilNow, dailyMsgs, weeklyMsgs, mgrWeekly, tomorrowMsgs, groupCalText, mgrCalList, campaignBlock } from './johnny.mjs';
+import { ilNow, dailyMsgs, weeklyMsgs, mgrWeekly, tomorrowMsgs, groupCalText, mgrCalList, campaignBlock, newLeadsText } from './johnny.mjs';
 
 const hm = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
 const dow = d => new Date(d + 'T12:00:00Z').getUTCDay();
@@ -8,6 +8,7 @@ const addD = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOS
 // day: 0=Sun … 6=Sat. at: HH:MM. Jobs return a list of {to, text}.
 export const JOBS = [
   { id: 'weekly-reps', days: [4], at: '20:30', report: () => 'שלחתי לכל המתאמים באופן אישי את הסיכום השבועי שלהם.', run: (docs, d) => weeklyMsgs(docs, d).map(x => ({ to: x.phone, text: x.text, name: x.name })) },
+  { id: 'newleads-mgrs', days: [0, 1, 2, 3, 4, 5, 6], at: '08:30', run: (docs, d) => { const c = docs['config/main'] || {}, t = 'בוקר טוב 👋\n' + newLeadsText(docs, d); return [c.mgrPhone, c.partnerPhone, c.idoPhone].filter(Boolean).map(to => ({ to, text: t })); } },
   { id: 'weekly-mgrs', days: [4], at: '20:30', run: (docs, d) => { const c = docs['config/main'] || {}, t = mgrWeekly(docs, d), camp = campaignBlock(docs, d); return [[c.mgrPhone, 1], [c.idoPhone, 0], [c.partnerPhone, 1]].filter(x => x[0]).map(([to, withCamp]) => ({ to, text: withCamp && camp ? t + '\n' + camp : t })); } }, // campaigns: Haim + Ben Reuveni only
   { id: 'daily-reps', days: [0, 1, 2, 3, 4], at: '20:15', report: () => 'שלחתי לכל המתאמים באופן אישי את הסיכום היומי שלהם.', run: (docs, d) => dailyMsgs(docs, d).map(x => ({ to: x.phone, text: x.text, name: x.name })) },
   { id: 'tomorrow-reps', days: [0, 1, 2, 3, 4], at: '19:00', report: (docs, d) => 'שלחתי בוואטסאפ לכל המתאמים באופן אישי את הפגישות שלהם למחר לוידוא הגעה.\n\n' + mgrCalList(docs, addD(d, 1)), run: (docs, d) => tomorrowMsgs(docs, addD(d, 1), { empty: dow(d) <= 3, groupAndIdo: true }) },

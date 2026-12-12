@@ -69,6 +69,13 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (await docsFlow({ docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
   if (chat !== OWNER && await assist({ env, docs, store, send: (to, t, q) => waSend(env, to, t, q), body, owner: OWNER })) return;
+  { // "כמה לידים חדשים?" – Haim, Ben Reuveni, Ido: ask the robot to read Bambi now
+    const cfg = docs['config/main'] || {}, mgrs = [OWNER, waChat(cfg.partnerPhone), waChat(cfg.idoPhone)];
+    if (text && mgrs.includes(chat) && /לידים\s*חדשים|כתר|לא\s*מטופלים|ליד(ים)?\s*פתוחים/.test(text) && !/סיכום/.test(text)) {
+      const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'newleads', chat }); await store.put('bambi:jobs', jobs.slice(-200));
+      return waSend(env, chat, 'בודק בבמבי כמה לידים חדשים יש עכשיו ⏳ (כחצי דקה)');
+    }
+  }
   if (chat !== OWNER && text && env.ANTHROPIC_API_KEY && chat === waChat((docs['config/main'] || {}).partnerPhone)) { // Ben Reuveni may ask about the numbers
     const u = await understand(env, text, { today: ilNow().date, role: 'שותף', name: 'בן ראובני' });
     if (u?.intent === 'question') { const { dataSnapshot } = await import('./johnny.mjs'); const a = await answer(env, text, dataSnapshot(docs, ilNow().date)); if (a) return waSend(env, chat, a); }
@@ -149,6 +156,12 @@ export class Store extends DurableObject {
       return { ok: true, approval: true };
     }
     j.status = r.ok ? 'done' : 'failed'; j.error = r.error || ''; j.doneAt = Date.now(); await s.put('bambi:jobs', jobs);
+    if (j.action === 'newleads') {
+      if (r.ok && r.newLeads) { const n0 = ilNow(), nl = { at: n0.date + 'T' + n0.time, total: +r.newLeads.total || 0, listed: +r.newLeads.listed || 0, bySource: (r.newLeads.bySource || []).slice(0, 40), byUser: (r.newLeads.byUser || []).slice(0, 40) }; await s.put('doc:newleads/latest', nl); }
+      const { newLeadsText } = await import('./johnny.mjs');
+      if (j.chat) await waSend(this.env, j.chat, r.ok ? newLeadsText(await this.all(), ilNow().date) : 'לא הצלחתי לקרוא את הדוח בבמבי כרגע 🙏 ' + String(r.error || '').slice(0, 100));
+      return { ok: true };
+    }
     if (j.action === 'docs') await docsResult(await this.all(), j, (to, t) => waSend(this.env, to, t)); else
     await jobResult(await this.all(), j, (to, t) => waSend(this.env, to, t));
     return { ok: true };

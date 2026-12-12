@@ -310,3 +310,14 @@ export function campaignBlock(docs, today) {
   for (const r of idle) L.push(`⚠️ ${r.media}: ${r.relevant} לידים רלוונטיים ועדיין אף פגישה`);
   return L.join('\n');
 }
+
+// "How many new leads (open blue crown) are there?" – from the robot's last read of the saved query "חדשים 2026".
+export function newLeadsText(docs, today) {
+  const n = docs['newleads/latest']; if (!n) return 'עוד אין לי נתון על לידים חדשים.';
+  const when = n.at ? `${n.at.slice(8, 10)}.${n.at.slice(5, 7)} ${n.at.slice(11, 16)}` : '';
+  const L = [`🆕 *לידים חדשים שלא טופלו (כתר פתוח): ${n.total}*`, `(נבדק בבמבי ${when}${today && n.at && n.at.slice(0, 10) !== today ? ' – לא מהיום' : ''})`, '', '*לפי מקור הגעה:*'];
+  for (const [s, c] of n.bySource || []) L.push(`• ${s} – ${c}`);
+  if (n.listed && n.total > n.listed) L.push(`(הפירוט לפי מקור מתוך ${n.listed} הראשונים)`);
+  if ((n.byUser || []).length) { L.push('', '*אצל מי:*'); for (const [u, c] of n.byUser) L.push(`• ${u} – ${c}`); }
+  return L.join('\n');
+}

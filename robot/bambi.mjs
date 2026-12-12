@@ -208,6 +208,30 @@ async function readCampaigns(page) {
   }
   return out;
 }
+
+// New leads with the blue crown still open: saved query "חדשים 2026" in the report generator (מחולל דוחות).
+async function readNewLeads(page, ctx) {
+  await page.goto(BASE + '/MBeat/POld/reports/SearchGeneric.php?c=4/', { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(4000);
+  const pop = ctx.waitForEvent('page', { timeout: 20000 }).catch(() => null);
+  let clicked = false;
+  for (const fr of page.frames()) { const l = fr.getByText('חדשים 2026', { exact: false }).first(); if (await l.count().catch(() => 0)) { await l.click(); clicked = true; break; } }
+  if (!clicked) throw new Error('saved query "חדשים 2026" not found');
+  let p = await pop; await page.waitForTimeout(6000);
+  p = p || ctx.pages().find(x => /AdvanceReportResult/.test(x.url())); if (!p) throw new Error('report page did not open');
+  await p.waitForLoadState('domcontentloaded').catch(() => {}); await p.waitForTimeout(2000);
+  const r = await p.evaluate(() => {
+    const total = +((document.body.innerText.match(/(\d+)\s*רשומות נמצאו/) || [])[1] || 0);
+    const t = [...document.querySelectorAll('table')].find(x => /מקור הגעה/.test(x.innerText) && x.rows.length > 1); if (!t) return { total, rows: [] };
+    const hr = [...t.rows].find(r => /מקור הגעה/.test(r.innerText)), cells = [...hr.cells].map(c => c.innerText.trim());
+    const iS = cells.findIndex(c => /מקור הגעה/.test(c)), iU = cells.findIndex(c => /ניצג מטפל|נציג מטפל/.test(c)), iD = cells.findIndex(c => /תאריך כניסה/.test(c));
+    const rows = [...t.rows].slice([...t.rows].indexOf(hr) + 1).filter(r => r.cells.length === cells.length).map(r => ({ src: r.cells[iS]?.innerText.trim(), user: iU >= 0 ? r.cells[iU]?.innerText.trim() : '', date: iD >= 0 ? r.cells[iD]?.innerText.trim() : '' }));
+    return { total, rows };
+  });
+  await p.close().catch(() => {});
+  const by = {}, byUser = {};
+  for (const x of r.rows) { const s = (x.src || 'ללא מקור').split(',')[0].replace(/\s+/g, ' ').trim() || 'ללא מקור'; by[s] = (by[s] || 0) + 1; const u = (x.user || '').replace(/\s+/g, ' ').trim(); if (u) byUser[u] = (byUser[u] || 0) + 1; }
+  return { total: r.total || r.rows.length, listed: r.rows.length, bySource: Object.entries(by).sort((a, b) => b[1] - a[1]), byUser: Object.entries(byUser).sort((a, b) => b[1] - a[1]) };
+}
 async function readLeads(page) {
   await page.goto(BASE + '/MBeat/Pages/CallCenter/RepresentativesActivityReport/', { waitUntil: 'domcontentloaded' });
   const grid = async () => page.evaluate(() => { const g = window.jQuery && jQuery(".k-grid[bound-id='AgentActRep']").data('kendoGrid'); return g ? g.dataSource.data().toJSON() : null; }).catch(() => null);
@@ -624,6 +648,11 @@ async function runQueue(page, ctx) {
   for (const j of q.jobs || []) {
     const owner = bambiId(j.repName), m = j.meeting || {};
     let res;
+    if (j.action === 'newleads') {
+      try { res = { ok: true, newLeads: await readNewLeads(page, ctx) }; } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message));
+      log('newleads job', j.id, res.ok ? res.newLeads.total : res.error); continue;
+    }
     if (j.action === 'docs') {
       try { res = await docsJob(page, ctx, j); } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id, ok: !!res.ok }) }).catch(e => log('job report failed', e.message));
@@ -727,6 +756,14 @@ async function runJob(page, ctx, file) {
       await page.screenshot({ path: path.join(dir2, 'cr-2.png') }); fs.writeFileSync(path.join(dir2, 'cr-2.html'), await page.content());
       res.ok = true; save(); return res; }
     if (job.action === 'campaigns') { const c = await readCampaigns(page); const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/ingest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-robot': process.env.ROBOT_TOKEN }, body: JSON.stringify({ date, time, campaigns: c }) }); res.sent = r.status; res.c = c.map(x => ({ month: x.month, range: x.range, n: x.rows.length })); res.ok = true; save(); return res; }
+    if (job.action === 'probe-query') { const dir2 = path.join(path.dirname(STATE), 'explore'); const net = [];
+      page.on('request', r => { if (/reports|Report|Search/i.test(r.url()) && !/\.(js|css|png|gif|svg|woff)/.test(r.url())) net.push({ url: r.url(), m: r.method(), post: (r.postData() || '').slice(0, 500) }); });
+      await page.goto(BASE + '/MBeat/POld/reports/SearchGeneric.php?c=4/', { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(5000);
+      const dump = async (t) => { for (const [i, pp] of ctx.pages().entries()) { await pp.screenshot({ path: path.join(dir2, `q-${t}-p${i}.png`), fullPage: true }).catch(() => {}); for (const [j2, fr] of pp.frames().entries()) fs.writeFileSync(path.join(dir2, `q-${t}-p${i}-f${j2}.html`), `<!-- ${fr.url()} -->\n` + await fr.content().catch(() => '')); } };
+      await dump('1');
+      let clicked = false; for (const fr of page.frames()) { const l = fr.getByText(job.q, { exact: false }).first(); if (await l.count().catch(() => 0)) { await l.click().catch(e => log('click', e.message)); clicked = true; break; } }
+      res.clicked = clicked; await page.waitForTimeout(8000); await dump('2'); res.pages = ctx.pages().map(p => p.url()); res.net = net; res.ok = true; save(); return res; }
+    if (job.action === 'newleads-test') { res.nl = await readNewLeads(page, ctx); res.ok = true; save(); return res; }
     if (job.action === 'docs-list') { const hit = (await searchClient(page, job.phone))[0]; const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${hit.ID}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2500); res.text = await p.evaluate(() => document.body.innerText); await p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await p.close(); res.ok = true; save(); return res; }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
       res.list = [];
@@ -822,7 +859,7 @@ async function main() {
   if (time >= '20:00' && time <= '20:14' && !day.board && !process.env.LEADS_BACKFILL && !process.env.EXPLORE) {
     try { if (await boardShot()) { day.board = time; writeDay(day); } } catch (e) { log('FAILED board image', e.message); }
   }
-  if (day.sleep && !process.env.FORCE && !process.env.LEADS_BACKFILL && !process.env.CAL_ONLY && !process.env.EXPLORE && !process.env.BAMBI_JOB && !process.env.BAMBI_QUEUE) { log('sleeping – everyone disconnected at', day.sleep); return; }
+  if (day.sleep && !process.env.FORCE && !process.env.LEADS_BACKFILL && !process.env.CAL_ONLY && !process.env.EXPLORE && !process.env.BAMBI_JOB && !process.env.BAMBI_QUEUE && !process.env.NEWLEADS) { log('sleeping – everyone disconnected at', day.sleep); return; }
   const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   const ctx = await browser.newContext({ locale: 'he-IL', timezoneId: TZ, viewport: { width: 1400, height: 1000 }, ...(fs.existsSync(STATE) ? { storageState: STATE } : {}) });
   const page = await ctx.newPage();
@@ -833,15 +870,13 @@ async function main() {
     if (process.env.LEADS_BACKFILL) { await backfillLeads(page, process.env.LEADS_BACKFILL); return; }
     if (process.env.EXPLORE) { await explore(page, ctx); return; }
     if (process.env.BAMBI_JOB) { await runJob(page, ctx, process.env.BAMBI_JOB); return; }
+    if (process.env.NEWLEADS) { const nl = await readNewLeads(page, ctx); const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/ingest', { method: 'POST', headers: { 'content-type': 'application/json', 'x-robot': process.env.ROBOT_TOKEN }, body: JSON.stringify({ date, time, newLeads: nl }) }); log('newleads', nl.total, '->', r.status); writeDay({ ...readDay(), newleads: date }); await ctx.storageState({ path: STATE }); return; }
     try { await runQueue(page, ctx); } catch (e) { log('FAILED queue', e.message); }
     if (process.env.BAMBI_QUEUE && (process.env.QUEUE_ONLY || day.sleep || !day.awake)) return;
     if (process.env.LEARN) { await learn(page); return; }
     if (process.env.CAL_ONLY) { // weekend: refresh only the calendar range (for Friday/Saturday reminders)
       try { payload.cal = await readCalendar(page); } catch (e) { log('FAILED cal', e.message); }
       try { payload.calRange = await readCalRange(page); } catch (e) { log('FAILED calRange', e.message); }
-      if (!process.env.CAL_ONLY && (readDay().camp !== date || process.env.CAMPAIGNS)) { // once a day
-      try { payload.campaigns = await readCampaigns(page); if (payload.campaigns.length) writeDay({ ...readDay(), camp: date }); } catch (e) { log('FAILED campaigns', e.message); }
-    }
     await ctx.storageState({ path: STATE });
     } else {
     if (!day.awake && !process.env.FORCE) { // morning gate: wait for the first rep to log in
@@ -852,6 +887,9 @@ async function main() {
     for (const [k, fn] of [['activity', readActivity], ['login', readLogins], ['cal', readCalendar], ['calRange', readCalRange]]) {
       if (k === 'login' && payload.login) continue;
       try { payload[k] = await fn(page); } catch (e) { log('FAILED', k, e.message); await shot(page, k); }
+    }
+    if (readDay().camp !== date || process.env.CAMPAIGNS) { // campaigns report, once a day
+      try { payload.campaigns = await readCampaigns(page); if (payload.campaigns.length) writeDay({ ...readDay(), camp: date }); } catch (e) { log('FAILED campaigns', e.message); }
     }
     try { // add today's new leads to the activity rows (by rep name)
       const L = await readLeads(page);
