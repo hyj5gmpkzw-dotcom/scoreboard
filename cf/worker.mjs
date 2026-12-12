@@ -84,6 +84,10 @@ async function waIncoming(env, docs, body, store, approveFn) {
   }
   { // "כמה לידים חדשים?" – Haim, Ben Reuveni, Ido: ask the robot to read Bambi now
     const cfg = docs['config/main'] || {}, mgrs = [OWNER, waChat(cfg.partnerPhone), waChat(cfg.idoPhone)];
+    if (text && mgrs.includes(chat) && /נפלו\s*בין\s*הכיסאות|בלי\s*משימה\s*עתידית/.test(text)) {
+      const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'fallen', chat }); await store.put('bambi:jobs', jobs.slice(-200));
+      return waSend(env, chat, 'בודק בבמבי את "נפלו בין הכיסאות" – לידים בלי משימה עתידית ⏳ (כדקה)');
+    }
     if (text && mgrs.includes(chat) && /לידים\s*חדשים|כתר|לא\s*מטופלים|ליד(ים)?\s*פתוחים/.test(text) && !/סיכום/.test(text)) {
       const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'newleads', chat }); await store.put('bambi:jobs', jobs.slice(-200));
       return waSend(env, chat, 'בודק בבמבי כמה לידים חדשים יש עכשיו ⏳ (כחצי דקה)');
@@ -169,6 +173,12 @@ export class Store extends DurableObject {
       return { ok: true, approval: true };
     }
     j.status = r.ok ? 'done' : 'failed'; j.error = r.error || ''; j.doneAt = Date.now(); await s.put('bambi:jobs', jobs);
+    if (j.action === 'fallen') {
+      const { fallenText } = await import('./johnny.mjs');
+      if (r.ok && r.fallen) { const n0 = ilNow(); await s.put('doc:fallen/latest', { at: n0.date + 'T' + n0.time, ...r.fallen, list: (r.fallen.list || []).slice(0, 300) }); }
+      if (j.chat) { const t = r.ok ? fallenText(r.fallen) : 'לא הצלחתי לקרוא את הדוח בבמבי 🙏 ' + String(r.error || '').slice(0, 100); for (let i = 0; i < t.length; i += 3800) await waSend(this.env, j.chat, t.slice(i, i + 3800)); }
+      return { ok: true };
+    }
     if (j.action === 'newleads-fix') {
       const f = r.fixed || [], ok = f.filter(x => x.ok), bad = f.filter(x => !x.ok);
       await waSend(this.env, j.chat, r.ok ? `✅ תיקנתי ${ok.length} לידים – עכשיו על בן ראובני ובסטטוס "חדש".${bad.length ? `\n⚠️ לא הצלחתי ב-${bad.length}:\n${bad.map(x => `• ${x.name || x.cid} (${String(x.error || x.nowStatus + ' / ' + x.nowOwner).slice(0, 60)})`).join('\n')}` : ''}` : 'לא הצלחתי לבצע 🙏 ' + String(r.error || '').slice(0, 100));

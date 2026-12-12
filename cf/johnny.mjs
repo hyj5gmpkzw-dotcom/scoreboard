@@ -341,3 +341,18 @@ export function newLeadsAlert(docs) {
   if (bad.length) L.push(`⚠️ לא שיניתי ${bad.length}: ${bad.map(x => `${x.name}${x.error ? ' (' + x.error.replace(/^לא נגעתי – /, '') + ')' : ''}`).join(', ')}`);
   return L.join('\n');
 }
+
+// "נפלו בין הכיסאות": leads with no future task, by status and by the user holding them.
+export function fallenText(f) {
+  if (!f) return 'אין לי נתון.';
+  const L = [`🪑 *נפלו בין הכיסאות – ${f.noFuture} לידים בלי משימה עתידית* (מתוך ${f.total} בשאילתה)`, '', '*לפי סטטוס:*'];
+  for (const [st, c] of f.byStatus || []) L.push(`• ${st} – ${c}`);
+  L.push('', '*מי מחזיק אותם:*');
+  for (const [u, c] of f.byUser || []) {
+    const det = Object.entries((f.byUserStatus || {})[u] || {}).sort((a, b) => b[1] - a[1]).map(([st, n]) => `${n} ${st}`).join(', ');
+    L.push(`• ${u} – ${c}${det ? ` (${det})` : ''}`);
+  }
+  if (f.overdue) L.push('', `(${f.overdue} מהם עם משימה שהתאריך שלה כבר עבר – ולכן גם בלי משימה עתידית)`);
+  if (f.read && f.total && f.read < f.total) L.push(`(נקראו ${f.read} מתוך ${f.total})`);
+  return L.join('\n');
+}

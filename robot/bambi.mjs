@@ -253,6 +253,38 @@ async function fixNewLeads(ctx, list) {
   }
   return out;
 }
+
+// "נפלו בין הכיסאות": saved query in מתעניינים; leads with no future task (empty "פגישה/משימה"), by status and by holder.
+async function readFallen(page, q = 'נפלו בין הכיסאות') {
+  await page.goto(BASE + '/MBeat/POld/clients/ClientsG.php', { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(6000);
+  let clicked = false;
+  for (const fr of page.frames()) { const l = fr.getByText(q, { exact: false }).first(); if (await l.count().catch(() => 0)) { await l.click(); clicked = true; break; } }
+  if (!clicked) throw new Error('saved query not found: ' + q);
+  await page.waitForTimeout(8000);
+  const fr = () => page.frames().find(f => /bmby\.com\/clients\/ClientsG\.php/.test(f.url()));
+  const readPage = () => fr().evaluate(() => {
+    const hc = [...document.querySelectorAll('td,th')].find(c => c.innerText.trim() === 'פגישה/משימה' && /איש מכירות/.test(c.closest('tr')?.innerText || '')); if (!hc) return null;
+    const hr = hc.closest('tr'), t = hr.closest('table'), cells = [...hr.cells].map(c => c.innerText.trim());
+    const ix = re => cells.findIndex(c => re.test(c)), iN = ix(/שם המתעניין|^שם/), iSt = ix(/^סטא?טוס$/), iT = ix(/פגישה\/משימה/), iU = ix(/איש מכירות/), iSrc = ix(/מקור הגעה/), iL = ix(/קשר אחרון/);
+    const tx = (r, i) => i >= 0 ? (r.cells[i]?.innerText || '').replace(/\s+/g, ' ').trim() : '';
+    const rows = [...t.rows].slice([...t.rows].indexOf(hr) + 1).filter(r => r.cells.length === cells.length && tx(r, iN)).map(r => ({ name: tx(r, iN), status: tx(r, iSt), task: tx(r, iT), user: tx(r, iU), src: tx(r, iSrc), last: tx(r, iL) }));
+    const pages = (document.querySelector('.w-moveToPage select') || { options: [1] }).options.length;
+    const total = +((document.body.innerText.match(/(\d+)\s*רשומות נמצאו/) || [])[1] || 0);
+    return { rows, pages, total };
+  });
+  const first = await readPage(); if (!first) throw new Error('clients table not found');
+  const rows = [...first.rows];
+  for (let p = 2; p <= first.pages; p++) {
+    await fr().evaluate(n => CBRChangePage(n), p); await page.waitForTimeout(6000);
+    const r = await readPage(); if (r) rows.push(...r.rows);
+  }
+  // a lead in an active status must have a FUTURE meeting/task; empty or a date before today breaks the balance
+  const future = t => { const m = /(\d{1,2})\/(\d{1,2})\/(\d{2,4})/.exec(t || ''); if (!m) return false; const y = m[3].length === 2 ? '20' + m[3] : m[3]; return `${y}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` >= date; };
+  const none = rows.filter(r => !future(r.task)); none.forEach(r => { r.overdue = !!r.task; });
+  const count = (arr, k) => Object.entries(arr.reduce((a, r) => { const v = r[k] || 'ללא'; a[v] = (a[v] || 0) + 1; return a; }, {})).sort((a, b) => b[1] - a[1]);
+  const byUserStatus = {}; for (const r of none) { const u = r.user || 'ללא'; (byUserStatus[u] = byUserStatus[u] || {})[r.status || 'ללא'] = ((byUserStatus[u] || {})[r.status || 'ללא'] || 0) + 1; }
+  return { query: q, total: first.total || rows.length, read: rows.length, noFuture: none.length, overdue: none.filter(r => r.overdue).length, byStatus: count(none, 'status'), byUser: count(none, 'user'), byUserStatus, list: none.slice(0, 300).map(r => ({ name: r.name, status: r.status, user: r.user, last: r.last })) };
+}
 async function readLeads(page) {
   await page.goto(BASE + '/MBeat/Pages/CallCenter/RepresentativesActivityReport/', { waitUntil: 'domcontentloaded' });
   const grid = async () => page.evaluate(() => { const g = window.jQuery && jQuery(".k-grid[bound-id='AgentActRep']").data('kendoGrid'); return g ? g.dataSource.data().toJSON() : null; }).catch(() => null);
@@ -669,6 +701,11 @@ async function runQueue(page, ctx) {
   for (const j of q.jobs || []) {
     const owner = bambiId(j.repName), m = j.meeting || {};
     let res;
+    if (j.action === 'fallen') {
+      try { res = { ok: true, fallen: await readFallen(page) }; } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message));
+      log('fallen', j.id, res.ok ? res.fallen.noFuture + '/' + res.fallen.read : res.error); continue;
+    }
     if (j.action === 'newleads-fix') {
       try { res = { ok: true, fixed: await fixNewLeads(ctx, j.list || []) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message));
@@ -790,6 +827,13 @@ async function runJob(page, ctx, file) {
       let clicked = false; for (const fr of page.frames()) { const l = fr.getByText(job.q, { exact: false }).first(); if (await l.count().catch(() => 0)) { await l.click().catch(e => log('click', e.message)); clicked = true; break; } }
       res.clicked = clicked; await page.waitForTimeout(8000); await dump('2'); res.pages = ctx.pages().map(p => p.url()); res.net = net; res.ok = true; save(); return res; }
     if (job.action === 'newleads-test') { res.nl = await readNewLeads(page, ctx); res.ok = true; save(); return res; }
+    if (job.action === 'probe-clients') { const dir2 = path.join(path.dirname(STATE), 'explore');
+      await page.goto(BASE + '/MBeat/POld/clients/ClientsG.php', { waitUntil: 'domcontentloaded' }); await page.waitForTimeout(6000);
+      const dump = async (t) => { for (const [i, pp] of ctx.pages().entries()) { await pp.screenshot({ path: path.join(dir2, `c-${t}-p${i}.png`), fullPage: true }).catch(() => {}); for (const [j2, fr] of pp.frames().entries()) fs.writeFileSync(path.join(dir2, `c-${t}-p${i}-f${j2}.html`), `<!-- ${fr.url()} -->\n` + await fr.content().catch(() => '')); } };
+      await dump('1'); res.clicked = false;
+      for (const fr of page.frames()) { const l = fr.getByText(job.q, { exact: false }).first(); if (await l.count().catch(() => 0)) { await l.click().catch(e => log('click', e.message)); res.clicked = true; break; } }
+      await page.waitForTimeout(9000); await dump('2'); res.pages = ctx.pages().map(p => p.url()); res.frames = page.frames().map(f => f.url()); res.ok = true; save(); return res; }
+    if (job.action === 'fallen-test') { res.f = await readFallen(page); res.ok = true; save(); return res; }
     if (job.action === 'docs-list') { const hit = (await searchClient(page, job.phone))[0]; const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${hit.ID}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2500); res.text = await p.evaluate(() => document.body.innerText); await p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await p.close(); res.ok = true; save(); return res; }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
       res.list = [];
