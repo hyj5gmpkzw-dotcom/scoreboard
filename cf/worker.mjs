@@ -69,6 +69,10 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (await docsFlow({ docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
   if (chat !== OWNER && await assist({ env, docs, store, send: (to, t, q) => waSend(env, to, t, q), body, owner: OWNER })) return;
+  if (chat !== OWNER && text && env.ANTHROPIC_API_KEY && chat === waChat((docs['config/main'] || {}).partnerPhone)) { // Ben Reuveni may ask about the numbers
+    const u = await understand(env, text, { today: ilNow().date, role: 'שותף', name: 'בן ראובני' });
+    if (u?.intent === 'question') { const { dataSnapshot } = await import('./johnny.mjs'); const a = await answer(env, text, dataSnapshot(docs, ilNow().date)); if (a) return waSend(env, chat, a); }
+  }
   if (chat !== OWNER) { // not Haim and not a coordinator: no action, just let Haim know
     if (!chat.endsWith('@g.us') && text) await waSend(env, OWNER, `📩 הודעה לג׳וני מ־${body.senderData?.senderName || ''} (${chat.replace('@c.us', '')}):\n${text.slice(0, 500)}\n\nלא ביצעתי כלום – אני מקבל הוראות רק ממך.`);
     return;
