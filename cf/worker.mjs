@@ -44,6 +44,8 @@ const hm = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1]
 const OWNER = '972528284022@c.us';
 const ilNow = () => { const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()); const g = t => f.find(x => x.type === t).value; return { date: `${g('year')}-${g('month')}-${g('day')}`, time: `${g('hour').replace('24', '00')}:${g('minute')}` }; };
 const val = (e, f) => e?.[f]?.v == null ? null : Number(e[f].v);
+// View-only team leads (default: Yamit): get disconnect alerts and may ask for calendar / stats, never send.
+const viewers = docs => { const names = (docs['config/main'] || {}).viewerNames || ['ימית']; return Object.entries(docs).filter(([k, x]) => k.startsWith('reps/') && x.phone && x.active !== false && names.includes(String(x.name || '').split(' ')[0])).map(([k, x]) => ({ id: k.slice(5), name: x.name, phone: x.phone, chat: waChat(x.phone) })); };
 function boardText(docs, date, time) {
   const day = docs['days/' + date]; if (!day) return `אין עדיין נתונים להיום (${date}).`;
   const cfg = docs['config/main'] || {}, off = +(cfg.paceOff || 10), now = hm(time);
@@ -75,6 +77,22 @@ async function waIncoming(env, docs, body, store, approveFn) {
       const cfg = docs['config/main'] || {};
       for (const ph of new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone].filter(Boolean))) await waSend(env, ph, `📩 ${ask.name} ענה למה הפסיק לעבוד (במבי כבוי מ־${ask.since}):\n"${text.slice(0, 500)}"`);
       return waSend(env, chat, 'תודה, העברתי למנהלים 👍');
+    }
+  }
+  { // Yamit (view only): calendar of everyone, board, disconnected, daily/weekly/monthly stats
+    const v = viewers(docs).find(x => x.chat === chat);
+    const VIEW = /יומן|לוח|מנותק|סיכום|ממוצע|סטטיסטיק|נתונים|מי מוביל|תחזית|כמה (פגישות|תיאומים|הגעות|משימות|לידים)|ביצועים|דירוג/;
+    if (v && text && VIEW.test(text) && !/להזיז|לבטל|ביטל|תיאמתי|קבעתי|מעלה|כתובת/.test(text)) {
+      if (/תשלח|שלח ל/.test(text)) return waSend(env, chat, 'יש לך הרשאת צפייה בלבד 🙂 שליחה למתאמים – רק דרך חיים.');
+      const { date, time } = ilNow(), q = text.replace(/[?!.]/g, '');
+      let a = null;
+      if (/סיכום|יומן/.test(q)) { const r = johnny(docs, text, null); a = r?.reply || null; }
+      if (!a && /מנותק/.test(q)) { const b = boardText(docs, date, time).split('\n').filter(l => l.includes('מנותק')); a = b.length ? '🔴 מנותקים עכשיו:\n' + b.join('\n') : 'אף אחד לא מנותק כרגע 👍'; }
+      if (!a && /^\s*(לוח|מצב|מי מוביל)/.test(q)) a = boardText(docs, date, time);
+      if (!a && env.ANTHROPIC_API_KEY) { const { dataSnapshot } = await import('./johnny.mjs'); a = await answer(env, text, dataSnapshot(docs, date)); }
+      if (!a) a = boardText(docs, date, time);
+      for (let i = 0; i < a.length; i += 3800) await waSend(env, chat, a.slice(i, i + 3800));
+      return;
     }
   }
   if (chat !== OWNER && await assist({ env, docs, store, send: (to, t, q) => waSend(env, to, t, q), body, owner: OWNER })) return;
@@ -326,7 +344,7 @@ export class Store extends DurableObject {
         await waSend(env, rep.phone, `היי ${first}, ראיתי שהבמבי שלך כבוי מ־${lg.last} (כבר ${now - last} דקות) ו${fem ? 'את' : 'אתה'} גם לא ${fem ? 'מחוברת' : 'מחובר'} לטוצ'אט.\nלמה ${fem ? 'הפסקת' : 'הפסקת'} את העבודה? ${fem ? 'כתבי' : 'כתוב'} לי בקצרה 🙏\nואם זו טעות – ${fem ? 'התחברי' : 'התחבר'} מחדש לבמבי.`);
         await this.ctx.storage.put('offask:' + waChat(rep.phone), { id, name: rep.name, since: lg.last, at: Date.now() });
       }
-      for (const ph of new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone].filter(Boolean))) await waSend(env, ph, `⚠️ ${rep.name || 'מתאם'} הפסיק${fem ? 'ה' : ''} לעבוד: הבמבי כבוי מ־${lg.last} (כבר ${now - last} דק׳) וגם לא פעיל${fem ? 'ה' : ''} בטוצ'אט.\nשאלתי ${fem ? 'אותה' : 'אותו'} למה – אעביר לכם את התשובה.`);
+      for (const ph of new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone, ...viewers(docs).filter(v => v.id !== id).map(v => v.phone)].filter(Boolean))) await waSend(env, ph, `⚠️ ${rep.name || 'מתאם'} הפסיק${fem ? 'ה' : ''} לעבוד: הבמבי כבוי מ־${lg.last} (כבר ${now - last} דק׳) וגם לא פעיל${fem ? 'ה' : ''} בטוצ'אט.\nשאלתי ${fem ? 'אותה' : 'אותו'} למה – אעביר לכם את התשובה.`);
     }
     return changed;
   }
