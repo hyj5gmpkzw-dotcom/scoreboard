@@ -16,6 +16,12 @@ export const JOBS = [
   { id: 'sunday-group', days: [6], at: '19:00', run: (docs, d) => { const g = (docs['config/main'] || {}).waGroup; return g ? [{ to: g, text: groupCalText(docs, addD(d, 1)) + '\n\nשבוע מצוין לכולם! לוודא הגעות למחר ולעדכן בבקשה 🙏' }] : []; } },
 ];
 
+// One-time changes by date: job id -> new time, or null to skip that day.
+const ONE_OFF = {
+  '2026-12-12': { 'sunday-reps-sat': '18:00', 'sunday-group': null, // Haim: 18:00 this Saturday, coordinators only (Ido already sent the group)
+    'report:sunday-reps-sat': 'תזכרתי שוב את כל המתאמים באופן אישי לוודא הגעה לפגישות של מחר (לקבוצה לא שלחתי – עידו כבר שלח).' },
+};
+
 // store: DO storage; send(to, text) -> {ok}. Returns a log.
 export async function runSchedule(docs, store, send) {
   const { date, time } = ilNow(), now = hm(time), log = [];
@@ -34,7 +40,9 @@ export async function runSchedule(docs, store, send) {
     log.push('onetime manager report sent');
   }
   for (const j of JOBS) {
-    const t = hm(j.at);
+    const ov = ONE_OFF[date] && j.id in ONE_OFF[date] ? ONE_OFF[date][j.id] : undefined;
+    if (ov === null) continue; // skipped this date
+    const t = hm(ov || j.at);
     if (!j.days.includes(dow(date)) || now < t || now > t + 50) continue;
     const key = `sched:${j.id}:${date}`;
     if (await store.get(key)) continue;
@@ -43,7 +51,7 @@ export async function runSchedule(docs, store, send) {
     for (const m of j.run(docs, date)) { if (!m.to) { bad.push(m.name || '?'); continue; } const r = await send(m.to, m.text); r.ok ? ok++ : bad.push(m.name || m.to); }
     log.push(`${j.id}: ${ok} sent${bad.length ? ', failed: ' + bad.join(', ') : ''}`);
     await store.put(key, { at: time, ok, bad });
-    if (j.report) await reportToManagers(docs, send, j.hello, j.report(docs, date) + (bad.length ? `\n\n⚠️ לא נשלח ל: ${bad.join(', ')}` : ''));
+    if (j.report) await reportToManagers(docs, send, j.hello, (ONE_OFF[date]?.['report:' + j.id] || j.report(docs, date)) + (bad.length ? `\n\n⚠️ לא נשלח ל: ${bad.join(', ')}` : ''));
   }
   return log;
 }
