@@ -190,7 +190,12 @@ export function handle(docs, text, pending) {
     return { reply: `אשלח ${what} ל־${ok.length} מתאמים: ${ok.map(x => first(x.name)).join(', ')}${miss.length ? `\n(חסר טלפון: ${miss.map(x => x.name).join(', ')})` : ''}\n\nלדוגמה – ההודעה ל${first(ok[0].name)}:\n\n${ok[0].text}\n\nלשלוח? תענה *כן* או *לא*`, pending: ok };
   };
   if (/וודא|לוודא|אישור הגעה|לאשר הגעה/.test(q) && /שלח|תשלח/.test(q)) return preview(confirmMsgs(docs, d || addD(today, 1)), `בקשה לוודא הגעה ל${heDay(d || addD(today, 1))}`);
-  if (/סיכום\s*שבוע/.test(q)) return /שלח|תשלח/.test(q) ? preview(weeklyMsgs(docs, today), 'סיכום שבועי') : { reply: weeklyMsgs(docs, today).map(x => x.text).join('\n\n———\n\n') || 'אין נתונים לשבוע הזה.' };
+  if (/סיכום.*שבוע|שבועי/.test(q)) {
+    // "last week" on a workday = the week before; on Friday/Saturday the week that just ended
+    let wd = today; const dw = new Date(today + 'T12:00:00Z').getUTCDay();
+    if (/שעבר|קודם/.test(q) && dw <= 4) { wd = new Date(Date.parse(today + 'T12:00:00Z') - (dw + 3) * 864e5).toISOString().slice(0, 10); }
+    return /שלח|תשלח/.test(q) ? preview(weeklyMsgs(docs, wd), 'סיכום שבועי') : { reply: weeklyMsgs(docs, wd).map(x => x.text).join('\n\n———\n\n') || 'אין נתונים לשבוע הזה.' };
+  }
   if (/סיכום/.test(q)) { const dd = d || today; return /שלח|תשלח/.test(q) ? preview(dailyMsgs(docs, dd), `סיכום יום (${heDay(dd)})`) : { reply: dailyMsgs(docs, dd).map(x => x.text).join('\n\n———\n\n') || 'אין נתונים ליום הזה.' }; }
   if (/יומן|פגיש/.test(q)) return { reply: calText(docs, d || today) };
   return null; // let the caller handle board / disconnected / help
