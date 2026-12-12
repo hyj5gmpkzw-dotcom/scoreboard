@@ -240,6 +240,7 @@ async function fixNewLeads(ctx, list) {
   for (const x of list) {
     try {
       let c = await clientPage(ctx, x.cid);
+      if (/מרגל|חוזה/.test(c.statusText) || c.status === '5879' || c.status === '5894') { out.push({ ...x, ok: false, error: 'לא נגעתי – ' + c.statusText }); await c.p.close(); continue; } // hard rule
       const newId = await c.f.evaluate(() => { const s = document.querySelector('select[name="SLStatus"]'); const o = s && [...s.options].find(o => o.text.trim() === 'חדש'); return o ? o.value : ''; });
       if (!newId) throw new Error('status "חדש" not found');
       if (!c.owners.some(o => o.id === '66295')) { await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [x.cid, '66295']); await c.p.waitForTimeout(3500); }
