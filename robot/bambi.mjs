@@ -307,7 +307,8 @@ async function renewLead(ctx, cid, shotDir) {
   r.crown = crown.text; r.last = last ? last.text : '';
   // 1) crown task -> active
   let t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + crown.id);
-  await t.check('input[name=CRM_Status][value=new]'); await t.waitForTimeout(1500);
+  if (await t.locator('select[name=CRM_LeadStatus]:visible').count()) await t.selectOption('select[name=CRM_LeadStatus]', 'New'); else await t.check('input[name=CRM_Status][value=new]');
+  await t.waitForTimeout(1500);
   await pressOK(t, path.join(shotDir, `renew-${cid}-crown`)); r.steps.push('crown active');
   // 2) delete the newest task (the closer's handoff), only when it is above the crown row
   if (last) {
@@ -884,6 +885,10 @@ async function runJob(page, ctx, file) {
       for (const cid of job.spy || []) { const c = await setLeadStatus(ctx, cid, '5879'); res.spy.push({ cid, status: c.statusText }); }
       for (const cid of job.cids || []) { try { res.renew.push(await renewLead(ctx, cid, dir2)); } catch (e) { res.renew.push({ cid, ok: false, error: e.message }); } }
       const nl = await readNewLeads(page, ctx); res.inNewLeads = (job.cids || []).map(c => [c, (nl.cids || []).includes(c)]); res.newLeadsTotal = nl.total;
+      res.ok = true; save(); return res; }
+    if (job.action === 'probe-crown') { const dir2 = path.join(path.dirname(STATE), 'explore'); const c = await clientPage(ctx, job.cid);
+      const rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].map(tr => ({ id: tr.id.replace('trTask_', ''), text: tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 120), crown: !!tr.querySelector('img[src*="man2b"]'), html: tr.innerHTML.slice(0, 1500) }))); await c.p.close(); res.rows = rows;
+      const cr = rows.find(x => x.crown); if (cr) { const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + cr.id); await t.screenshot({ path: path.join(dir2, 'crown.png'), fullPage: true }); fs.writeFileSync(path.join(dir2, 'crown.html'), await t.content()); res.crownUrl = t.url(); await t.close(); }
       res.ok = true; save(); return res; }
     if (job.action === 'docs-list') { const hit = (await searchClient(page, job.phone))[0]; const p = await ctx.newPage(); await p.goto(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${hit.ID}&TypeID=1`, { waitUntil: 'domcontentloaded' }); await p.waitForTimeout(2500); res.text = await p.evaluate(() => document.body.innerText); await p.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await p.close(); res.ok = true; save(); return res; }
     if (job.action === 'practice') { // read-only: look at a few clients by name and say what Johnny would do
