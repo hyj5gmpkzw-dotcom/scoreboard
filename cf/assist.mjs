@@ -82,6 +82,10 @@ export async function assist({ env, docs, store, send, body, owner }) {
 
   if (/^(בטל|ביטול|עזוב|תעזוב)$/.test(text.trim())) { await store.delete(ck); await say('ביטלתי, לא נעשה כלום. 👍'); return true; }
 
+  // coordinator reports that tomorrow's meetings were confirmed – nothing to do, just cheer
+  const CONF = /(אישר|אישרו|אישרה|מאושר|מאושרת|מאושרים|מאושרות|וידאתי|אימתתי|הגעה מאושרת|כולם מגיעים|מגיעים מחר)/;
+  if (!c && CONF.test(text) && !/להזיז|לבטל|ביטל|לא מגיע|לא יגיע|לשנות/.test(text)) { await store.put('assist:conf:' + chat, Date.now()); await say('מעולה 👌🏆\nכנראה שהעסקה מתקרבת'); return true; }
+  if (!c && /^\s*(לשניהם|לכולם|כולם|שניהם|גם|כן)\s*[.!]?\s*$/.test(text) && Date.now() - ((await store.get('assist:conf:' + chat)) || 0) < 30 * 60e3) { await say('מעולה 👌🏆'); return true; }
   if ((!c || c.step === 'details') && !n && env?.ANTHROPIC_API_KEY) {
     const u = await understand(env, text, { today, role: 'מתאם פגישות', name: rep.name });
     if (u && !u.error) {
@@ -235,6 +239,7 @@ async function brainRoute({ u, docs, store, say, rep, G, today, ck, save, chat, 
     await say(`בשמחה 👍 ${G('שלח', 'שלחי')} לי עכשיו את ${(u.docs || []).length ? u.docs.map(k => k === 'id' ? 'תעודת הזהות' : 'הסכם הסודיות').join(' ואת ') : 'המסמכים'}${u.phone || u.phone_tail ? '' : `, ואת מספר הטלפון של הלקוח`}.`);
     return true;
   }
+  if (u.intent === 'confirmed') { await store.put('assist:conf:' + chat, Date.now()); await say('מעולה 👌🏆\nכנראה שהעסקה מתקרבת'); return true; }
   if (!['move_time', 'move_day', 'cancel'].includes(u.intent)) {
     if (u.reply && (u.intent === 'greeting' || u.intent === 'other')) { await say(u.reply + `\nאני יכול לעזור לך להזיז / לבטל פגישה שלך, לפתוח פגישה שתיאמת בטוצ'אט, או להעלות מסמכים ללקוח.`); return true; }
     return false;
