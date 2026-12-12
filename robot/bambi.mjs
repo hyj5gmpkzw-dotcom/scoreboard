@@ -223,14 +223,34 @@ async function readNewLeads(page, ctx) {
     const total = +((document.body.innerText.match(/(\d+)\s*רשומות נמצאו/) || [])[1] || 0);
     const hc = [...document.querySelectorAll('td,th')].find(c => c.innerText.trim() === 'מקור הגעה' && /תאריך כניסה/.test(c.closest('tr')?.innerText || '') && /שם פרטי/.test(c.closest('tr')?.innerText || '')); if (!hc) return { total, rows: [] };
     const hr = hc.closest('tr'), t = hr.closest('table'), cells = [...hr.cells].map(c => c.innerText.trim());
-    const iS = cells.findIndex(c => /מקור הגעה/.test(c)), iU = cells.findIndex(c => /ניצג מטפל|נציג מטפל/.test(c)), iD = cells.findIndex(c => /תאריך כניסה/.test(c));
-    const rows = [...t.rows].slice([...t.rows].indexOf(hr) + 1).filter(r => r.cells.length === cells.length).map(r => ({ src: r.cells[iS]?.innerText.trim(), user: iU >= 0 ? r.cells[iU]?.innerText.trim() : '', date: iD >= 0 ? r.cells[iD]?.innerText.trim() : '' }));
+    const iS = cells.findIndex(c => /מקור הגעה/.test(c)), iU = cells.findIndex(c => /ניצג מטפל|נציג מטפל/.test(c)), iD = cells.findIndex(c => /תאריך כניסה/.test(c)), iSt = cells.findIndex(c => /^סטא?טוס$/.test(c)), iF = cells.findIndex(c => /שם פרטי/.test(c)), iL = cells.findIndex(c => /שם משפחה/.test(c));
+    const tx = (r, i) => i >= 0 ? (r.cells[i]?.innerText || '').replace(/\s+/g, ' ').trim() : '';
+    const rows = [...t.rows].slice([...t.rows].indexOf(hr) + 1).filter(r => r.cells.length === cells.length).map(r => ({ cid: r.querySelector('input[name="ChClientID[]"]')?.value || '', name: (tx(r, iF) + ' ' + tx(r, iL)).trim(), status: tx(r, iSt), src: tx(r, iS), user: tx(r, iU), date: tx(r, iD) }));
     return { total, rows };
   });
   await p.close().catch(() => {});
   const by = {}, byUser = {};
   for (const x of r.rows) { const s = (x.src || 'ללא מקור').split(',')[0].replace(/\s+/g, ' ').trim() || 'ללא מקור'; by[s] = (by[s] || 0) + 1; const u = (x.user || '').replace(/\s+/g, ' ').trim(); if (u) byUser[u] = (byUser[u] || 0) + 1; }
-  return { total: r.total || r.rows.length, listed: r.rows.length, bySource: Object.entries(by).sort((a, b) => b[1] - a[1]), byUser: Object.entries(byUser).sort((a, b) => b[1] - a[1]) };
+  return { total: r.total || r.rows.length, listed: r.rows.length, off: r.rows.filter(x => x.cid && (x.status !== 'חדש' || !/בן ראובני/.test(x.user))).map(x => ({ cid: x.cid, name: x.name, status: x.status, user: x.user })), bySource: Object.entries(by).sort((a, b) => b[1] - a[1]), byUser: Object.entries(byUser).sort((a, b) => b[1] - a[1]) };
+}
+
+// Haim's request only: put every "born new" lead (open crown) on Ben Reuveni with status "חדש".
+async function fixNewLeads(ctx, list) {
+  const out = [];
+  for (const x of list) {
+    try {
+      let c = await clientPage(ctx, x.cid);
+      const newId = await c.f.evaluate(() => { const s = document.querySelector('select[name="SLStatus"]'); const o = s && [...s.options].find(o => o.text.trim() === 'חדש'); return o ? o.value : ''; });
+      if (!newId) throw new Error('status "חדש" not found');
+      if (!c.owners.some(o => o.id === '66295')) { await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [x.cid, '66295']); await c.p.waitForTimeout(3500); }
+      await c.p.close();
+      c = await setLeadStatus(ctx, x.cid, newId);
+      const ok = c.status === newId && c.owners.some(o => o.id === '66295');
+      out.push({ ...x, ok, nowStatus: c.statusText, nowOwner: c.owners.map(o => clean(o.name)).join(', ') });
+      await new Promise(r => setTimeout(r, 2500));
+    } catch (e) { out.push({ ...x, ok: false, error: e.message }); }
+  }
+  return out;
 }
 async function readLeads(page) {
   await page.goto(BASE + '/MBeat/Pages/CallCenter/RepresentativesActivityReport/', { waitUntil: 'domcontentloaded' });
@@ -648,6 +668,11 @@ async function runQueue(page, ctx) {
   for (const j of q.jobs || []) {
     const owner = bambiId(j.repName), m = j.meeting || {};
     let res;
+    if (j.action === 'newleads-fix') {
+      try { res = { ok: true, fixed: await fixNewLeads(ctx, j.list || []) }; } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message));
+      log('newleads-fix', j.id, JSON.stringify((res.fixed || []).map(x => x.ok))); continue;
+    }
     if (j.action === 'newleads') {
       try { res = { ok: true, newLeads: await readNewLeads(page, ctx) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message));

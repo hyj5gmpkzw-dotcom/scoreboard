@@ -69,6 +69,19 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (await docsFlow({ docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
   if (chat !== OWNER && await assist({ env, docs, store, send: (to, t, q) => waSend(env, to, t, q), body, owner: OWNER })) return;
+  if (chat === OWNER && text) { // Haim only: fix new leads -> Ben Reuveni + status "חדש"
+    const fx = await store.get('nlfix:' + chat);
+    if (fx && Date.now() - fx.at < 60 * 60e3 && /^\s*(1|2|כן|לא)\s*$/.test(text)) {
+      await store.delete('nlfix:' + chat);
+      if (/^\s*(2|לא)\s*$/.test(text)) return waSend(env, chat, '👍 לא שיניתי כלום.');
+      const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'newleads-fix', chat, list: fx.list }); await store.put('bambi:jobs', jobs.slice(-200));
+      return waSend(env, chat, `מתקן ${fx.list.length} לידים בבמבי ⏳ אעדכן כשאסיים.`);
+    }
+    if (/(תתקן|תסדר|תעביר|לתקן|לסדר).*(לידים|ליד)\s*(ה)?חדשים|(לידים|ליד)\s*(ה)?חדשים.*(לבן|על בן|בן ראובני)/.test(text)) {
+      const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'newleads', fix: true, chat }); await store.put('bambi:jobs', jobs.slice(-200));
+      return waSend(env, chat, 'בודק בבמבי אילו לידים חדשים לא על בן ראובני / לא בסטטוס "חדש" ⏳');
+    }
+  }
   { // "כמה לידים חדשים?" – Haim, Ben Reuveni, Ido: ask the robot to read Bambi now
     const cfg = docs['config/main'] || {}, mgrs = [OWNER, waChat(cfg.partnerPhone), waChat(cfg.idoPhone)];
     if (text && mgrs.includes(chat) && /לידים\s*חדשים|כתר|לא\s*מטופלים|ליד(ים)?\s*פתוחים/.test(text) && !/סיכום/.test(text)) {
@@ -156,10 +169,22 @@ export class Store extends DurableObject {
       return { ok: true, approval: true };
     }
     j.status = r.ok ? 'done' : 'failed'; j.error = r.error || ''; j.doneAt = Date.now(); await s.put('bambi:jobs', jobs);
+    if (j.action === 'newleads-fix') {
+      const f = r.fixed || [], ok = f.filter(x => x.ok), bad = f.filter(x => !x.ok);
+      await waSend(this.env, j.chat, r.ok ? `✅ תיקנתי ${ok.length} לידים – עכשיו על בן ראובני ובסטטוס "חדש".${bad.length ? `\n⚠️ לא הצלחתי ב-${bad.length}:\n${bad.map(x => `• ${x.name || x.cid} (${String(x.error || x.nowStatus + ' / ' + x.nowOwner).slice(0, 60)})`).join('\n')}` : ''}` : 'לא הצלחתי לבצע 🙏 ' + String(r.error || '').slice(0, 100));
+      return { ok: true };
+    }
     if (j.action === 'newleads') {
-      if (r.ok && r.newLeads) { const n0 = ilNow(), nl = { at: n0.date + 'T' + n0.time, total: +r.newLeads.total || 0, listed: +r.newLeads.listed || 0, bySource: (r.newLeads.bySource || []).slice(0, 40), byUser: (r.newLeads.byUser || []).slice(0, 40) }; await s.put('doc:newleads/latest', nl); }
+      if (r.ok && r.newLeads) { const n0 = ilNow(), nl = { at: n0.date + 'T' + n0.time, total: +r.newLeads.total || 0, listed: +r.newLeads.listed || 0, bySource: (r.newLeads.bySource || []).slice(0, 40), byUser: (r.newLeads.byUser || []).slice(0, 40), off: (r.newLeads.off || []).slice(0, 100) }; await s.put('doc:newleads/latest', nl); }
       const { newLeadsText } = await import('./johnny.mjs');
-      if (j.chat) await waSend(this.env, j.chat, r.ok ? newLeadsText(await this.all(), ilNow().date) : 'לא הצלחתי לקרוא את הדוח בבמבי כרגע 🙏 ' + String(r.error || '').slice(0, 100));
+      if (j.fix && r.ok) { // Haim asked to fix: show what will change and wait for 1/2
+        const off = (r.newLeads?.off || []).slice(0, 100);
+        if (!off.length) { await waSend(this.env, j.chat, '✅ כל הלידים החדשים כבר על בן ראובני ובסטטוס "חדש". אין מה לתקן.'); return { ok: true }; }
+        await s.put('nlfix:' + j.chat, { at: Date.now(), list: off });
+        await waSend(this.env, j.chat, `מצאתי ${off.length} לידים חדשים שלא על בן ראובני או לא בסטטוס "חדש":\n${off.slice(0, 25).map((x, i) => `${i + 1}. ${x.name || x.cid} – ${x.status || '?'} – ${x.user || '?'}`).join('\n')}${off.length > 25 ? `\nועוד ${off.length - 25}...` : ''}\n\nלהעביר את כולם לבן ראובני ולשנות לסטטוס "חדש"? תענה רק במספר:\n1. כן\n2. לא`);
+        return { ok: true };
+      }
+      if (j.chat) await waSend(this.env, j.chat, r.ok ? newLeadsText(await this.all(), ilNow().date, j.chat === OWNER) : 'לא הצלחתי לקרוא את הדוח בבמבי כרגע 🙏 ' + String(r.error || '').slice(0, 100));
       return { ok: true };
     }
     if (j.action === 'docs') await docsResult(await this.all(), j, (to, t) => waSend(this.env, to, t)); else
