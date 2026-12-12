@@ -101,6 +101,25 @@ export async function assist({ env, docs, store, send, body, owner }) {
 
   if (/^(בטל|ביטול|עזוב|תעזוב)$/.test(text.trim())) { await store.delete(ck); await say('ביטלתי, לא נעשה כלום. 👍'); return true; }
 
+  // "the meeting will be at the client's home" -> status "נקבעה פגישה בבית הלקוח" + address in the meeting
+  if (c?.step === 'home_addr') {
+    if (text.trim().length < 4) { await say(`${G('שלח', 'שלחי')} כתובת מלאה: רחוב, מספר ועיר 🙏`); return true; }
+    const job = { id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), rep: rep.id, repName: rep.name, chat, action: 'home', meeting: c.meeting, address: text.trim().slice(0, 200), what: `פגישה בבית הלקוח – ${text.trim().slice(0, 120)}` };
+    const jobs = (await store.get('bambi:jobs')) || []; jobs.push(job); await store.put('bambi:jobs', jobs.slice(-200));
+    await store.delete(ck);
+    await say(`קיבלתי ✅ מעדכן בבמבי: סטטוס "נקבעה פגישה בבית הלקוח" והכתובת בתוך הפגישה. אעדכן ${G('אותך', 'אותך')} תוך כמה דקות.`);
+    return true;
+  }
+  if (!c && /בבית\s*(של\s*)?ה?לקוח|אצל\s*הלקוח\s*בבית|פגישת?\s*בית|בבית\s*שלו|בבית\s*שלה/.test(text)) {
+    const jobs = (await store.get('bambi:jobs')) || [];
+    const last = jobs.slice().reverse().find(x => x.chat === chat && x.status === 'done' && ['assign', 'day', 'time'].includes(x.action) && Date.now() - Date.parse(x.at) < 48 * 3600e3);
+    let m = last ? { client: last.client || last.meeting?.client || '', ph5: (last.phone || '').slice(-5), phone: last.phone || '', date: last.newDate || last.meeting?.date, time: last.newTime || last.meeting?.time } : null;
+    if (!m) { const f = findMeetings(docs, rep.id, text, today); if (f.mine.length === 1) m = f.mine[0]; }
+    if (!m) { await say(`לאיזו פגישה? ${G('שלח', 'שלחי')} שם לקוח + טלפון + יום ושעה, ואז אבקש את הכתובת 🙏`); return true; }
+    await save({ step: 'home_addr', meeting: m });
+    await say(`הבנתי – הפגישה עם ${m.client || m.phone} ב${heDay(m.date)} בשעה ${m.time} תהיה בבית הלקוח 🏠\nמה הכתובת של הלקוח? (רחוב, מספר ועיר)`);
+    return true;
+  }
   // "תתקן את השעה ל-15:00" right after a request: update the job if it was not executed yet
   if (!c && /(תתקן|תשנה|טעות|לא נכון|תעדכן)/.test(text)) {
     const jobs = (await store.get('bambi:jobs')) || [], j = jobs.slice().reverse().find(x => x.chat === chat && ['pending', 'approval'].includes(x.status) && Date.now() - Date.parse(x.at) < 60 * 60e3 && x.newTime);
@@ -204,6 +223,12 @@ export async function jobResult(docs, j, send) {
   const cfg = docs['config/main'] || {}, rep = docs['reps/' + j.rep] || { name: j.repName }, G = g(rep);
   const mgrs = [['חיים', cfg.mgrPhone], ['עידו', cfg.idoPhone], ['בן', cfg.partnerPhone]].filter(x => x[1]);
   const line = meetLine(j.meeting);
+  if (j.action === 'home') {
+    const cl = `${j.meeting?.client || ''} ${j.meeting?.phone || ''}`.trim();
+    if (j.status === 'done') { if (j.chat) await send(j.chat, `עודכן בבמבי ✅\n🏠 פגישה בבית הלקוח – ${heDay(j.meeting.date)} בשעה ${j.meeting.time}\n📍 ${j.address}\nסטטוס: נקבעה פגישה בבית הלקוח`); for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n🏠 לבקשת ${j.repName}: הפגישה עם ${cl} (${heDay(j.meeting.date)} ${j.meeting.time}) תהיה בבית הלקוח – ${j.address}. עדכנתי סטטוס וכתובת בבמבי.`); }
+    else { if (j.chat) await send(j.chat, 'לא הצלחתי לעדכן את זה בבמבי 🙏 העברתי לעידו.'); for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n⚠️ ${j.repName}: פגישה בבית הלקוח (${cl}, ${j.address}) – לא הצלחתי לעדכן בבמבי, צריך ידנית.`); }
+    return;
+  }
   if (j.action === 'assign') {
     if (j.contract) mgrs.splice(0, mgrs.length, ...mgrs.filter(m => m[0] === 'חיים'));
     const when = `${fmtD(j.newDate)} בשעה ${j.newTime}`, cl = `${j.client || ''} ${j.phone}`.trim();

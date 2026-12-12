@@ -742,6 +742,22 @@ async function docsJob(page, ctx, j) {
   else fs.rmSync(dir, { recursive: true, force: true });
   return res;
 }
+
+// Meeting at the client's home: address into the meeting (location + description) and lead status "נקבעה פגישה בבית הלקוח"
+async function homeJob(page, ctx, j, owner) {
+  const m = j.meeting || {};
+  let cid = '', clientName = m.client || '';
+  if (m.phone || m.ph5) { const h = await searchClient(page, m.phone || m.ph5).catch(() => []); if (h[0]) { cid = h[0].ID; clientName = clientName && !/^טלפון/.test(clientName) ? clientName : clean(h[0].Name); } }
+  const f = await findMeeting(page, { client: clientName, date: m.date, time: m.time, owner });
+  if (f.hit.length !== 1) return { ok: false, error: `found ${f.hit.length} meetings` };
+  const mt = f.hit[0]; cid = cid || mt.clientId;
+  const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + mt.taskId);
+  await t.fill('[name=CRM_Location]', j.address).catch(() => {});
+  await addNote(t, `🏠 פגישה בבית הלקוח – כתובת: ${j.address} (ג׳וני לבקשת ${clean(j.repName).split(' ')[0]} ${date} ${time})`);
+  await pressOK(t, path.join(path.dirname(STATE), 'jobs-out', `home-${j.id}`));
+  const c = await setLeadStatus(ctx, cid, '6459');
+  return { ok: c.status === '6459', client: clientName, status: c.statusText };
+}
 async function runQueue(page, ctx) {
   const site = process.env.SITE_URL.replace(/\/$/, ''), H = { 'x-robot': process.env.ROBOT_TOKEN, 'content-type': 'application/json' };
   const q = await (await fetch(site + '/api/bambi-jobs', { headers: H })).json().catch(() => ({ jobs: [] }));
@@ -788,6 +804,11 @@ async function runQueue(page, ctx) {
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id, ok: !!res.ok }) }).catch(e => log('job report failed', e.message));
       log('docs job', j.id, JSON.stringify({ ok: res.ok, err: res.error, found: res.found }));
       continue;
+    }
+    if (owner && j.action === 'home') {
+      try { res = await homeJob(page, ctx, j, owner); } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id, ok: !!res.ok }) }).catch(e => log('job report failed', e.message));
+      log('home job', j.id, res.ok ? 'ok' : res.error); continue;
     }
     if (owner && j.action === 'assign') {
       try { res = await assignJob(page, ctx, j, owner); } catch (e) { res = { ok: false, error: e.message }; }
