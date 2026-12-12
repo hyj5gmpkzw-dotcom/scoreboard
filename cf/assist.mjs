@@ -2,6 +2,7 @@
 // Group: a coordinator asks to move/cancel -> Johnny offers help in private.
 // Private: step-by-step dialog (numbers only), checks the meeting is really his, confirms, queues a Bambi job.
 import { ilNow, parseDay } from './johnny.mjs';
+import { understand } from './brain.mjs';
 
 const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const FEMALE = new Set(['ימית', 'מאי', 'מיכל']);
@@ -79,6 +80,13 @@ export async function assist({ env, docs, store, send, body, owner }) {
 
   if (/^(בטל|ביטול|עזוב|תעזוב)$/.test(text.trim())) { await store.delete(ck); await say('ביטלתי, לא נעשה כלום. 👍'); return true; }
 
+  if ((!c || c.step === 'details') && !n && env?.ANTHROPIC_API_KEY) {
+    const u = await understand(env, text, { today, role: 'מתאם פגישות', name: rep.name });
+    if (u && !u.error) {
+      const r = await brainRoute({ u, docs, store, say, rep, G, today, ck, save, chat, text });
+      if (r) return true;
+    }
+  }
   if ((!c && ASSIGN.test(text)) || c?.step === 'assign') return assignStep({ docs, store, say, rep, G, c, text, today, ck, save, chat, n });
   if (!c && (parseTime(text) || /0\d[\d\s-]{7,}/.test(text))) c = { step: 'details' }; // details already in the first message
   if (!c) {
@@ -211,4 +219,47 @@ export function approvalText(j) {
   if (!j.tcToday) L.push('ℹ️ המתאם לא עבד היום בטוצ\'אט');
   L.push('', `להעביר את התיק ${/^(ימית|מאי|מיכל)/.test(j.repName) ? 'אליה' : 'אליו'} ולפתוח את הפגישה? תענה רק במספר:`, '1. כן', '2. לא');
   return L.join('\n');
+}
+
+// Route what the brain understood into the same safe steps (ownership checks, confirm 1/2, queue).
+async function brainRoute({ u, docs, store, say, rep, G, today, ck, save, chat, text }) {
+  if (u.intent === 'assign') {
+    const c = { step: 'assign', phone: u.phone || '', newDate: u.new_date || u.date || null, newTime: u.new_time || u.time || null, notes: text.slice(0, 400) };
+    return assignStep({ docs, store, say, rep, G, c, text: '', today, ck, save, chat, n: null });
+  }
+  if (u.intent === 'docs') {
+    const { startDocs } = await import('./docs.mjs');
+    await startDocs(store, chat, { phone: u.phone || u.phone_tail, client: u.client, expect: u.docs || [] });
+    await say(`בשמחה 👍 ${G('שלח', 'שלחי')} לי עכשיו את ${(u.docs || []).length ? u.docs.map(k => k === 'id' ? 'תעודת הזהות' : 'הסכם הסודיות').join(' ואת ') : 'המסמכים'}${u.phone || u.phone_tail ? '' : `, ואת מספר הטלפון של הלקוח`}.`);
+    return true;
+  }
+  if (!['move_time', 'move_day', 'cancel'].includes(u.intent)) {
+    if (u.reply && (u.intent === 'greeting' || u.intent === 'other')) { await say(u.reply + `\nאני יכול לעזור לך להזיז / לבטל פגישה שלך, לפתוח פגישה שתיאמת בטוצ'אט, או להעלות מסמכים ללקוח.`); return true; }
+    return false;
+  }
+  // find the meeting in this coordinator's calendar
+  const ph5 = (u.phone || u.phone_tail).slice(-5), words = String(u.client || '').split(/\s+/).filter(w => w.length >= 2);
+  const mine = [], others = [];
+  for (let d = today; d <= addD(today, 21); d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
+    if (m.canc) continue;
+    const hit = (words.length && words.every(w => String(m.client || '').includes(w))) || (ph5 && m.ph5 && m.ph5.endsWith(ph5.slice(-Math.min(5, ph5.length))));
+    if (!hit || (u.date && d !== u.date) || (u.time && m.time !== u.time)) continue;
+    (m.rep === rep.id ? mine : others).push({ ...m, date: d });
+  }
+  if (!mine.length) {
+    await say(others.length ? 'הפגישה הזו לא רשומה על שמך – אני יכול לעזור רק בפגישות שלך. 🙏' : `לא מצאתי ביומן שלך פגישה כזו 🤔 ${G('שלח', 'שלחי')} לי שם לקוח + טלפון + שעת הפגישה.`);
+    if (!others.length) await save({ step: 'details' });
+    return true;
+  }
+  if (mine.length > 1) { await save({ step: 'pick', options: mine.slice(0, 6) }); await say(`מצאתי כמה פגישות. ${G('תענה', 'תעני')} רק במספר:\n${mine.slice(0, 6).map((x, i) => `${i + 1}. ${meetLine(x)}`).join('\n')}`); return true; }
+  const m = mine[0], action = u.intent === 'move_time' ? 'time' : u.intent === 'move_day' ? 'day' : 'cancel';
+  let c = { meeting: m, action };
+  if (action === 'time') { if (!u.new_time) { await save({ ...c, step: 'newTime' }); await say(`מצאתי: ${meetLine(m)}\nלאיזו שעה להזיז?`); return true; } c = { ...c, newDate: m.date, newTime: u.new_time }; }
+  if (action === 'day') { if (!u.new_date || !u.new_time || u.new_date < today) { await save({ ...c, step: 'newDay' }); await say(`מצאתי: ${meetLine(m)}\nלאיזה יום ובאיזו שעה להזיז?`); return true; } c = { ...c, newDate: u.new_date, newTime: u.new_time }; }
+  if (action === 'cancel') { let t = addD(today, 1); while (dow(t) > 4) t = addD(t, 1); c = { ...c, taskDate: t, taskTime: '10:00' }; }
+  const what = action === 'time' ? `לשנות את השעה ל־${c.newTime} (באותו יום)` : action === 'day' ? `לסמן את הפגישה "בוטל" ולפתוח תיאום חדש ב${heDay(c.newDate)} בשעה ${c.newTime}` : `לסמן את הפגישה "בוטל" ולפתוח משימה "לתאם מחדש" ל${heDay(c.taskDate)} בשעה 10:00 (סטטוס: לתאם מחדש)`;
+  const notes = u.notes || text.slice(0, 300);
+  await save({ ...c, step: 'confirm', notes, what });
+  await say(`רק לוודא:\n📌 ${meetLine(m)}\n✏️ ${what}\n📝 הערות: ${notes}\n\nלבצע? ${G('תענה', 'תעני')} רק במספר:\n1. כן\n2. לא`);
+  return true;
 }

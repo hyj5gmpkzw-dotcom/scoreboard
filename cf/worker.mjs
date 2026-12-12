@@ -5,7 +5,8 @@ import { applyIngest } from './ingest-core.mjs';
 import { handle as johnny, boardCaption } from './johnny.mjs';
 import { runSchedule } from './schedule.mjs';
 import { assist, jobResult, approvalText } from './assist.mjs';
-import { docsFlow, docsResult } from './docs.mjs';
+import { docsFlow, docsResult, startDocs } from './docs.mjs';
+import { understand } from './brain.mjs';
 
 const okPath = p => typeof p === 'string' && /^(config|reps|days)\/[^/]+$/.test(p);
 const json = (o, status = 200) => new Response(JSON.stringify(o), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
@@ -64,7 +65,7 @@ function calText(docs, date) {
 async function waIncoming(env, docs, body, store, approveFn) {
   if (body?.typeWebhook !== 'incomingMessageReceived') return;
   const chat = body.senderData?.chatId || '', md = body.messageData || {};
-  const text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
+  let text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
   if (await docsFlow({ docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
   if (chat !== OWNER && await assist({ env, docs, store, send: (to, t, q) => waSend(env, to, t, q), body, owner: OWNER })) return;
@@ -72,7 +73,16 @@ async function waIncoming(env, docs, body, store, approveFn) {
     if (!chat.endsWith('@g.us') && text) await waSend(env, OWNER, `📩 הודעה לג׳וני מ־${body.senderData?.senderName || ''} (${chat.replace('@c.us', '')}):\n${text.slice(0, 500)}\n\nלא ביצעתי כלום – אני מקבל הוראות רק ממך.`);
     return;
   }
-  const { date, time } = ilNow(), q = text.replace(/[?!.]/g, '');
+  const { date, time } = ilNow();
+  if (env.ANTHROPIC_API_KEY && text && !/^(כן|לא|\d)$/.test(text.trim()) && !(await store.get('wa:pending'))) { // Haim in free text
+    const u = await understand(env, text, { today: date, role: 'מנכ"ל', name: 'חיים' });
+    if (u && !u.error) {
+      if (u.intent === 'docs') { await startDocs(store, chat, { phone: u.phone || u.phone_tail, client: u.client, expect: u.docs || [] }); return waSend(env, OWNER, `בשמחה 👍 שלח לי את ${(u.docs || []).length ? u.docs.map(k => k === 'id' ? 'תעודת הזהות' : 'הסכם הסודיות').join(' ואת ') : 'המסמכים'}${u.phone || u.phone_tail ? '' : ' ואת מספר הטלפון של הלקוח'}.`); }
+      if (u.intent === 'board') text = 'לוח'; else if (u.intent === 'disconnected') text = 'מנותקים';
+      else if ((u.intent === 'greeting' || u.intent === 'other') && u.reply && !/לוח|מנותק|יומן|סיכום|תשלח/.test(text)) return waSend(env, OWNER, u.reply);
+    } else if (u?.error) await store.put('wa:lastErr', { at: new Date().toISOString(), err: 'brain ' + u.error });
+  }
+  const q = text.replace(/[?!.]/g, '');
   let a;
   const pend = await store.get('wa:pending');
   const pending = pend && Date.now() - pend.at < 20 * 60 * 1000 ? pend.list : null;

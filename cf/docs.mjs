@@ -19,6 +19,10 @@ function who(docs, chat, owner) {
 }
 const kindOf = t => /ת["״']?ז|תעודת|זהות/.test(t) ? 'id' : /הסכם|סודיות|חוזה/.test(t) ? 'nda' : '';
 
+export async function startDocs(store, chat, { phone, client, expect }) {
+  await store.put('docs:conv:' + chat, { files: [], step: 'collect', phone: phone || '', client: client || '', expect: expect || [], at: Date.now() });
+}
+
 export async function docsFlow({ docs, store, send, body, owner }) {
   const chat = body.senderData?.chatId || '';
   if (!chat || chat.endsWith('@g.us')) return false;
@@ -39,9 +43,14 @@ export async function docsFlow({ docs, store, send, body, owner }) {
   if (isFile) {
     const f = md.fileMessageData || {};
     if (!f.downloadUrl) { await say('לא הצלחתי לקבל את הקובץ 🙏 אפשר לשלוח שוב?'); return true; }
-    c.files.push({ url: f.downloadUrl, name: f.fileName || 'file', mime: f.mimeType || '', kind: kindOf(f.caption || '') });
+    c.files.push({ url: f.downloadUrl, name: f.fileName || 'file', mime: f.mimeType || '', kind: kindOf(f.caption || '') || (c.expect || [])[c.files.length] || '' });
     const ph = phoneOf(f.caption || ''); if (ph) c.phone = ph;
     await save(c);
+    if (c.phone && c.expect?.length && c.files.length >= c.expect.length && c.files.every(x => x.kind)) {
+      await save({ ...c, step: 'confirm', ask: null });
+      await say(`רק לוודא:\n📞 לקוח: ${c.client ? c.client + ' ' : ''}${c.phone}\n${c.files.map((f, k) => `📎 ${k + 1}. ${DESC[f.kind]}`).join('\n')}\n\nלהעלות לתיק? ${G('תענה', 'תעני')} רק במספר:\n1. כן\n2. לא`);
+      return true;
+    }
     if (c.files.length === 1) await say(`קיבלתי קובץ 1 📎\nאם יש עוד – ${G('שלח', 'שלחי')} עכשיו.\n${c.phone ? '' : `ואז ${G('שלח', 'שלחי')} לי את *מספר הטלפון של הלקוח*.`}`);
     else await say(`קיבלתי קובץ ${c.files.length} 📎`);
     return true;
@@ -61,7 +70,7 @@ export async function docsFlow({ docs, store, send, body, owner }) {
     if (n === '2') { await store.delete(ck); await say('ביטלתי 👍 לא הועלה כלום.'); return true; }
     if (n !== '1') { await say(`${G('תענה', 'תעני')} רק במספר: 1 = כן, 2 = לא`); return true; }
     const job = { id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'docs', rep: u.id, repName: u.name, chat,
-      phone: c.phone, files: c.files.map(f => ({ url: f.url, name: f.name, mime: f.mime, desc: DESC[f.kind] })),
+      phone: c.phone, client: c.client || '', files: c.files.map(f => ({ url: f.url, name: f.name, mime: f.mime, desc: DESC[f.kind] })),
       what: `להעלות לתיק הלקוח: ${c.files.map(f => DESC[f.kind]).join(' + ')}`, meeting: { client: 'טלפון ' + c.phone, ph5: '', date: '', time: '' } };
     const jobs = (await store.get('bambi:jobs')) || []; jobs.push(job); await store.put('bambi:jobs', jobs.slice(-200));
     await store.delete(ck);
@@ -78,7 +87,7 @@ export async function docsFlow({ docs, store, send, body, owner }) {
     return true;
   }
   await save({ ...c, step: 'confirm', ask: null });
-  await say(`רק לוודא:\n📞 לקוח: ${c.phone}\n${c.files.map((f, k) => `📎 ${k + 1}. ${DESC[f.kind]}`).join('\n')}\n\nלהעלות לתיק? ${G('תענה', 'תעני')} רק במספר:\n1. כן\n2. לא`);
+  await say(`רק לוודא:\n📞 לקוח: ${c.client ? c.client + ' ' : ''}${c.phone}\n${c.files.map((f, k) => `📎 ${k + 1}. ${DESC[f.kind]}`).join('\n')}\n\nלהעלות לתיק? ${G('תענה', 'תעני')} רק במספר:\n1. כן\n2. לא`);
   return true;
 }
 

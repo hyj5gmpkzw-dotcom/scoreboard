@@ -538,8 +538,10 @@ async function assignJob(page, ctx, j, owner) {
 // ---- Docs: upload files sent to Johnny on WhatsApp into the client file (מסמכי מתעניין -> הוספת מסמך)
 async function docsJob(page, ctx, j) {
   const res = { id: j.id };
-  const hits = await searchClient(page, j.phone);
+  let hits = await searchClient(page, j.phone);
+  if (j.client) { const w = clean(j.client).split(' ').filter(x => x.length > 1), hn = hits.filter(h => w.every(x => clean(h.Name).includes(x))); if (hn.length) hits = hn; }
   if (!hits.length) return { ...res, ok: false, notFound: true, error: 'client not found' };
+  if (hits.length > 1 && String(j.phone).replace(/\D/g, '').length < 9) return { ...res, ok: false, error: `נמצאו ${hits.length} לקוחות עם הספרות האלה – צריך שם או טלפון מלא` };
   const cid = hits[0].ID; res.client = clean(hits[0].Name);
   const dir = path.join(path.dirname(STATE), 'jobs-out', 'docs-' + j.id); fs.mkdirSync(dir, { recursive: true });
   const docsText = async () => new TextDecoder('windows-1255').decode(await (await page.request.get(`https://www.bmby.com/clients/DocumentsUF.php?ClientID=${cid}&TypeID=1`)).body()).replace(/<[^>]+>/g, ' ');
