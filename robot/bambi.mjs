@@ -221,8 +221,8 @@ async function readNewLeads(page, ctx) {
   await p.waitForLoadState('domcontentloaded').catch(() => {}); await p.waitForTimeout(2000);
   const r = await p.evaluate(() => {
     const total = +((document.body.innerText.match(/(\d+)\s*רשומות נמצאו/) || [])[1] || 0);
-    const t = [...document.querySelectorAll('table')].find(x => /מקור הגעה/.test(x.innerText) && x.rows.length > 1); if (!t) return { total, rows: [] };
-    const hr = [...t.rows].find(r => /מקור הגעה/.test(r.innerText)), cells = [...hr.cells].map(c => c.innerText.trim());
+    const hc = [...document.querySelectorAll('td,th')].find(c => c.innerText.trim() === 'מקור הגעה'); if (!hc) return { total, rows: [] };
+    const hr = hc.closest('tr'), t = hr.closest('table'), cells = [...hr.cells].map(c => c.innerText.trim());
     const iS = cells.findIndex(c => /מקור הגעה/.test(c)), iU = cells.findIndex(c => /ניצג מטפל|נציג מטפל/.test(c)), iD = cells.findIndex(c => /תאריך כניסה/.test(c));
     const rows = [...t.rows].slice([...t.rows].indexOf(hr) + 1).filter(r => r.cells.length === cells.length).map(r => ({ src: r.cells[iS]?.innerText.trim(), user: iU >= 0 ? r.cells[iU]?.innerText.trim() : '', date: iD >= 0 ? r.cells[iD]?.innerText.trim() : '' }));
     return { total, rows };
