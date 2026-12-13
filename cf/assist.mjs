@@ -124,6 +124,17 @@ export async function assist({ env, docs, store, send, body, owner }) {
   if (c && !['details', 'pick', 'action', 'newTime', 'newDay', 'notes', 'confirm', 'assign', 'home_addr'].includes(c.step)) { await store.delete(ck); c = null; }
   const save = async x => { await store.put(ck, { ...x, at: Date.now() }); };
   const say = t => send(chat, t);
+  if (!c && (/^\s*לא{2,}\s*!*\s*$/.test(text) || /ביטל|מבוטל|ביטול|לבטל|תבטל|עזוב|לא רלוונטי|לא צריך|לא לקבוע/.test(text))) {
+    const jobs = (await store.get('bambi:jobs')) || [];
+    const j = jobs.slice().reverse().find(x => x.chat === chat && x.action === 'assign' && x.status === 'done' && Date.now() - (x.doneAt || 0) < 30 * 60e3 && !x.undone);
+    if (j) {
+      j.undone = true; let t = addD(today, 1); while (dow(t) > 4) t = addD(t, 1);
+      jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), rep: rep.id, repName: rep.name, chat, action: 'cancel', meeting: { ...(j.meeting || {}), client: j.client || j.meeting?.client, date: j.newDate, time: j.newTime, phone: j.phone }, taskDate: t, taskTime: '10:00', notes: 'הלקוח ביטל', what: `לבטל את הפגישה שנקבעה ב${fmtD(j.newDate)} ${j.newTime}` });
+      await store.put('bambi:jobs', jobs.slice(-200));
+      await say(`הבנתי 🙏 הלקוח ביטל – אני מבטל את הפגישה ב${fmtD(j.newDate)} בשעה ${j.newTime} בבמבי ואעדכן ${G('אותך', 'אותך')}.`);
+      return true;
+    }
+  }
   let n = (/^\s*(\d)\s*$/.exec(text) || [])[1];
   if (!n && c?.step === 'confirm' && /^\s*(כן|כן\.?|יאללה|אוקיי|אישור|מאשר|מאשרת)\s*[!.]?\s*$/.test(text)) n = '1';
   if (!n && c?.step === 'confirm' && /^\s*(לא|ביטול)\s*[!.]?\s*$/.test(text)) n = '2';
@@ -301,6 +312,7 @@ export async function jobResult(docs, j, send) {
 
 async function assignStep({ docs, store, say, rep, G, c, text, today, ck, save, chat, n }) {
   c = c && c.step === 'assign' ? c : { step: 'assign' };
+  if ((c.askDesc || c.confirm) && n !== '1' && /ביטל|מבוטל|ביטול|לבטל|תבטל|עזוב|לא רלוונטי|לא צריך|לא לקבוע/.test(text)) { await store.delete(ck); await say(`הבנתי – הלקוח ביטל, לא קבעתי כלום 👍`); return true; }
   if (c.confirm) {
     if (n === '2') { await store.delete(ck); await say('ביטלתי, לא נעשה כלום. 👍'); return true; }
     if (n !== '1') { const d2 = parseDay(text, today), t2 = (/(\d{1,2}):(\d{2})/.exec(text) || [])[0] || ((/(?:בשעה|לשעה|שעה)\s*(\d{1,2})(?!\d)/.exec(text) || [])[1] ? String(+(/(?:בשעה|לשעה|שעה)\s*(\d{1,2})/.exec(text))[1]).padStart(2, '0') + ':00' : null);
