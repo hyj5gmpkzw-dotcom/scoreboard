@@ -333,10 +333,9 @@ export class Store extends DurableObject {
     const { date } = ilNow(), st = this.ctx.storage; if (date !== '2026-12-13' || await st.get('oneoff:odelya')) return;
     await st.put('oneoff:odelya', 1);
     const docs = await this.all(), jobs = (await st.get('bambi:jobs')) || [];
-    if (jobs.some(j => j.action === 'cancel' && /0507451515|Odelya/i.test(JSON.stringify(j.meeting || {})))) return; // already handled
     const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && String(r.name || '').split(' ')[0] === 'מיכל'); if (!e) return;
     const [k, r] = e, chat = waChat(r.phone);
-    jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), rep: k.slice(5), repName: r.name, chat, action: 'cancel', meeting: { client: 'Odelya Bahari', date: '2026-12-14', time: '11:30', phone: '0507451515' }, taskDate: '2026-12-14', taskTime: '10:00', notes: 'הלקוחה ביטלה', what: 'לבטל את הפגישה של Odelya Bahari ביום שני 14.12 ב־11:30' });
+    if (!jobs.some(j => j.action === 'cancel' && /0507451515|Odelya/i.test(JSON.stringify(j.meeting || {})))) jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), rep: k.slice(5), repName: r.name, chat, action: 'cancel', meeting: { client: 'Odelya Bahari', date: '2026-12-14', time: '11:30', phone: '0507451515' }, taskDate: '2026-12-14', taskTime: '10:00', notes: 'הלקוחה ביטלה', what: 'לבטל את הפגישה של Odelya Bahari ביום שני 14.12 ב־11:30' });
     await st.put('bambi:jobs', jobs.slice(-200));
     await waSend(this.env, r.phone, 'מיכל, סליחה – הבנתי לא נכון 🙏 חשבתי ש"היא ביטלה" זה התיאור לפגישה.\nאני מבטל עכשיו בבמבי את הפגישה של Odelya Bahari (יום שני 14.12, 11:30) ואעדכן אותך.');
   }
