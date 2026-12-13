@@ -265,14 +265,14 @@ export class Store extends DurableObject {
     const reps = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && r.active !== false && !skip.some(n => n.includes(' ') ? String(r.name || '').includes(n) : String(r.name || '').split(' ')[0] === n));
     const go = async (filter, key) => { if (await this.ctx.storage.get(key)) return; await this.ctx.storage.put(key, time); const sent = [];
       for (const [k, r] of reps.filter(filter)) { const t = cancMorningText(docs, k.slice(5), date); if (t) { await waSend(this.env, r.phone, t); sent.push(r.name); } }
-      const c = docs['config/main'] || {}; for (const to of mgrTargets(docs, [c.mgrPhone])) await waSend(this.env, to, `✅ שלחתי את הודעת הביטולים ל: ${sent.join(', ') || 'אף אחד (אין ביטולים)'}`); };
+      const c = docs['config/main'] || {}; if (c.mgrPhone) await waSend(this.env, c.mgrPhone, `✅ שלחתי את הודעת הביטולים ל: ${sent.join(', ') || 'אף אחד (אין ביטולים)'}`); };
     const moti = ([, r]) => String(r.name || '').startsWith('מוטי');
     await go(x => !moti(x), 'oneoff:mc:2026-12-13:all');
     if (time >= '10:45') await go(moti, 'oneoff:mc:2026-12-13:moti');
   }
   async absenceMsg() {
     const { date, time } = ilNow(), st = this.ctx.storage, docs = await this.all(), c = docs['config/main'] || {};
-    const mgrs = mgrTargets(docs, [c.mgrPhone, c.idoPhone, c.partnerPhone]);
+    const mgrs = [c.mgrPhone, c.idoPhone, c.partnerPhone].filter(Boolean);
     if (date === '2026-12-13' && !(await st.get('oneoff:absence:2026-12-13'))) { // one-time: מאי, דרור, מיכל, מוטי
       await st.put('oneoff:absence:2026-12-13', time); const sent = [];
       for (const [, r] of repList(docs).filter(([, r]) => ['מאי', 'דרור', 'מיכל', 'מוטי'].includes(String(r.name || '').split(' ')[0]))) { const x = await waSend(this.env, r.phone, ABSENCE_MSG); if (x.ok) sent.push(r.name); }

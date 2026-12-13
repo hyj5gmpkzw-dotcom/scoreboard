@@ -59,6 +59,5 @@ export async function runSchedule(docs, store, send) {
 // After every automatic action: a short report to the managers (Haim, Ido, Ben Reuveni).
 export async function reportToManagers(docs, send, hello, body) {
   const c = docs['config/main'] || {};
-  if (c.mgrGroup) return send(c.mgrGroup, `היי הנהלה${hello ? ' ' + hello : ''} 👋\n${body}`);
   for (const [name, ph] of [['חיים', c.mgrPhone], ['עידו', c.idoPhone], ['בן', c.partnerPhone]]) if (ph) await send(ph, `היי ${name}${hello ? ' ' + hello : ''} 👋\n${body}`);
 }
