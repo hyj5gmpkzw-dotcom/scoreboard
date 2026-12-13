@@ -103,6 +103,22 @@ async function waIncoming(env, docs, body, store, approveFn) {
       return;
     }
   }
+  if (chat !== OWNER && chat.endsWith('@c.us') && text) { // agent answers the 09:00 "meetings that took place" list
+    const ag = await store.get('agm:sent:' + chat), qt = String(md.quotedMessage?.textMessage || '');
+    if (ag && ag.list?.length && Date.now() - ag.at < 30 * 3600e3 && (/שהתקיימו אצלך/.test(qt) || /רלוונט/.test(text) || /^\s*\d{1,2}\s*[.)\-:]/m.test(text))) {
+      const { agentReply } = await import('./brain.mjs'), r = await agentReply(env, ag.list, text);
+      if (r) {
+        const rep = docs['reps/' + ag.repId] || {}, first = String(rep.name || '').split(' ')[0], fem = /^(ימית|מאי|מיכל)$/.test(first) || rep.female;
+        const skip = (await store.get('agm:skip:' + ag.repId)) || {}, notes = (await store.get('agm:notes:' + ag.repId)) || {};
+        const mg = (await store.get('doc:mgmt/irrelevant')) || { list: [] }, cfg = docs['config/main'] || {}, out = [];
+        for (const x of r.irrelevant) { const m = ag.list[x.i]; skip[m.key] = ilNow().date; mg.list.push({ at: ilNow().date, agent: rep.name, client: m.client, ph5: m.ph5, meeting: m.date, reason: x.reason }); out.push(`• ${m.client}${m.ph5 ? ' …' + m.ph5 : ''} (פגישה ${m.date.slice(8, 10)}.${m.date.slice(5, 7)})${x.reason ? ' – ' + x.reason : ''}`); }
+        for (const x of r.updates) notes[ag.list[x.i].key] = { at: ilNow().date, note: x.note };
+        await store.put('agm:skip:' + ag.repId, skip); await store.put('agm:notes:' + ag.repId, notes); mg.list = mg.list.slice(-300); await store.put('doc:mgmt/irrelevant', mg);
+        if (out.length) for (const ph of [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone].filter(Boolean)) await waSend(env, ph, `🗂️ רשימת הנהלה – ${rep.name} ${fem ? 'סימנה' : 'סימן'} כלא רלוונטי:\n${out.join('\n')}`);
+        return waSend(env, chat, `תודה ${first} 🙏 עדכנתי.${out.length ? `\nהורדתי מהרשימה: ${r.irrelevant.map(x => ag.list[x.i].client).join(', ')}` : ''}${r.updates.length ? `\nרשמתי עדכון ל־${r.updates.length} פגישות.` : ''}\nעבודה טובה! 💪`);
+      }
+    }
+  }
   if (chat !== OWNER && chat.endsWith('@c.us') && text) { // reply to the morning cancellations list
     const cs = await store.get('canc:sent:' + chat), qt = String(md.quotedMessage?.textMessage || md.quotedMessage?.caption || '');
     const looks = /הביטולים שלך/.test(qt) || /מעוניינ|ניסיתי|לא (היה |היו )?(עלי|אצלי|שלי)|לא קבעתי|לא אני|תיאמתי|קבעתי|לא עונ/.test(text);
@@ -180,6 +196,10 @@ async function waIncoming(env, docs, body, store, approveFn) {
     return;
   }
   const { date, time } = ilNow();
+  if (/רשימת (ה)?הנהלה|לא רלוונטיים/.test(text)) {
+    const mg = (await store.get('doc:mgmt/irrelevant')) || { list: [] }, L = mg.list.slice(-40);
+    return waSend(env, OWNER, L.length ? '🗂️ רשימת הנהלה – פגישות שהסוכנים סימנו כלא רלוונטיות:\n' + L.map(x => `• ${x.client}${x.ph5 ? ' …' + x.ph5 : ''} – ${String(x.agent || '').split(' ')[0]} (פגישה ${x.meeting.slice(8, 10)}.${x.meeting.slice(5, 7)})${x.reason ? ' – ' + x.reason : ''}`).join('\n') : 'הרשימה ריקה כרגע 👍');
+  }
   if (/הודעת (ה)?חיסורים/.test(text) && /שלח|תשלח/.test(text)) {
     const list = repList(docs).map(([, r]) => ({ name: r.name, phone: r.phone, text: ABSENCE_MSG }));
     await store.put('wa:pending', { at: Date.now(), list });
@@ -301,6 +321,17 @@ export class Store extends DurableObject {
       } else await st.put('canc:sent:' + waChat(r.phone), { at: Date.now(), repId: id, date, list: c.list });
     }
   }
+  async agentsMorning() {
+    const { date, time } = ilNow(), st = this.ctx.storage, dow = new Date(date + 'T12:00:00Z').getUTCDay();
+    if (dow > 4 || time < '09:00' || time > '11:00') return;
+    const docs = await this.all(), { isAgent, agentMeetings } = await import('./johnny.mjs');
+    for (const [k, r] of Object.entries(docs)) {
+      if (!k.startsWith('reps/') || !r.phone || r.active === false || !isAgent(r)) continue;
+      const id = k.slice(5), key = `agm:${date}:${id}`; if (await st.get(key)) continue; await st.put(key, time);
+      const a = agentMeetings(docs, id, date, (await st.get('agm:skip:' + id)) || {}); if (!a) continue;
+      await waSend(this.env, r.phone, a.text); await st.put('agm:sent:' + waChat(r.phone), { at: Date.now(), repId: id, date, list: a.list });
+    }
+  }
   async absenceMsg() {
     const { date, time } = ilNow(), st = this.ctx.storage, docs = await this.all(), c = docs['config/main'] || {};
     const mgrs = [c.mgrPhone, c.idoPhone, c.partnerPhone].filter(Boolean);
@@ -341,7 +372,7 @@ export class Store extends DurableObject {
   }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };

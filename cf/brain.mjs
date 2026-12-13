@@ -72,3 +72,20 @@ not_mine = המתאם טוען שהלקוח לא שלו / לא קבע לו את 
     return { not_interested: fix(o.not_interested), rebooked: fix(o.rebooked), not_mine: fix(o.not_mine) };
   } catch { return null; }
 }
+
+// Agent answered the "meetings that took place" list: which are no longer relevant, and a short note per meeting.
+export async function agentReply(env, list, text) {
+  if (!env.ANTHROPIC_API_KEY || !text) return null;
+  const sys = `סוכן נדל"ן קיבל רשימה ממוספרת של פגישות שהתקיימו וענה מה קורה עם כל לקוח. החזר JSON בלבד:
+{"irrelevant":[{"n":מספר,"reason":"סיבה קצרה"}],"updates":[{"n":מספר,"note":"עדכון קצר"}]}
+irrelevant = לקוח שהסוכן אומר שלא רלוונטי / ירד / לא מעוניין / סגור שלילית. updates = כל עדכון אחר (בתהליך, חוזה, לחזור אליו וכו'). "השאר/כולם" = כל מי שלא הוזכר. אל תמציא.`;
+  const L = list.map((m, i) => `${i + 1}. ${m.client}`).join('\n');
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: env.BRAIN_MODEL || 'claude-haiku-5-5', max_tokens: 600, system: sys, messages: [{ role: 'user', content: `הרשימה:\n${L}\n\nתשובת הסוכן: ${text.slice(0, 1500)}` }] }) });
+    if (!r.ok) return null;
+    const j = await r.json(), t = (j.content || []).map(x => x.text || '').join(''), m = /\{[\s\S]*\}/.exec(t); if (!m) return null;
+    const o = JSON.parse(m[0]), ok = x => x && +x.n >= 1 && +x.n <= list.length;
+    return { irrelevant: (o.irrelevant || []).filter(ok).map(x => ({ i: +x.n - 1, reason: String(x.reason || '').slice(0, 120) })), updates: (o.updates || []).filter(ok).map(x => ({ i: +x.n - 1, note: String(x.note || '').slice(0, 160) })) };
+  } catch { return null; }
+}
