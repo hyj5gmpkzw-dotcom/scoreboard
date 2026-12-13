@@ -364,16 +364,28 @@ export class Store extends DurableObject {
       if (!lg.first) continue;
       const last = hm(lg.last), tc = hm(day.tcActive?.[id]);
       const offNow = last != null && now - last > off && !(tc != null && now - tc <= off);
-      if (!offNow) { if (day.offAlert[id]) { delete day.offAlert[id]; changed = true; } continue; }
-      if (day.offAlert[id]) continue;
-      day.offAlert[id] = time; changed = true;
       const rep = docs['reps/' + id] || {}, first = String(rep.name || '').split(' ')[0], fem = /^(ימית|מאי|מיכל)$/.test(first) || rep.female;
-      if ((cfg.noAlert || ['יבגני', 'אייל', 'בן ראובני', 'עידו', 'חיים מרקו']).some(n => n.includes(' ') ? String(rep.name || '').includes(n) : first === n) || rep.noAlert) continue; // not coordinators: Yevgeni (technical), Eyal, Ben Reuveni, Ido, Haim
+      const mgrList = () => new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone, ...viewers(docs).filter(v => v.id !== id).map(v => v.phone)].filter(Boolean));
+      if (!offNow) {
+        const a = day.offAlert[id];
+        if (a) {
+          delete day.offAlert[id]; changed = true;
+          if (typeof a === 'object' && a.sent) { // back to work: tell the managers how long they were away
+            const back = [lg.last, day.tcActive?.[id]].filter(Boolean).sort().pop() || time, mins = hm(back) - hm(a.since);
+            for (const ph of mgrList()) await waSend(env, ph, `✅ ${rep.name || 'מתאם'} ${fem ? 'חזרה' : 'חזר'} לעבוד ב־${back} – ${fem ? 'נעדרה' : 'נעדר'} ${mins >= 60 ? `${Math.floor(mins / 60)} שע׳ ו־${mins % 60} דק׳` : `${mins} דק׳`} (מ־${a.since}).`);
+          }
+        }
+        continue;
+      }
+      if (day.offAlert[id]) continue;
+      day.offAlert[id] = { at: time, since: lg.last, sent: false }; changed = true;
+      if ((cfg.noAlert || ['יבגני', 'אייל', 'בן ראובני', 'עידו', 'חיים מרקו']).some(n => n.includes(' ') ? String(rep.name || '').includes(n) : first === n) || rep.noAlert) continue;
+      day.offAlert[id].sent = true; // not coordinators: Yevgeni (technical), Eyal, Ben Reuveni, Ido, Haim
       if (rep.phone) {
         await waSend(env, rep.phone, `היי ${first}, ראיתי שהבמבי שלך כבוי מ־${lg.last} (כבר ${now - last} דקות) ו${fem ? 'את' : 'אתה'} גם לא ${fem ? 'מחוברת' : 'מחובר'} לטוצ'אט.\nלמה ${fem ? 'הפסקת' : 'הפסקת'} את העבודה? ${fem ? 'כתבי' : 'כתוב'} לי בקצרה 🙏\nואם זו טעות – ${fem ? 'התחברי' : 'התחבר'} מחדש לבמבי.`);
         await this.ctx.storage.put('offask:' + waChat(rep.phone), { id, name: rep.name, since: lg.last, at: Date.now() });
       }
-      for (const ph of new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone, ...viewers(docs).filter(v => v.id !== id).map(v => v.phone)].filter(Boolean))) await waSend(env, ph, `⚠️ ${rep.name || 'מתאם'} הפסיק${fem ? 'ה' : ''} לעבוד: הבמבי כבוי מ־${lg.last} (כבר ${now - last} דק׳) וגם לא פעיל${fem ? 'ה' : ''} בטוצ'אט.\nשאלתי ${fem ? 'אותה' : 'אותו'} למה – אעביר לכם את התשובה.`);
+      for (const ph of mgrList()) await waSend(env, ph, `⚠️ ${rep.name || 'מתאם'} הפסיק${fem ? 'ה' : ''} לעבוד: הבמבי כבוי מ־${lg.last} (כבר ${now - last} דק׳) וגם לא פעיל${fem ? 'ה' : ''} בטוצ'אט.\nשאלתי ${fem ? 'אותה' : 'אותו'} למה – אעביר לכם את התשובה.`);
     }
     return changed;
   }
