@@ -329,6 +329,25 @@ export class Store extends DurableObject {
       } else await st.put('canc:sent:' + waChat(r.phone), { at: Date.now(), repId: id, date, list: c.list });
     }
   }
+  async agentsOneOff() { // 13.12 evening, from Haim's calendar screenshots (without signed / not-interested)
+    const { date } = ilNow(), st = this.ctx.storage; if (date !== '2026-12-13' || await st.get('oneoff:agm:2026-12-13')) return;
+    await st.put('oneoff:agm:2026-12-13', 1);
+    const M = (client, ph5, d, coord) => ({ key: ph5, client, ph5, date: d, time: '', coord });
+    const LISTS = {
+      'ימית': [M('גיא כץ', '24414', '2026-11-29', 'קובי'), M('שוקי חוטה', '60334', '2026-12-02', 'דרור'), M('יוסי דניאל', '12560', '2026-12-04', 'גולן'), M('חני וקנין ברזילי', '40714', '2026-12-08', 'ימית'), M('שמעון ואביבה שמר', '94051', '2026-12-09', 'קובי'), M('חיים גבסו', '35560', '2026-12-10', 'גולן')],
+      'בן בן': [M('אבי ומשה סופר', '18383', '2026-12-02', 'גולן'), M('שוקי אבואב', '73838', '2026-12-06', 'גולן'), M('גבריאל מוטי (אלון החתן)', '45233', '2026-12-06', 'גולן'), M('שי קרליה', '79154', '2026-12-07', 'גולן')],
+      'שמוליק': [M('דניאל סולדן', '46963', '2026-11-30', 'גולן'), M('שי מועלם', '76387', '2026-12-01', 'קובי'), M('מרדכי צרפתי', '10083', '2026-12-02', 'גולן'), M('הרב מאיר ויעקב', '72993', '2026-12-02', 'מוטי'), M('יצחק טפר', '27113', '2026-12-03', 'גולן'), M('מקי גליה', '09507', '2026-12-09', 'קובי'), M('אריה אתגר', '49882', '2026-12-10', 'שמוליק'), M('אמציה חוטר', '51010', '2026-12-10', 'שמוליק')],
+      'יאשה': [M('אלי אשכנזי', '77207', '2026-11-29', 'יאשה'), M('יאיר פולק', '56797', '2026-12-01', 'מיכל'), M('גלעד', '88999', '2026-12-01', 'יאשה'), M('אורלי', '85844', '2026-12-02', 'מיכל'), M('גלן הגץ', '89724', '2026-12-02', 'מיכל'), M('אילן אגמון', '05050', '2026-12-03', 'יאשה'), M('רענן סלע', '00345', '2026-12-06', 'קובי'), M('יהודה רז', '48421', '2026-12-07', 'דרור'), M('דרור צור', '43026', '2026-12-09', 'גולן')],
+    };
+    const docs = await this.all(), { agentText } = await import('./johnny.mjs'), sent = [], miss = [];
+    for (const [who, list] of Object.entries(LISTS)) {
+      const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && r.active !== false && (who.includes(' ') ? String(r.name || '').trim().replace(/\s+/g, ' ') === who : String(r.name || '').split(' ')[0] === who));
+      if (!e) { miss.push(who); continue; }
+      const [k, r] = e, x = await waSend(this.env, r.phone, agentText(r, list, 'ערב טוב'));
+      if (x.ok) { sent.push(`${who} (${list.length})`); await st.put('agm:sent:' + waChat(r.phone), { at: Date.now(), repId: k.slice(5), date, list }); } else miss.push(who);
+    }
+    const c = docs['config/main'] || {}; if (c.mgrPhone) await waSend(this.env, c.mgrPhone, `✅ נשלח דוח הפגישות שהתקיימו ל: ${sent.join(', ') || 'אף אחד'}${miss.length ? `\n⚠️ לא נשלח ל: ${miss.join(', ')}` : ''}`);
+  }
   async agentsMorning() {
     const { date, time } = ilNow(), st = this.ctx.storage, dow = new Date(date + 'T12:00:00Z').getUTCDay();
     if (dow > 4 || time < '09:00' || time > '11:00') return;
@@ -381,7 +400,7 @@ export class Store extends DurableObject {
   }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.agentsOneOff(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };

@@ -419,9 +419,12 @@ export function agentMeetings(docs, repId, today, skip) {
     list.push({ key: k, client: m.client, ph5: m.ph5 || '', date: d, time: m.time || '', coord: (docs['reps/' + m.rep]?.name || m.coordRaw || '').split(' ')[0] });
   }
   if (!list.length) return null;
-  const L = list.slice(0, 30);
-  const T = [`בוקר טוב ${first} ☀️`, `אלה הפגישות שהתקיימו אצלך בשבועיים האחרונים (${L.length}):`, ''];
+  return { text: agentText(rep, list.slice(0, 30)), list: list.slice(0, 30), fem: !!f };
+}
+export function agentText(rep, L, hello) {
+  const first = String(rep.name || '').split(' ')[0], f = /^(ימית|מאי|מיכל)$/.test(first) || rep.female, G = (m, w) => f ? w : m;
+  const T = [`${hello || 'בוקר טוב'} ${first} ☀️`, `אלה הפגישות שהתקיימו אצלך בשבועיים האחרונים (${L.length}):`, ''];
   L.forEach((m, i) => T.push(`${i + 1}. ${m.client}${m.ph5 ? ' …' + m.ph5 : ''} (${m.date.slice(8, 10)}.${m.date.slice(5, 7)})${m.coord ? ' – ' + m.coord : ''}`));
   T.push('', `${G('תכתוב', 'תכתבי')} לי בקצרה מה קורה עם כל אחד (לפי המספר) 🙏`, `פגישה שכבר לא רלוונטית – ${G('תכתוב', 'תכתבי')} "לא רלוונטי" ואוריד אותה מהרשימה.`);
-  return { text: T.join('\n'), list: L, fem: !!f };
+  return T.join('\n');
 }
