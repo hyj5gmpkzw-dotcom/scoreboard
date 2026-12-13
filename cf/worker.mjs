@@ -330,6 +330,7 @@ export class Store extends DurableObject {
   async agentsMorning() {
     const { date, time } = ilNow(), st = this.ctx.storage, dow = new Date(date + 'T12:00:00Z').getUTCDay();
     if (dow > 4 || time < '09:00' || time > '11:00') return;
+    if (!(await st.get('agm:ready'))) return; // paused until the robot reads the old calendar filtered by each agent
     const docs = await this.all(), { isAgent, agentMeetings } = await import('./johnny.mjs');
     for (const [k, r] of Object.entries(docs)) {
       if (!k.startsWith('reps/') || !r.phone || r.active === false || !isAgent(r)) continue;
