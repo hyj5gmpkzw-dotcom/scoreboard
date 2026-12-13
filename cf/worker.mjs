@@ -154,6 +154,11 @@ async function waIncoming(env, docs, body, store, approveFn) {
     return;
   }
   const { date, time } = ilNow();
+  if (/הודעת (ה)?חיסורים/.test(text) && /שלח|תשלח/.test(text)) {
+    const list = repList(docs).map(([, r]) => ({ name: r.name, phone: r.phone, text: ABSENCE_MSG }));
+    await store.put('wa:pending', { at: Date.now(), list });
+    return waSend(env, OWNER, `אשלח את הודעת החיסורים ל־${list.length} מתאמים: ${list.map(x => String(x.name).split(' ')[0]).join(', ')}\nלשלוח? כתוב *כן*`);
+  }
   if (/^\s*(מאושר|מאשר|אושר|אישור)\s*[.!]?\s*$/.test(text) && !(await store.get('approve:' + chat)) && !(await store.get('wa:pending'))) return waSend(env, OWNER, 'אין כרגע בקשה שמחכה לאישור שלך 👍\nבקשה שצריכה אישור מגיעה עם "1. כן / 2. לא" – ואז עונים 1.');
   if (env.ANTHROPIC_API_KEY && text && !/^(כן|לא|\d)$/.test(text.trim()) && !(await store.get('wa:pending'))) { // Haim in free text
     const u = await understand(env, text, { today: date, role: 'מנכ"ל', name: 'חיים' });
@@ -257,9 +262,26 @@ export class Store extends DurableObject {
     await go(x => !moti(x), 'oneoff:mc:2026-12-13:all');
     if (time >= '10:45') await go(moti, 'oneoff:mc:2026-12-13:moti');
   }
+  async absenceMsg() {
+    const { date, time } = ilNow(), st = this.ctx.storage, docs = await this.all(), c = docs['config/main'] || {};
+    const mgrs = [c.mgrPhone, c.idoPhone, c.partnerPhone].filter(Boolean);
+    if (date === '2026-12-13' && !(await st.get('oneoff:absence:2026-12-13'))) { // one-time: מאי, דרור, מיכל, מוטי
+      await st.put('oneoff:absence:2026-12-13', time); const sent = [];
+      for (const [, r] of repList(docs).filter(([, r]) => ['מאי', 'דרור', 'מיכל', 'מוטי'].includes(String(r.name || '').split(' ')[0]))) { const x = await waSend(this.env, r.phone, ABSENCE_MSG); if (x.ok) sent.push(r.name); }
+      for (const m of mgrs) await waSend(this.env, m, `✅ ג׳וני: נשלחה הודעת החיסורים/קיזוז הפסקות ל: ${sent.join(', ') || 'אף אחד'}`);
+    }
+    // monthly reminder to Haim: first working day (Sun-Thu) of the month, from 10:00
+    const d = new Date(date + 'T12:00:00Z'), dow = d.getUTCDay(), dom = d.getUTCDate();
+    const firstWork = dow <= 4 && (dom === 1 || (dom <= 3 && dow === 0));
+    const key = 'remind:absence:' + date.slice(0, 7);
+    if (firstWork && time >= '10:00' && c.mgrPhone && !(await st.get(key))) {
+      await st.put(key, date);
+      await waSend(this.env, c.mgrPhone, `📌 תזכורת חודשית: הודעת החיסורים לכל המתאמים.\nכדי לשלוח כתוב לי: *שלח הודעת חיסורים*\n\n${ABSENCE_MSG}`);
+    }
+  }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.oneOffCanc(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };
@@ -408,6 +430,14 @@ export class Store extends DurableObject {
   }
 }
 
+const ABSENCE_MSG = `היי צוות 👋
+בבקשה לא להתעלם 🤓 מההודעות על החיסורים מהבמבי, כי זה מתעדכן בסוף החודש *ומתקזז מהשכר*.
+כמובן הכל עפ"י חוק, ובניכוי ההפסקה שמגיעה לכם כחוק.
+כלומר: אם מגיעה לכם בחוק הפסקה של 30 דק׳, והחסרתם במהלך היום 45 דק׳ – ינוכו לכם מהשכר 15 דק׳.
+אם אתם לא מגיבים למנהל ה־AI של החברה, לא נוכל לנטר טעויות בסוף החודש. לכן אי מענה ייחשב כהסכמה שלכם לספירת דקות ההפסקה, ובמידת הצורך לקיזוז מהשכר החודשי.
+המשך יום מצוין! 🙏`;
+const SKIP_REPS = ['יבגני', 'אייל', 'בן ראובני', 'עידו', 'חיים מרקו'];
+const repList = docs => Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && r.active !== false && !SKIP_REPS.some(n => n.includes(' ') ? String(r.name || '').includes(n) : String(r.name || '').split(' ')[0] === n));
 export default {
   async scheduled(event, env, ctx) { ctx.waitUntil(env.DB.get(env.DB.idFromName('main')).cron()); },
   async fetch(req, env) {
