@@ -173,8 +173,14 @@ async function waIncoming(env, docs, body, store, approveFn) {
     const lastBoard = Date.now() - ((await store.get('owner:lastBoard')) || 0) < 15 * 60e3, ask = await store.get('owner:grpAsk');
     if ((grp && (wantBoard || lastBoard)) || (ask && Date.now() - ask < 10 * 60e3 && wantBoard)) {
       await store.delete('owner:grpAsk');
-      const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'boardshot', chat: OWNER }); await store.put('bambi:jobs', jobs.slice(-200));
-      return waSend(env, OWNER, 'מצלם את הלוח ושולח לקבוצה 📊 (כחצי דקה)');
+      const cfg = docs['config/main'] || {};
+      if (cfg.boardShotAdhoc) { // robot screenshot (needs the updated robot on the home PC)
+        const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'boardshot', chat: OWNER }); await store.put('bambi:jobs', jobs.slice(-200));
+        return waSend(env, OWNER, 'מצלם את הלוח ושולח לקבוצה 📊 (כחצי דקה)');
+      }
+      if (!cfg.waGroup) return waSend(env, OWNER, 'לא מוגדרת קבוצה 🙏');
+      const r = await waSend(env, cfg.waGroup, boardText(docs, ilNow().date, ilNow().time) + '\n\nיאללה צוות, ממשיכים לדחוף! 💪');
+      return waSend(env, OWNER, r.ok ? '✅ שלחתי את הלוח לקבוצה.' : 'לא הצלחתי לשלוח לקבוצה 🙏');
     }
     if (grp) { await store.put('owner:grpAsk', Date.now()); return waSend(env, OWNER, 'מה לשלוח לקבוצה? למשל "את הלוח" 🙂'); }
   }
