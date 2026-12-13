@@ -90,7 +90,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
   { // Yamit (view only): calendar of everyone, board, disconnected, daily/weekly/monthly stats
     const v = viewers(docs).find(x => x.chat === chat);
     const VIEW = /יומן|לוח|מנותק|סיכום|ממוצע|סטטיסטיק|נתונים|מי מוביל|תחזית|כמה (פגישות|תיאומים|הגעות|משימות|לידים)|ביצועים|דירוג/;
-    if (v && text && VIEW.test(text) && !/להזיז|לבטל|ביטל|תיאמתי|קבעתי|מעלה|כתובת/.test(text)) {
+    if (v && text && VIEW.test(text) && !/להזיז|לבטל|ביטל|תיאמתי|קבעתי|מעלה|כתובת|רלוונט/.test(text) && !/^\s*\d{1,2}\s*[.)\-:]/m.test(text) && !md.quotedMessage) {
       if (/תשלח|שלח ל/.test(text)) return waSend(env, chat, 'יש לך הרשאת צפייה בלבד 🙂 שליחה למתאמים – רק דרך חיים.');
       const { date, time } = ilNow(), q = text.replace(/[?!.]/g, '');
       let a = null;
