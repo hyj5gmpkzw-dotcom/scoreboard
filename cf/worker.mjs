@@ -270,9 +270,9 @@ export class Store extends DurableObject {
       for (const [, r] of repList(docs).filter(([, r]) => ['מאי', 'דרור', 'מיכל', 'מוטי'].includes(String(r.name || '').split(' ')[0]))) { const x = await waSend(this.env, r.phone, ABSENCE_MSG); if (x.ok) sent.push(r.name); }
       for (const m of mgrs) await waSend(this.env, m, `✅ ג׳וני: נשלחה הודעת החיסורים/קיזוז הפסקות ל: ${sent.join(', ') || 'אף אחד'}`);
     }
-    // monthly reminder to Haim: first working day (Sun-Thu) of the month, from 10:00
+    // monthly reminder to Haim: first Tuesday of the month, from 10:00
     const d = new Date(date + 'T12:00:00Z'), dow = d.getUTCDay(), dom = d.getUTCDate();
-    const firstWork = dow <= 4 && (dom === 1 || (dom <= 3 && dow === 0));
+    const firstWork = dow === 2 && dom <= 7; // first Tuesday of the month
     const key = 'remind:absence:' + date.slice(0, 7);
     if (firstWork && time >= '10:00' && c.mgrPhone && !(await st.get(key))) {
       await st.put(key, date);
