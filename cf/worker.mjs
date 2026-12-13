@@ -340,6 +340,7 @@ export class Store extends DurableObject {
       if (day.offAlert[id]) continue;
       day.offAlert[id] = time; changed = true;
       const rep = docs['reps/' + id] || {}, first = String(rep.name || '').split(' ')[0], fem = /^(ימית|מאי|מיכל)$/.test(first) || rep.female;
+      if ((cfg.noAlert || ['יבגני']).includes(first) || rep.noAlert) continue; // not a coordinator (e.g. Yevgeni – technical)
       if (rep.phone) {
         await waSend(env, rep.phone, `היי ${first}, ראיתי שהבמבי שלך כבוי מ־${lg.last} (כבר ${now - last} דקות) ו${fem ? 'את' : 'אתה'} גם לא ${fem ? 'מחוברת' : 'מחובר'} לטוצ'אט.\nלמה ${fem ? 'הפסקת' : 'הפסקת'} את העבודה? ${fem ? 'כתבי' : 'כתוב'} לי בקצרה 🙏\nואם זו טעות – ${fem ? 'התחברי' : 'התחבר'} מחדש לבמבי.`);
         await this.ctx.storage.put('offask:' + waChat(rep.phone), { id, name: rep.name, since: lg.last, at: Date.now() });
