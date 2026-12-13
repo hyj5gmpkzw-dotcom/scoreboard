@@ -358,14 +358,15 @@ export function fallenText(f) {
 }
 
 // Morning message when a coordinator first logs in: their cancellations from the last 14 days + rebook potential.
-export function cancMorningText(docs, repId, today) {
+export function cancMorningText(docs, repId, today, skip) { return (cancMorning(docs, repId, today, skip) || {}).text || null; }
+export function cancMorning(docs, repId, today, skip) {
   const rep = docs['reps/' + repId]; if (!rep) return null;
   const first = String(rep.name || '').split(' ')[0], f = /^(ימית|מאי|מיכל)$/.test(first) || rep.female, G = (m, w) => f ? w : m;
   const later = new Set(); // clients that already have a new (not canceled) meeting
   for (let d = today; d <= addD(today, 30); d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) if (m.rep === repId && !m.canc) later.add(m.ph5 || m.client);
   const seen = new Set(), list = [];
   for (let d = addD(today, -1); d >= addD(today, -14); d = addD(d, -1)) for (const m of docs['days/' + d]?.cal || []) {
-    if (m.rep !== repId || !m.canc) continue; const k = m.ph5 || m.client; if (seen.has(k) || later.has(k)) continue; seen.add(k); list.push({ ...m, date: d });
+    if (m.rep !== repId || !m.canc) continue; const k = m.ph5 || m.client; if (seen.has(k) || later.has(k) || (skip && skip[k])) continue; seen.add(k); list.push({ ...m, date: d });
   }
   if (!list.length) return null;
   // arrival rate: last 30 days, meetings that already happened (arrived / (arrived + canceled + no-show))
@@ -376,5 +377,33 @@ export function cancMorningText(docs, repId, today) {
   const L = [`בוקר טוב ${first} ☀️`, `אלה הביטולים שלך מהשבועיים האחרונים (${list.length}):`];
   for (const m of list.slice(0, 15)) L.push(`• ${m.client} …${m.ph5 || ''} (${m.date.slice(8, 10)}.${m.date.slice(5, 7)})`);
   L.push('', `📈 יחס ההגעה שלך הוא ${Math.round(rate * 100)}%`, `אם ${G('תתקשר', 'תתקשרי')} לתאם מחדש את כולם – כנראה יגיעו לך עוד ${Y} כבר השבוע!`, `${G('אתה עומד', 'את עומדת')} על ${R} הגעות החודש – אם ${G('תתאם', 'תתאמי')} את אלו ${G('תוסיף', 'תוסיפי')} לך בקלות עוד ${Y} 🚀`, '', `${G('תזכור', 'תזכרי')} שאת הלידים האלה הכי קל לתאם!`, 'זה רק שיחת תזכורת קצרה ובוםם💣 תיאום!', `${G('תעשה', 'תעשי')} את זה עכשיו, דבר ראשון על הבוקר 💪`);
-  return L.join('\n');
+  return { text: L.join('\n'), list: list.slice(0, 15).map(m => ({ key: m.ph5 || m.client, client: m.client, ph5: m.ph5 || '' })) };
+}
+
+// Coordinator answered the cancellations list: closing line ("עבודה טובה!" + one of 20 pump-ups).
+export function cancCheer(fem) {
+  const G = (m, w) => fem ? w : m;
+  const L = [
+    `צריך ${G('להפעיל', 'להפעיל')} מנועים ⛽️🚀 ולתאם עוד!`,
+    `עכשיו גז על הדוושה ⛽️ – יאללה לתיאום הבא! 🚀`,
+    `ממשיכים לחייג – הפגישה הבאה מחכה ${G('לך', 'לך')} 📞🔥`,
+    `${G('תדליק', 'תדליקי')} טורבו 🏎️ ותביא${G('', 'י')} עוד תיאום היום!`,
+    `כל שיחה מקרבת לפגישה הבאה – יאללה קדימה! 💪📞`,
+    `הלוח מחכה לתיאום הבא שלך 📊🚀`,
+    `${G('שים', 'שימי')} את הביטולים מאחור ו${G('תתמקד', 'תתמקדי')} בחדשים – הולכים על עוד! 🎯`,
+    `אנרגיות למעלה ⚡ – עוד תיאום ואת${G('ה', '')} בטופ!`,
+    `${G('יאללה אלוף', 'יאללה אלופה')} 🏆 – ממשיכים לתאם!`,
+    `מנוע חם 🔥 – עכשיו רק להוסיף עוד פגישות ליומן 📅`,
+    `טנק מלא ⛽️, מסלול פנוי 🛫 – ממריאים לתיאום הבא!`,
+    `${G('תן', 'תני')} בראש 💥 – היום זה יום של תיאומים!`,
+    `הטלפון הוא הנשק שלך 📞 – עוד כמה שיחות ובום 💣 תיאום!`,
+    `לא עוצרים עכשיו – ${G('תחייג', 'תחייגי')} לליד הבא 🚀`,
+    `כל "לא" מקרב ל"כן" הבא 💪 – קדימה!`,
+    `${G('תלחץ', 'תלחצי')} על הגז ⛽️ – יש עוד זמן לתאם היום!`,
+    `הקצב שלך קובע את התוצאה 🏁 – ממשיכים!`,
+    `עוד תיאום אחד וזה כבר יום מעולה 🌟`,
+    `סוללה מלאה 🔋 – יאללה לשיחה הבאה!`,
+    `${G('תראה', 'תראי')} להם מה זה מתאם${G('', 'ת')} של דרך ארץ 🚀🔥`,
+  ];
+  return 'עבודה טובה! 👏\n' + L[Math.floor(Math.random() * L.length)];
 }

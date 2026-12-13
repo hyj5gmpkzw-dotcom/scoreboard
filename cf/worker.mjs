@@ -103,6 +103,24 @@ async function waIncoming(env, docs, body, store, approveFn) {
       return;
     }
   }
+  if (chat !== OWNER && chat.endsWith('@c.us') && text) { // reply to the morning cancellations list
+    const cs = await store.get('canc:sent:' + chat), qt = String(md.quotedMessage?.textMessage || md.quotedMessage?.caption || '');
+    const looks = /הביטולים שלך/.test(qt) || /מעוניינ|ניסיתי|לא (היה |היו )?(עלי|אצלי|שלי)|לא קבעתי|לא אני|תיאמתי|קבעתי|לא עונ/.test(text);
+    if (cs && cs.list?.length && Date.now() - cs.at < 30 * 3600e3 && looks && !/^\s*(תודה|סבבה|אוקיי|ok|👍)\s*$/i.test(text)) {
+      const { cancReply } = await import('./brain.mjs'), { cancCheer } = await import('./johnny.mjs');
+      const r = await cancReply(env, cs.list, text);
+      if (r) {
+        const rep = docs['reps/' + cs.repId] || {}, first = String(rep.name || '').split(' ')[0], fem = /^(ימית|מאי|מיכל)$/.test(first) || rep.female;
+        const skip = (await store.get('canc:skip:' + cs.repId)) || {}, done = [...r.not_interested, ...r.rebooked, ...r.not_mine];
+        for (const i of done) skip[cs.list[i].key] = cs.date || true;
+        await store.put('canc:skip:' + cs.repId, skip);
+        const L = [`תודה ${first} 🙏${done.length ? ` עדכנתי – לא אשלח לך שוב את ${done.length === cs.list.length ? 'הביטולים האלה' : done.map(i => cs.list[i].client).join(', ')}.` : ''}`];
+        if (r.not_mine.length) L.push(`לגבי ${r.not_mine.map(i => cs.list[i].client).join(', ')} – כרגע אין לי יכולת לעזור לך עם לידים שלא ${fem ? 'עלייך, את מוזמנת' : 'עליך, אתה מוזמן'} לפנות לעידו לסיוע 🙏`);
+        L.push('', cancCheer(fem));
+        return waSend(env, chat, L.join('\n'));
+      }
+    }
+  }
   if (chat !== OWNER && await assist({ env, docs, store, send: (to, t, q) => waSend(env, to, t, q), body, owner: OWNER })) return;
   if (chat === OWNER && text) { // Haim only: fix new leads -> Ben Reuveni + status "חדש"
     const fx = await store.get('nlfix:' + chat);
@@ -247,7 +265,7 @@ export class Store extends DurableObject {
   async morningCanc(docs, day, date, time) {
     const d = new Date(date + 'T12:00:00Z').getUTCDay(); if (d > 4 || String(time || '') > '14:00') return;
     const cfg = docs['config/main'] || {}; if (cfg.morningCanc === false || date < (cfg.morningCancFrom || '2026-12-14')) return;
-    const { cancMorningText } = await import('./johnny.mjs');
+    const { cancMorning } = await import('./johnny.mjs');
     const skip = cfg.noAlert || ['יבגני', 'אייל', 'בן ראובני', 'עידו', 'חיים מרקו'];
     for (const [id, lg] of Object.entries(day.login || {})) {
       if (!lg.first) continue;
@@ -255,7 +273,8 @@ export class Store extends DurableObject {
       const rep = docs['reps/' + id] || {}, first = String(rep.name || '').split(' ')[0];
       await this.ctx.storage.put(k, time || '1');
       if (!rep.phone || rep.active === false || skip.some(n => n.includes(' ') ? String(rep.name || '').includes(n) : first === n)) continue;
-      const t = cancMorningText(docs, id, date); if (t) await waSend(this.env, rep.phone, t);
+      const c = cancMorning(docs, id, date, (await this.ctx.storage.get('canc:skip:' + id)) || {});
+      if (c) { await waSend(this.env, rep.phone, c.text); await this.ctx.storage.put('canc:sent:' + waChat(rep.phone), { at: Date.now(), repId: id, date, list: c.list }); }
     }
   }
   // One-time (Haim, Sun 13.12): cancellations message to everyone now, Moti half an hour later.
@@ -269,6 +288,18 @@ export class Store extends DurableObject {
     const moti = ([, r]) => String(r.name || '').startsWith('מוטי');
     await go(x => !moti(x), 'oneoff:mc:2026-12-13:all');
     if (time >= '10:45') await go(moti, 'oneoff:mc:2026-12-13:moti');
+  }
+  async cancSeed() {
+    const { date } = ilNow(), st = this.ctx.storage; if (date !== '2026-12-13' || await st.get('oneoff:cancseed')) return;
+    await st.put('oneoff:cancseed', 1);
+    const docs = await this.all(), { cancMorning, cancCheer } = await import('./johnny.mjs');
+    for (const [k, r] of repList(docs)) {
+      const id = k.slice(5), c = cancMorning(docs, id, date); if (!c) continue;
+      if (String(r.name || '').split(' ')[0] === 'מיכל') { // she already answered at 15:03: all tried / not interested, Yigal Biton not hers
+        const skip = {}; for (const m of c.list) skip[m.key] = date; await st.put('canc:skip:' + id, skip);
+        await waSend(this.env, r.phone, `תודה מיכל 🙏 עדכנתי – לא אשלח לך שוב את הביטולים האלה.\nלגבי יגאל ביטון – כרגע אין לי יכולת לעזור לך עם לידים שלא עלייך, את מוזמנת לפנות לעידו לסיוע 🙏\n\n${cancCheer(true)}`);
+      } else await st.put('canc:sent:' + waChat(r.phone), { at: Date.now(), repId: id, date, list: c.list });
+    }
   }
   async absenceMsg() {
     const { date, time } = ilNow(), st = this.ctx.storage, docs = await this.all(), c = docs['config/main'] || {};
@@ -310,7 +341,7 @@ export class Store extends DurableObject {
   }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };

@@ -51,3 +51,24 @@ export async function answer(env, question, snapshot) {
     const j = await r.json(); return (j.content || []).map(x => x.text || '').join('').trim() || null;
   } catch { return null; }
 }
+
+// A coordinator answered the morning cancellations list. Which clients are: not interested / already rebooked / not on them.
+// list = [{client}], returns { not_interested:[i], rebooked:[i], not_mine:[i] } (indexes into list) or null.
+export async function cancReply(env, list, text) {
+  if (!env.ANTHROPIC_API_KEY || !text) return null;
+  const sys = `מתאם פגישות קיבל רשימת לקוחות שביטלו פגישה וענה עליה. החזר JSON בלבד:
+{"not_interested":[מספרים],"rebooked":[מספרים],"not_mine":[מספרים]}
+not_interested = ניסה/דיבר והלקוח לא מעוניין, לא עונה, או "השאר/כולם לא מעוניינים".
+rebooked = תיאם/קבע מחדש.
+not_mine = המתאם טוען שהלקוח לא שלו / לא קבע לו את הפגישה / לא היה עליו.
+"השאר" = כל מי שלא הוזכר בשמו. מספרים = מספרי השורות ברשימה. לקוח שלא ברור מה איתו – אל תכלול.`;
+  const L = list.map((m, i) => `${i + 1}. ${m.client}`).join('\n');
+  try {
+    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: env.BRAIN_MODEL || 'claude-haiku-5-5', max_tokens: 200, system: sys, messages: [{ role: 'user', content: `הרשימה:\n${L}\n\nתשובת המתאם: ${text.slice(0, 800)}` }] }) });
+    if (!r.ok) return null;
+    const j = await r.json(), t = (j.content || []).map(x => x.text || '').join(''), m = /\{[\s\S]*\}/.exec(t); if (!m) return null;
+    const o = JSON.parse(m[0]), fix = a => [...new Set((Array.isArray(a) ? a : []).map(n => +n - 1).filter(n => n >= 0 && n < list.length))];
+    return { not_interested: fix(o.not_interested), rebooked: fix(o.rebooked), not_mine: fix(o.not_mine) };
+  } catch { return null; }
+}
