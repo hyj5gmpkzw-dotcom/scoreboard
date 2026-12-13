@@ -415,13 +415,13 @@ export function agentMeetings(docs, repId, today, skip) {
   const first = String(rep.name || '').split(' ')[0], f = /^(ימית|מאי|מיכל)$/.test(first) || rep.female, G = (m, w) => f ? w : m;
   const seen = new Set(), list = [];
   for (let d = addD(today, -14); d < today; d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
-    if (m.rep !== repId || m.arr !== 1) continue; const k = m.ph5 || m.client; if (seen.has(k) || (skip && skip[k])) continue; seen.add(k);
-    list.push({ key: k, client: m.client, ph5: m.ph5 || '', date: d, time: m.time || '' });
+    if (!(m.users || []).includes(repId) || m.arr !== 1) continue; const k = m.ph5 || m.client; // the agent is attached to the meeting (old calendar filtered by נציג) if (seen.has(k) || (skip && skip[k])) continue; seen.add(k);
+    list.push({ key: k, client: m.client, ph5: m.ph5 || '', date: d, time: m.time || '', coord: (docs['reps/' + m.rep]?.name || m.coordRaw || '').split(' ')[0] });
   }
   if (!list.length) return null;
   const L = list.slice(0, 30);
   const T = [`בוקר טוב ${first} ☀️`, `אלה הפגישות שהתקיימו אצלך בשבועיים האחרונים (${L.length}):`, ''];
-  L.forEach((m, i) => T.push(`${i + 1}. ${m.client}${m.ph5 ? ' …' + m.ph5 : ''} (${m.date.slice(8, 10)}.${m.date.slice(5, 7)})`));
+  L.forEach((m, i) => T.push(`${i + 1}. ${m.client}${m.ph5 ? ' …' + m.ph5 : ''} (${m.date.slice(8, 10)}.${m.date.slice(5, 7)})${m.coord ? ' – ' + m.coord : ''}`));
   T.push('', `${G('תכתוב', 'תכתבי')} לי בקצרה מה קורה עם כל אחד (לפי המספר) 🙏`, `פגישה שכבר לא רלוונטית – ${G('תכתוב', 'תכתבי')} "לא רלוונטי" ואוריד אותה מהרשימה.`);
   return { text: T.join('\n'), list: L, fem: !!f };
 }

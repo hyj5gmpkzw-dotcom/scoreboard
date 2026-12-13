@@ -196,6 +196,8 @@ async function waIncoming(env, docs, body, store, approveFn) {
     return;
   }
   const { date, time } = ilNow();
+  if (/הפעל.*פגישות (ה)?סוכנים/.test(text)) { await store.put('agm:ready', Date.now()); return waSend(env, OWNER, '✅ הופעל: מחר ב־9:00 הסוכנים יקבלו את רשימת הפגישות שלהם.'); }
+  if (/עצור.*פגישות (ה)?סוכנים/.test(text)) { await store.delete('agm:ready'); return waSend(env, OWNER, '⏸️ עצרתי את רשימת הפגישות לסוכנים.'); }
   if (/פגישות (ה)?סוכנים|דוגמ.*סוכנים/.test(text)) { // preview of the 09:00 agents' lists, to Haim only
     const { isAgent, agentMeetings } = await import('./johnny.mjs'), out = [];
     for (const [k, r] of Object.entries(docs)) if (k.startsWith('reps/') && r.active !== false && isAgent(r)) { const a = agentMeetings(docs, k.slice(5), date, (await store.get('agm:skip:' + k.slice(5))) || {}); out.push(a ? `👤 *${r.name}*\n${a.text}` : `👤 *${r.name}* – אין פגישות שסומנו V בשבועיים האחרונים`); }
