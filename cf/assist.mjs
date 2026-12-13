@@ -264,7 +264,7 @@ export async function assist({ env, docs, store, send, body, owner }) {
 // After the robot ran a job in Bambi: tell the coordinator and the managers (Haim, Ido, Ben).
 export async function jobResult(docs, j, send) {
   const cfg = docs['config/main'] || {}, rep = docs['reps/' + j.rep] || { name: j.repName }, G = g(rep);
-  const mgrs = [['חיים', cfg.mgrPhone], ['עידו', cfg.idoPhone], ['בן', cfg.partnerPhone]].filter(x => x[1]);
+  const mgrs = cfg.mgrGroup ? [['הנהלה', cfg.mgrGroup]] : [['חיים', cfg.mgrPhone], ['עידו', cfg.idoPhone], ['בן', cfg.partnerPhone]].filter(x => x[1]);
   const line = meetLine(j.meeting);
   if (j.action === 'home') {
     const cl = `${j.meeting?.client || ''} ${j.meeting?.phone || ''}`.trim();

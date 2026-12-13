@@ -19,6 +19,8 @@ async function tokenFor(env, c) {
 const isAdmin = async (req, env) => !!env.ADMIN_CODE && req.headers.get('x-auth') === await tokenFor(env, env.ADMIN_CODE);
 
 // ---- WhatsApp via Green API (secrets GREEN_ID, GREEN_TOKEN; optional GREEN_URL) ----
+const mgrTargets = (docs, list) => { const g = (docs['config/main'] || {}).mgrGroup; return g ? [g] : [...new Set(list.filter(Boolean))]; }; // management messages go to the managers' group when set
+const MGR_INTRO = 'היי 👋 מעכשיו לא אטריד אתכם בפרטי.\nאודיע כאן על כל יציאה מהמערכת וחזרה לעבודה,\nובסוף היום אעדכן סיכום: כמה זמן נעדר כל עובד בסה״כ.\n– ג׳וני 🤖';
 const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) return to; let d = to.replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '972' + d.slice(1); return d.length >= 11 ? d + '@c.us' : ''; };
 async function waSend(env, to, message, quotedMessageId) {
   if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
@@ -67,6 +69,12 @@ function calText(docs, date) {
 async function waIncoming(env, docs, body, store, approveFn) {
   if (body?.typeWebhook !== 'incomingMessageReceived') return;
   const chat = body.senderData?.chatId || '', md = body.messageData || {};
+  if (chat.endsWith('@g.us') && /העדרויות/.test(body.senderData?.chatName || '')) {
+    const cfg = docs['config/main'] || {};
+    if (cfg.mgrGroup !== chat) { await store.put('doc:config/main', { ...cfg, mgrGroup: chat }); await waSend(env, chat, MGR_INTRO); }
+    return;
+  }
+  if (chat.endsWith('@g.us') && chat === (docs['config/main'] || {}).mgrGroup) return;
   let text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
   if (await docsFlow({ docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
@@ -75,7 +83,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
     if (ask && Date.now() - ask.at < 3 * 3600e3) {
       await store.delete('offask:' + chat);
       const cfg = docs['config/main'] || {};
-      for (const ph of new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone].filter(Boolean))) await waSend(env, ph, `📩 ${ask.name} ענה למה הפסיק לעבוד (במבי כבוי מ־${ask.since}):\n"${text.slice(0, 500)}"`);
+      for (const ph of mgrTargets(docs, [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone])) await waSend(env, ph, `📩 ${ask.name} ענה למה הפסיק לעבוד (במבי כבוי מ־${ask.since}):\n"${text.slice(0, 500)}"`);
       return waSend(env, chat, 'תודה, העברתי למנהלים 👍');
     }
   }
@@ -257,14 +265,14 @@ export class Store extends DurableObject {
     const reps = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && r.active !== false && !skip.some(n => n.includes(' ') ? String(r.name || '').includes(n) : String(r.name || '').split(' ')[0] === n));
     const go = async (filter, key) => { if (await this.ctx.storage.get(key)) return; await this.ctx.storage.put(key, time); const sent = [];
       for (const [k, r] of reps.filter(filter)) { const t = cancMorningText(docs, k.slice(5), date); if (t) { await waSend(this.env, r.phone, t); sent.push(r.name); } }
-      const c = docs['config/main'] || {}; if (c.mgrPhone) await waSend(this.env, c.mgrPhone, `✅ שלחתי את הודעת הביטולים ל: ${sent.join(', ') || 'אף אחד (אין ביטולים)'}`); };
+      const c = docs['config/main'] || {}; for (const to of mgrTargets(docs, [c.mgrPhone])) await waSend(this.env, to, `✅ שלחתי את הודעת הביטולים ל: ${sent.join(', ') || 'אף אחד (אין ביטולים)'}`); };
     const moti = ([, r]) => String(r.name || '').startsWith('מוטי');
     await go(x => !moti(x), 'oneoff:mc:2026-12-13:all');
     if (time >= '10:45') await go(moti, 'oneoff:mc:2026-12-13:moti');
   }
   async absenceMsg() {
     const { date, time } = ilNow(), st = this.ctx.storage, docs = await this.all(), c = docs['config/main'] || {};
-    const mgrs = [c.mgrPhone, c.idoPhone, c.partnerPhone].filter(Boolean);
+    const mgrs = mgrTargets(docs, [c.mgrPhone, c.idoPhone, c.partnerPhone]);
     if (date === '2026-12-13' && !(await st.get('oneoff:absence:2026-12-13'))) { // one-time: מאי, דרור, מיכל, מוטי
       await st.put('oneoff:absence:2026-12-13', time); const sent = [];
       for (const [, r] of repList(docs).filter(([, r]) => ['מאי', 'דרור', 'מיכל', 'מוטי'].includes(String(r.name || '').split(' ')[0]))) { const x = await waSend(this.env, r.phone, ABSENCE_MSG); if (x.ok) sent.push(r.name); }
@@ -279,9 +287,29 @@ export class Store extends DurableObject {
       await waSend(this.env, c.mgrPhone, `📌 תזכורת חודשית: הודעת החיסורים לכל המתאמים.\nכדי לשלוח כתוב לי: *שלח הודעת חיסורים*\n\n${ABSENCE_MSG}`);
     }
   }
+  async mgrGroupTasks() {
+    const st = this.ctx.storage, docs = await this.all(), cfg = docs['config/main'] || {}, { date, time } = ilNow();
+    if (!cfg.mgrGroup && this.env.GREEN_ID && !(await st.get('mgrgroup:tried:' + date + time.slice(0, 2)))) { // find the group by name
+      await st.put('mgrgroup:tried:' + date + time.slice(0, 2), 1);
+      try {
+        const r = await fetch(`${greenBase(this.env)}/getContacts/${this.env.GREEN_TOKEN}`); const L = await r.json();
+        const g = (Array.isArray(L) ? L : []).find(x => /@g\.us$/.test(x.id || '') && /העדרויות/.test(x.name || x.contactName || ''));
+        if (g) { cfg.mgrGroup = g.id; await st.put('doc:config/main', cfg); await waSend(this.env, g.id, MGR_INTRO); }
+      } catch (e) {}
+    }
+    // end of day (Sun-Thu, after the alert window): total time away per coordinator
+    const dow = new Date(date + 'T12:00:00Z').getUTCDay(), until = cfg.alertUntil || '17:00';
+    if (!cfg.mgrGroup || dow > 4 || time < until || (await st.get('absum:' + date))) return;
+    await st.put('absum:' + date, time);
+    const day = docs['days/' + date] || {}, tot = { ...(day.absent || {}) };
+    for (const [id, a] of Object.entries(day.offAlert || {})) if (a && a.sent && a.since) tot[id] = (tot[id] || 0) + Math.max(0, hm(until) - hm(a.since)); // still away at closing
+    const fmt = m => m >= 60 ? `${Math.floor(m / 60)} שע׳ ו־${m % 60} דק׳` : `${m} דק׳`;
+    const rows = Object.entries(tot).filter(([, m]) => m > 0).sort((a, b) => b[1] - a[1]).map(([id, m]) => `• ${(docs['reps/' + id] || {}).name || id} – ${fmt(m)}`);
+    await waSend(this.env, cfg.mgrGroup, `📋 סיכום העדרויות היום (${until.slice(0, 5)}):\n` + (rows.length ? rows.join('\n') : 'אף אחד לא נעדר היום 👏'));
+  }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };
@@ -389,7 +417,7 @@ export class Store extends DurableObject {
     if (day && r.status === 200 && !b.tochatError && b.login) { try { if (await this.alerts(db.docs, day, b.time)) r.changed.push('days/' + b.date); } catch (e) {} }
     if (day && r.status === 200 && b.login && b.date) { try { await this.morningCanc(db.docs, day, b.date, b.time); } catch (e) {} }
     for (const k of [...new Set(r.changed)]) await this.ctx.storage.put('doc:' + k, db.docs[k]);
-    if (b && b.nlNotify && r.status === 200) { try { const { newLeadsAlert } = await import('./johnny.mjs'); const t = newLeadsAlert(db.docs); const c = db.docs['config/main'] || {}; if (t) for (const to of [c.mgrPhone, c.partnerPhone, c.idoPhone].filter(Boolean)) await waSend(this.env, to, t); } catch (e) {} }
+    if (b && b.nlNotify && r.status === 200) { try { const { newLeadsAlert } = await import('./johnny.mjs'); const t = newLeadsAlert(db.docs); const c = db.docs['config/main'] || {}; if (t) for (const to of mgrTargets(db.docs, [c.mgrPhone, c.partnerPhone, c.idoPhone])) await waSend(this.env, to, t); } catch (e) {} }
     return r;
   }
   // A rep who logged in today and has been out of Bambi 10+ min (and isn't active in ToChat) gets one WhatsApp per disconnect; so does the manager.
@@ -404,13 +432,14 @@ export class Store extends DurableObject {
       const last = hm(lg.last), tc = hm(day.tcActive?.[id]);
       const offNow = last != null && now - last > off && !(tc != null && now - tc <= off);
       const rep = docs['reps/' + id] || {}, first = String(rep.name || '').split(' ')[0], fem = /^(ימית|מאי|מיכל)$/.test(first) || rep.female;
-      const mgrList = () => new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone, ...viewers(docs).filter(v => v.id !== id).map(v => v.phone)].filter(Boolean));
+      const mgrList = () => mgrTargets(docs, [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone, ...viewers(docs).filter(v => v.id !== id).map(v => v.phone)]);
       if (!offNow) {
         const a = day.offAlert[id];
         if (a) {
           delete day.offAlert[id]; changed = true;
           if (typeof a === 'object' && a.sent) { // back to work: tell the managers how long they were away
             const back = [lg.last, day.tcActive?.[id]].filter(Boolean).sort().pop() || time, mins = hm(back) - hm(a.since);
+            day.absent = day.absent || {}; day.absent[id] = (day.absent[id] || 0) + Math.max(0, mins);
             for (const ph of mgrList()) await waSend(env, ph, `✅ ${rep.name || 'מתאם'} ${fem ? 'חזרה' : 'חזר'} לעבוד ב־${back} – ${fem ? 'נעדרה' : 'נעדר'} ${mins >= 60 ? `${Math.floor(mins / 60)} שע׳ ו־${mins % 60} דק׳` : `${mins} דק׳`} (מ־${a.since}).`);
           }
         }

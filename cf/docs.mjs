@@ -95,7 +95,7 @@ export async function docsFlow({ docs, store, send, body, owner }) {
 
 export async function docsResult(docs, j, send) {
   const cfg = docs['config/main'] || {};
-  const mgrs = [['חיים', cfg.mgrPhone], ['עידו', cfg.idoPhone], ['בן', cfg.partnerPhone]].filter(x => x[1]);
+  const mgrs = cfg.mgrGroup ? [['הנהלה', cfg.mgrGroup]] : [['חיים', cfg.mgrPhone], ['עידו', cfg.idoPhone], ['בן', cfg.partnerPhone]].filter(x => x[1]);
   const cl = `${j.client || ''} ${j.phone}`.trim(), list = (j.files || []).map(f => f.desc).join(' + ');
   if (j.status === 'done') {
     if (j.chat) await send(j.chat, `הועלה לתיק של ${cl} ✅\n📎 ${list}`);
