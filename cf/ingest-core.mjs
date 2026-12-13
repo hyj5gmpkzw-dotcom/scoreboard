@@ -64,13 +64,8 @@ export function applyIngest(db, b) {
     day.tcActive = day.tcActive || {};
     for (const r of b.tochat) {
       const id = idOf(r.name); if (!id) { unmatched.add(norm(r.name)); continue; }
-      const prev = day.tc[id], calls = num(r.calls), handled = num(r.handled);
-      day.tc[id] = { calls, handled, closings: num(r.closings), status: String(r.status || ''), at: b.time };
-      const st = String(r.status || '');
-      // working in ToChat = online status (פעיל/בשיחה/מחייג/זמין/הפסקה קצרה…) or calls/handled went up since the last reading
-      const online = /פעיל|שיחה|מחייג|חיוג|זמין|מחובר|online|busy|call/i.test(st) && !/לא פעיל|לא מחובר|כבוי|מנותק|offline/i.test(st);
-      const moved = prev && ((calls ?? 0) > (prev.calls ?? 0) || (handled ?? 0) > (prev.handled ?? 0));
-      if (online || moved) day.tcActive[id] = b.time;
+      day.tc[id] = { calls: num(r.calls), handled: num(r.handled), closings: num(r.closings), status: String(r.status || ''), at: b.time };
+      const st = String(r.status || ''); if (/פעיל/.test(st) && !/לא פעיל|כבוי/.test(st)) day.tcActive[id] = b.time; else delete day.tcActive[id];
     }
   }
   if (b.tochatError) day.tcError = { at: b.time, msg: String(b.tochatError).slice(0, 300) };
