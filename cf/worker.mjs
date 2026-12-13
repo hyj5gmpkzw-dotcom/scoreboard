@@ -196,6 +196,12 @@ async function waIncoming(env, docs, body, store, approveFn) {
     return;
   }
   const { date, time } = ilNow();
+  if (/פגישות (ה)?סוכנים|דוגמ.*סוכנים/.test(text)) { // preview of the 09:00 agents' lists, to Haim only
+    const { isAgent, agentMeetings } = await import('./johnny.mjs'), out = [];
+    for (const [k, r] of Object.entries(docs)) if (k.startsWith('reps/') && r.active !== false && isAgent(r)) { const a = agentMeetings(docs, k.slice(5), date, (await store.get('agm:skip:' + k.slice(5))) || {}); out.push(a ? `👤 *${r.name}*\n${a.text}` : `👤 *${r.name}* – אין פגישות שסומנו V בשבועיים האחרונים`); }
+    for (const t of out) await waSend(env, OWNER, t);
+    return;
+  }
   if (/רשימת (ה)?הנהלה|לא רלוונטיים/.test(text)) {
     const mg = (await store.get('doc:mgmt/irrelevant')) || { list: [] }, L = mg.list.slice(-40);
     return waSend(env, OWNER, L.length ? '🗂️ רשימת הנהלה – פגישות שהסוכנים סימנו כלא רלוונטיות:\n' + L.map(x => `• ${x.client}${x.ph5 ? ' …' + x.ph5 : ''} – ${String(x.agent || '').split(' ')[0]} (פגישה ${x.meeting.slice(8, 10)}.${x.meeting.slice(5, 7)})${x.reason ? ' – ' + x.reason : ''}`).join('\n') : 'הרשימה ריקה כרגע 👍');
