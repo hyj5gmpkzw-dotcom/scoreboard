@@ -20,7 +20,7 @@ const isAdmin = async (req, env) => !!env.ADMIN_CODE && req.headers.get('x-auth'
 
 // ---- WhatsApp via Green API (secrets GREEN_ID, GREEN_TOKEN; optional GREEN_URL) ----
 const mgrTargets = (docs, list) => { const g = (docs['config/main'] || {}).mgrGroup; return g ? [g] : [...new Set(list.filter(Boolean))]; }; // management messages go to the managers' group when set
-const MGR_INTRO = 'היי 👋 מעכשיו לא אטריד אתכם בפרטי.\nאודיע כאן על כל יציאה מהמערכת וחזרה לעבודה,\nובסוף היום אעדכן סיכום: כמה זמן נעדר כל עובד בסה״כ.\n– ג׳וני 🤖';
+const MGR_INTRO = 'היי 👋 מעכשיו לא אטריד אתכם בפרטי בנושא העדרויות.\nאודיע כאן על כל יציאה מהמערכת וחזרה לעבודה (בימים א׳–ה׳, 08:30–18:30),\nוב־18:30 אעדכן סיכום: כמה זמן נעדר כל עובד בסה״כ.\n– ג׳וני 🤖';
 const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) return to; let d = to.replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '972' + d.slice(1); return d.length >= 11 ? d + '@c.us' : ''; };
 async function waSend(env, to, message, quotedMessageId) {
   if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
@@ -71,7 +71,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
   const chat = body.senderData?.chatId || '', md = body.messageData || {};
   if (chat.endsWith('@g.us') && /העדרויות/.test(body.senderData?.chatName || '')) {
     const cfg = docs['config/main'] || {};
-    if (cfg.mgrGroup !== chat) { await store.put('doc:config/main', { ...cfg, mgrGroup: chat }); await waSend(env, chat, MGR_INTRO); }
+    if (cfg.mgrGroup !== chat) { await store.put('doc:config/main', { ...cfg, mgrGroup: chat }); await store.put('mgrintro:v2', Date.now()); await waSend(env, chat, MGR_INTRO); }
     return;
   }
   if (chat.endsWith('@g.us') && chat === (docs['config/main'] || {}).mgrGroup) return;
@@ -294,9 +294,10 @@ export class Store extends DurableObject {
       try {
         const r = await fetch(`${greenBase(this.env)}/getContacts/${this.env.GREEN_TOKEN}`); const L = await r.json();
         const g = (Array.isArray(L) ? L : []).find(x => /@g\.us$/.test(x.id || '') && /העדרויות/.test(x.name || x.contactName || ''));
-        if (g) { cfg.mgrGroup = g.id; await st.put('doc:config/main', cfg); await waSend(this.env, g.id, MGR_INTRO); }
+        if (g) { cfg.mgrGroup = g.id; await st.put('doc:config/main', cfg); await st.put('mgrintro:v2', time); await waSend(this.env, g.id, MGR_INTRO); }
       } catch (e) {}
     }
+    if (cfg.mgrGroup && !(await st.get('mgrintro:v2'))) { await st.put('mgrintro:v2', time); await waSend(this.env, cfg.mgrGroup, MGR_INTRO); }
     // end of day (Sun-Thu, after the alert window): total time away per coordinator
     const dow = new Date(date + 'T12:00:00Z').getUTCDay(), until = '18:30';
     if (!cfg.mgrGroup || dow > 4 || time < until || (await st.get('absum:' + date))) return;
