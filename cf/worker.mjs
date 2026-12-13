@@ -229,9 +229,21 @@ export class Store extends DurableObject {
       const t = cancMorningText(docs, id, date); if (t) await waSend(this.env, rep.phone, t);
     }
   }
+  // One-time (Haim, Sun 13.12): cancellations message to everyone now, Moti half an hour later.
+  async oneOffCanc() {
+    const { date, time } = ilNow(); if (date !== '2026-12-13') return;
+    const docs = await this.all(), { cancMorningText } = await import('./johnny.mjs'), skip = ['יבגני', 'אייל', 'בן ראובני', 'עידו', 'חיים מרקו'];
+    const reps = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && r.active !== false && !skip.some(n => n.includes(' ') ? String(r.name || '').includes(n) : String(r.name || '').split(' ')[0] === n));
+    const go = async (filter, key) => { if (await this.ctx.storage.get(key)) return; await this.ctx.storage.put(key, time); const sent = [];
+      for (const [k, r] of reps.filter(filter)) { const t = cancMorningText(docs, k.slice(5), date); if (t) { await waSend(this.env, r.phone, t); sent.push(r.name); } }
+      const c = docs['config/main'] || {}; if (c.mgrPhone) await waSend(this.env, c.mgrPhone, `✅ שלחתי את הודעת הביטולים ל: ${sent.join(', ') || 'אף אחד (אין ביטולים)'}`); };
+    const moti = ([, r]) => String(r.name || '').startsWith('מוטי');
+    await go(x => !moti(x), 'oneoff:mc:2026-12-13:all');
+    if (time >= '10:45') await go(moti, 'oneoff:mc:2026-12-13:moti');
+  }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.oneOffCanc(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };
