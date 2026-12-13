@@ -432,7 +432,7 @@ const readDay = () => { try { const x = JSON.parse(fs.readFileSync(DAYF, 'utf8')
 const writeDay = x => { try { fs.writeFileSync(DAYF, JSON.stringify({ ...x, date })); } catch {} };
 
 // 20:00 – screenshot of today's final board (TV view) for the company WhatsApp group.
-async function boardShot() {
+async function boardShot(adhoc) {
   const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   try {
     const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1 });
@@ -441,7 +441,7 @@ async function boardShot() {
     await page.getByText('לוח התוצאות', { exact: true }).first().click().catch(() => {});
     await page.waitForTimeout(3000);
     const png = await page.screenshot({ type: 'png' });
-    const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/board-image?date=' + date, { method: 'POST', headers: { 'content-type': 'image/png', 'x-robot': process.env.ROBOT_TOKEN }, body: png });
+    const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/board-image?date=' + date + (adhoc ? '&adhoc=1' : ''), { method: 'POST', headers: { 'content-type': 'image/png', 'x-robot': process.env.ROBOT_TOKEN }, body: png });
     log('board image ->', r.status, await r.text().catch(() => ''));
     return r.ok;
   } finally { await browser.close(); }
@@ -788,6 +788,10 @@ async function runQueue(page, ctx) {
       try { res = { ok: true, fallen: await readFallen(page) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message));
       log('fallen', j.id, res.ok ? res.fallen.noFuture + '/' + res.fallen.read : res.error); continue;
+    }
+    if (j.action === 'boardshot') {
+      try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
     if (j.action === 'newleads-fix') {
       try { res = { ok: true, fixed: await fixNewLeads(ctx, j.list || []) }; } catch (e) { res = { ok: false, error: e.message }; }

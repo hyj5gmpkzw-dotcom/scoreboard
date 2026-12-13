@@ -168,6 +168,16 @@ async function waIncoming(env, docs, body, store, approveFn) {
   }
   const q = text.replace(/[?!.]/g, '');
   let a;
+  { // "שלח (את הלוח) בקבוצה": screenshot of the TV board to the group (robot takes it now)
+    const grp = /(שלח|תשלח|לשלוח).*(בקבוצה|לקבוצה)/.test(text), wantBoard = /לוח/.test(text);
+    const lastBoard = Date.now() - ((await store.get('owner:lastBoard')) || 0) < 15 * 60e3, ask = await store.get('owner:grpAsk');
+    if ((grp && (wantBoard || lastBoard)) || (ask && Date.now() - ask < 10 * 60e3 && wantBoard)) {
+      await store.delete('owner:grpAsk');
+      const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'boardshot', chat: OWNER }); await store.put('bambi:jobs', jobs.slice(-200));
+      return waSend(env, OWNER, 'מצלם את הלוח ושולח לקבוצה 📊 (כחצי דקה)');
+    }
+    if (grp) { await store.put('owner:grpAsk', Date.now()); return waSend(env, OWNER, 'מה לשלוח לקבוצה? למשל "את הלוח" 🙂'); }
+  }
   const pend = await store.get('wa:pending');
   const pending = pend && Date.now() - pend.at < 20 * 60 * 1000 ? pend.list : null;
   const res = johnny(docs, text, pending);
@@ -179,7 +189,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (res?.clear) await store.delete('wa:pending');
   if (res?.pending) await store.put('wa:pending', { at: Date.now(), list: res.pending });
   if (res?.reply) { for (let i = 0; i < res.reply.length; i += 3800) await waSend(env, OWNER, res.reply.slice(i, i + 3800)); return; }
-  if (/לוח|מצב|סטטוס|תוצאות|מי מוביל/.test(q)) a = boardText(docs, date, time);
+  if (/לוח|מצב|סטטוס|תוצאות|מי מוביל/.test(q)) { a = boardText(docs, date, time); await store.put('owner:lastBoard', Date.now()); }
   else if (/מנותק/.test(q)) { const b = boardText(docs, date, time).split('\n').filter(l => l.includes('מנותק')); a = b.length ? '🔴 מנותקים עכשיו:\n' + b.join('\n') : 'אף אחד לא מנותק כרגע 👍'; }
   else a = 'היי חיים 👋 אפשר לבקש ממני:\n• "לוח" – מצב הצוות עכשיו\n• "מנותקים" – מי מנותק\n• "יומן מחר" / "יומן יום ראשון" / "יומן 14/12" – פגישות ביום\n• "תשלח למתאמים לוודא הגעה ליום ראשון"\n• "סיכום יומי" / "תשלח סיכום יומי לכל המתאמים"\n• "סיכום שבועי" / "תשלח סיכום שבועי לכל המתאמים"\n\nכל שליחה למתאמים – רק אחרי שתאשר *כן*.';
   await waSend(env, OWNER, a);
@@ -282,6 +292,7 @@ export class Store extends DurableObject {
       if (j.chat) { const t = r.ok ? fallenText(r.fallen) : 'לא הצלחתי לקרוא את הדוח בבמבי 🙏 ' + String(r.error || '').slice(0, 100); for (let i = 0; i < t.length; i += 3800) await waSend(this.env, j.chat, t.slice(i, i + 3800)); }
       return { ok: true };
     }
+    if (j.action === 'boardshot') { await waSend(this.env, j.chat, r.ok ? '✅ הלוח נשלח לקבוצה.' : 'לא הצלחתי לצלם את הלוח 🙏'); return { ok: true }; }
     if (j.action === 'newleads-fix') {
       const f = r.fixed || [], ok = f.filter(x => x.ok), bad = f.filter(x => !x.ok);
       await waSend(this.env, j.chat, r.ok ? `✅ תיקנתי ${ok.length} לידים – עכשיו על בן ראובני ובסטטוס "חדש".${bad.length ? `\n⚠️ לא הצלחתי ב-${bad.length}:\n${bad.map(x => `• ${x.name || x.cid} (${String(x.error || x.nowStatus + ' / ' + x.nowOwner).slice(0, 60)})`).join('\n')}` : ''}` : 'לא הצלחתי לבצע 🙏 ' + String(r.error || '').slice(0, 100));
@@ -323,13 +334,13 @@ export class Store extends DurableObject {
     else { j.status = 'rejected'; await s.put('bambi:jobs', jobs); await waSend(this.env, chat, '👍 לא בוצע. עדכנתי את המתאם.'); for (const o of others) await waSend(this.env, o, `ℹ️ ${who} לא אישר את הבקשה של ${j.repName} (${j.client || j.phone}).`); await jobResult(docs, j, (to, t) => waSend(this.env, to, t)); }
     return true;
   }
-  async boardImage(date, bytes) {
+  async boardImage(date, bytes, adhoc) {
     const key = 'sched:board-image:' + date;
-    if (await this.ctx.storage.get(key)) return { ok: true, already: true };
+    if (!adhoc && await this.ctx.storage.get(key)) return { ok: true, already: true };
     const docs = await this.all(), g = (docs['config/main'] || {}).waGroup;
     if (!g) return { ok: false, error: 'no group set' };
-    const r = await waSendFile(this.env, g, bytes, `לוח-תוצאות-${date}.png`, boardCaption(docs, date));
-    if (r.ok) await this.ctx.storage.put(key, Date.now());
+    const r = await waSendFile(this.env, g, bytes, `לוח-תוצאות-${date}.png`, adhoc ? `📊 לוח התוצאות – ${ilNow().time}\nיאללה צוות, ממשיכים לדחוף! 💪` : boardCaption(docs, date));
+    if (r.ok && !adhoc) await this.ctx.storage.put(key, Date.now());
     return r;
   }
   async write(op) {
@@ -428,7 +439,7 @@ export default {
       if (!env.ROBOT_TOKEN || req.headers.get('x-robot') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
       const date = url.searchParams.get('date') || '';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'date' }, 400);
-      const r = await db.boardImage(date, new Uint8Array(await req.arrayBuffer()));
+      const r = await db.boardImage(date, new Uint8Array(await req.arrayBuffer()), url.searchParams.get('adhoc') === '1');
       return json(r, r.ok ? 200 : 400);
     }
     if (p === '/api/bambi-jobs') { // robot: GET pending meeting jobs (?peek=1 only counts), POST a result
