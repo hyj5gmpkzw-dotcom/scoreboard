@@ -298,7 +298,7 @@ export class Store extends DurableObject {
       } catch (e) {}
     }
     // end of day (Sun-Thu, after the alert window): total time away per coordinator
-    const dow = new Date(date + 'T12:00:00Z').getUTCDay(), until = cfg.alertUntil || '17:00';
+    const dow = new Date(date + 'T12:00:00Z').getUTCDay(), until = '18:30';
     if (!cfg.mgrGroup || dow > 4 || time < until || (await st.get('absum:' + date))) return;
     await st.put('absum:' + date, time);
     const day = docs['days/' + date] || {}, tot = { ...(day.absent || {}) };
@@ -424,7 +424,7 @@ export class Store extends DurableObject {
   async alerts(docs, day, time) {
     const env = this.env, cfg = docs['config/main'] || {};
     if (!env.GREEN_ID || cfg.waAlerts === false) return false;
-    const now = hm(time), from = hm(cfg.alertFrom || '08:30'), until = hm(cfg.alertUntil || '17:00'), off = +(cfg.alertOff || 15); // alert after 15 min out (board red stays at paceOff)
+    const now = hm(time), from = hm(cfg.alertFrom || '08:30'), until = hm('18:30'), off = +(cfg.alertOff || 15); // alert after 15 min out (board red stays at paceOff)
     if (now == null || now < from || now > until) return false;
     day.offAlert = day.offAlert || {}; let changed = false;
     for (const [id, lg] of Object.entries(day.login || {})) {
