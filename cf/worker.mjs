@@ -214,6 +214,21 @@ export class Store extends DurableObject {
     if (j.action === 'assign') j.what = j.what.replace(/בשעה \d{1,2}:\d{2}/, 'בשעה ' + j.newTime);
     await s.put('bambi:jobs', jobs); return { ok: true, job: { id: j.id, status: j.status, newDate: j.newDate, newTime: j.newTime, what: j.what } };
   }
+  // First Bambi login of the day (Sun–Thu, before 14:00): each coordinator gets their last-2-weeks cancellations to rebook.
+  async morningCanc(docs, day, date, time) {
+    const d = new Date(date + 'T12:00:00Z').getUTCDay(); if (d > 4 || String(time || '') > '14:00') return;
+    const cfg = docs['config/main'] || {}; if (cfg.morningCanc === false || date < (cfg.morningCancFrom || '2026-12-14')) return;
+    const { cancMorningText } = await import('./johnny.mjs');
+    const skip = cfg.noAlert || ['יבגני', 'אייל', 'בן ראובני', 'עידו', 'חיים מרקו'];
+    for (const [id, lg] of Object.entries(day.login || {})) {
+      if (!lg.first) continue;
+      const k = `mc:${date}:${id}`; if (await this.ctx.storage.get(k)) continue;
+      const rep = docs['reps/' + id] || {}, first = String(rep.name || '').split(' ')[0];
+      await this.ctx.storage.put(k, time || '1');
+      if (!rep.phone || rep.active === false || skip.some(n => n.includes(' ') ? String(rep.name || '').includes(n) : first === n)) continue;
+      const t = cancMorningText(docs, id, date); if (t) await waSend(this.env, rep.phone, t);
+    }
+  }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
   async cron() { const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
@@ -321,6 +336,7 @@ export class Store extends DurableObject {
     const r = applyIngest(db, b);
     const day = b && b.date ? db.docs['days/' + b.date] : null;
     if (day && r.status === 200 && !b.tochatError && b.login) { try { if (await this.alerts(db.docs, day, b.time)) r.changed.push('days/' + b.date); } catch (e) {} }
+    if (day && r.status === 200 && b.login && b.date) { try { await this.morningCanc(db.docs, day, b.date, b.time); } catch (e) {} }
     for (const k of [...new Set(r.changed)]) await this.ctx.storage.put('doc:' + k, db.docs[k]);
     if (b && b.nlNotify && r.status === 200) { try { const { newLeadsAlert } = await import('./johnny.mjs'); const t = newLeadsAlert(db.docs); const c = db.docs['config/main'] || {}; if (t) for (const to of [c.mgrPhone, c.partnerPhone, c.idoPhone].filter(Boolean)) await waSend(this.env, to, t); } catch (e) {} }
     return r;

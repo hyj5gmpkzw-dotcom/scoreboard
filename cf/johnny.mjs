@@ -356,3 +356,25 @@ export function fallenText(f) {
   if (f.read && f.total && f.read < f.total) L.push(`(נקראו ${f.read} מתוך ${f.total})`);
   return L.join('\n');
 }
+
+// Morning message when a coordinator first logs in: their cancellations from the last 14 days + rebook potential.
+export function cancMorningText(docs, repId, today) {
+  const rep = docs['reps/' + repId]; if (!rep) return null;
+  const first = String(rep.name || '').split(' ')[0], f = /^(ימית|מאי|מיכל)$/.test(first) || rep.female, G = (m, w) => f ? w : m;
+  const later = new Set(); // clients that already have a new (not canceled) meeting
+  for (let d = today; d <= addD(today, 30); d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) if (m.rep === repId && !m.canc) later.add(m.ph5 || m.client);
+  const seen = new Set(), list = [];
+  for (let d = addD(today, -1); d >= addD(today, -14); d = addD(d, -1)) for (const m of docs['days/' + d]?.cal || []) {
+    if (m.rep !== repId || !m.canc) continue; const k = m.ph5 || m.client; if (seen.has(k) || later.has(k)) continue; seen.add(k); list.push({ ...m, date: d });
+  }
+  if (!list.length) return null;
+  // arrival rate: last 30 days, meetings that already happened (arrived / (arrived + canceled + no-show))
+  let arr = 0, past = 0, R = 0; const ms = today.slice(0, 8) + '01';
+  for (let d = addD(today, -30); d < today; d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) if (m.rep === repId) { past++; if (m.arr === 1) arr++; }
+  for (let d = ms; d < today; d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) if (m.rep === repId && m.arr === 1) R++;
+  const rate = past ? arr / past : 0, Y = Math.max(1, Math.round(list.length * rate));
+  const L = [`בוקר טוב ${first} ☀️`, `אלה הביטולים שלך מהשבועיים האחרונים (${list.length}):`];
+  for (const m of list.slice(0, 15)) L.push(`• ${m.client} …${m.ph5 || ''} (${m.date.slice(8, 10)}.${m.date.slice(5, 7)})`);
+  L.push('', `📈 יחס ההגעה שלך הוא ${Math.round(rate * 100)}%`, `אם ${G('תתקשר', 'תתקשרי')} לתאם מחדש את כולם – כנראה יגיעו לך עוד ${Y} כבר השבוע!`, `${G('אתה עומד', 'את עומדת')} על ${R} הגעות החודש – אם ${G('תתאם', 'תתאמי')} את אלו ${G('תוסיף', 'תוסיפי')} לך בקלות עוד ${Y} 🚀`, '', `${G('תזכור', 'תזכרי')} שאת הלידים האלה הכי קל לתאם!`, 'זה רק שיחת תזכורת קצרה ובוםם💣 תיאום!', `${G('תעשה', 'תעשי')} את זה עכשיו, דבר ראשון על הבוקר 💪`);
+  return L.join('\n');
+}
