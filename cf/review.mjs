@@ -29,9 +29,9 @@ export function analyze(docs, results, today) {
   const reps = Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => ({ id: k.slice(5), ...r }));
   const names = [...reps.map(r => r.name).filter(Boolean), 'בן ראובני', 'עידו תורג׳מן', 'חיים מרקו'].sort((a, b) => b.length - a.length);
   const byName = n => reps.find(r => r.name === n);
-  const per = {}; // agent name -> issues
+  const per = {}, all = []; // agent name -> issues; all = every meeting
   for (const x of results) {
-    if (CLOSED.test(x.status || '')) continue;
+    if (CLOSED.test(x.status || '')) { all.push({ client: x.client, date: x.date, time: x.time, who: (x.users || []).filter(u => u !== x.rep).map(u => docs['reps/' + u]?.name).find(Boolean) || docs['reps/' + x.rep]?.name || '', closed: x.status, issues: [], summary: null }); continue; }
     const rows = (x.rows || []).map(r => parseRow(r, names)).filter(Boolean);
     const after = rows.filter(r => r.created >= x.date && !(r.due === x.date && r.text === String(x.message || '').replace(/\s+/g, ' ').trim()));
     const summary = after.some(r => r.text.replace(/[^\u0590-\u05FFa-z]/gi, '').length >= 25 && !/^לתעד בבקשה/.test(r.text));
@@ -43,6 +43,8 @@ export function analyze(docs, results, today) {
     else if (overdue.length) issues.push(`משימת ההמשך פתוחה ותאריכה עבר (${overdue.map(r => dm(r.due)).join(', ')})`);
     if (open.length && empty.length && !overdue.some(r => empty.includes(r))) issues.push('משימת ההמשך ריקה');
     if (overdue.some(r => empty.includes(r))) issues[issues.length - 1] += ' – והיא ריקה';
+    const who0 = (x.users || []).filter(u => u !== x.rep).map(u => docs['reps/' + u]?.name).find(Boolean) || (x.owners || []).map(o => o.name).find(n => byName(n)) || docs['reps/' + x.rep]?.name || '';
+    all.push({ client: x.client, date: x.date, time: x.time, who: who0, status: x.status || '', issues, summary, err: x.error });
     if (!issues.length) continue;
     // who handles it: the file's owner if he is on the team, else the agent on the meeting, else the coordinator
     const agentOnMeeting = (x.users || []).filter(u => u !== x.rep).map(u => docs['reps/' + u]?.name).find(Boolean);
@@ -50,7 +52,7 @@ export function analyze(docs, results, today) {
     if (!owner) continue;
     (per[owner] = per[owner] || []).push({ client: x.client, date: x.date, issues });
   }
-  return { per, reps: Object.fromEntries(reps.map(r => [r.name, r])) };
+  return { per, all, reps: Object.fromEntries(reps.map(r => [r.name, r])) };
 }
 
 export function agentMsg(name, items) {
@@ -67,4 +69,16 @@ export async function reviewDue(st, date, time) {
   const last = await st.get('review:last'); if (last === date) return false;
   if (last) { let n = 0; for (let d = addD(last, 1); d <= date; d = addD(d, 1)) if (dow(d) <= 4) n++; if (n < 2) return false; }
   return true;
+}
+
+// Status picture for Haim only (no messages to agents)
+export function statusText(all, from, to) {
+  const ok = all.filter(a => !a.closed && !a.issues.length), bad = all.filter(a => !a.closed && a.issues.length), closed = all.filter(a => a.closed);
+  const withSum = all.filter(a => a.summary).length, open = all.filter(a => !a.closed).length;
+  const line = a => `• ${dm(a.date)} *${a.client}*${a.who ? ` (${first(a.who)})` : ''}`;
+  const by = l => l.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  return [`🗂️ *תמונת מצב – תיקי פגישות שהגיעו* ${dm(from)}–${dm(to)}`, `סה"כ ${all.length} פגישות · יש סיכום פגישה ב־${withSum} מתוך ${open} התיקים הפעילים`, '',
+    `⚠️ *לא מסודרים (${bad.length}):*`, ...by(bad).map(a => `${line(a)} – ${a.issues.join('; ')}`), '',
+    `✅ *מסודרים – יש סיכום + משימת המשך (${ok.length}):*`, ...by(ok).map(line),
+    ...(closed.length ? ['', `🔒 *סגורים (נחתם / לא מעוניין וכו׳) (${closed.length}):*`, ...by(closed).map(a => `${line(a)} – ${a.closed}`)] : [])].join('\n');
 }
