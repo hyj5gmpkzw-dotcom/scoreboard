@@ -1002,6 +1002,17 @@ async function runJob(page, ctx, file) {
         await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [cid, job.uid]); await c.p.waitForTimeout(4000); await c.p.close();
         c = await clientPage(ctx, cid); res.out.push({ cid, before, after: c.owners.map(o => o.id + ' ' + clean(o.name)), net, dialogs: DIALOGS.splice(0) }); await c.p.close(); }
       res.ok = true; save(); return res; }
+    if (job.action === 'meeting-review') { // meetings that took place: meeting text + what's in the file after it
+      res.out = [];
+      for (const m of job.list) {
+        const x = { ...m };
+        try { const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + m.taskId); const v = await formVals(t); x.subject = v.CRM_Subject || ''; x.message = String(v.CRM_Message || '').slice(0, 800); await t.close(); } catch (e) { x.err1 = e.message; }
+        try { const c = await clientPage(ctx, m.clientId); x.status = c.statusText; x.owners = c.owners.map(o => clean(o.name));
+          x.rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].slice(0, 12).map(tr => (tr.querySelector('input[name="yy"]') ? 'OPEN ' : '') + tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 220)));
+          await c.p.close(); } catch (e) { x.err2 = e.message; }
+        res.out.push(x); save();
+      }
+      res.ok = true; save(); return res; }
     if (job.action === 'client-shot') { // screenshot a client file + its "בטיפול של" menu, for Haim
       const out = path.join(path.dirname(STATE), 'jobs-out'); const c = await clientPage(ctx, job.cid);
       res.owners = c.owners.map(o => o.id + ' ' + clean(o.name)); res.status = c.statusText;
