@@ -316,7 +316,7 @@ export async function jobResult(docs, j, send) {
   }
   if (j.status === 'done') {
     if (j.chat) await send(j.chat, `בוצע בבמבי ✅\n📌 ${line}\n✏️ ${j.what}\n\nבהצלחה! 💪`);
-    for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n✅ ביצעתי בבמבי לבקשת ${j.repName}:\n📌 ${line}\n✏️ ${j.what}\n📝 הערות: ${j.notes || '-'}`);
+    for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n✅ ביצעתי בבמבי ${/הלקוח ביטל/.test(j.by || '') ? `(הלקוח ביטל בווטסאפ, מתאם/ת: ${j.repName})` : `לבקשת ${j.repName}`}:\n📌 ${line}\n✏️ ${j.what || (j.action === 'cancel' ? `סימנתי "בוטל", פתחתי שיחה לתיאום מחדש ל־${String(j.taskDate || '').split('-').reverse().slice(0, 2).join('.')} ${j.taskTime || ''} וסטטוס "לתאם מחדש"` : '')}\n📝 הערות: ${j.notes || '-'}`);
   } else {
     if (j.chat) await send(j.chat, `לא הצלחתי לבצע את זה אוטומטית 🙏 העברתי לעידו והוא יטפל.\n📌 ${line}`);
     for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n⚠️ לא הצלחתי לבצע בבמבי בקשה של ${j.repName} – צריך לבצע ידנית:\n📌 ${line}\n✏️ ${j.what}\n📝 הערות: ${j.notes || '-'}\n(סיבה: ${String(j.error || '').split('\n')[0].replace(/\u001b\[[0-9;]*m/g, '').slice(0, 90)})`);
