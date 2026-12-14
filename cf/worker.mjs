@@ -81,6 +81,8 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (chat.endsWith('@g.us') && chat === (docs['config/main'] || {}).mgrGroup) return;
   let text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
   if (chat === OWNER && text) {
+    const ok = /(?:מפתח|key)\s*(?:תמלול|openai)?\s*[:\-]\s*(sk-[\w\-]{20,})/i.exec(text);
+    if (ok && /תמלול|openai/i.test(text)) { await store.put('openai', { key: ok[1], at: Date.now() }); return waSend(env, OWNER, '🔐 שמרתי את מפתח התמלול (רק בזיכרון המאובטח שלי).\nמעכשיו אפשר לשלוח לי הודעות קוליות 🎙️\nכדאי למחוק עכשיו את ההודעה עם המפתח מהצ\'אט 🙏'); }
     const rc = await J2.ruleCmd(text); if (rc) return waSend(env, OWNER, rc);
     const cm = /^\s*(?:השוואה|צל|ג['׳]?וני 2)\s*(\d+)?\s*$/.exec(text); if (cm) { const t = await J2.compareText(Math.min(30, +(cm[1] || 8))); for (let i = 0; i < t.length; i += 3800) await waSend(env, OWNER, t.slice(i, i + 3800)); return; }
   }
@@ -395,6 +397,26 @@ export class Store extends DurableObject {
     if (b?.typeWebhook === 'incomingMessageReceived') {
       if (ts && Date.now() / 1000 - ts > 180) return;
       if (id) { if (await s.get('wa:seen:' + id)) return; await s.put('wa:seen:' + id, Date.now()); }
+    }
+    // Voice notes from staff -> text (OpenAI transcription), then handled exactly like a typed message
+    if (b?.typeWebhook === 'incomingMessageReceived' && b?.messageData?.typeMessage === 'audioMessage' && b?.senderData?.chatId?.endsWith('@c.us')) {
+      const chat0 = b.senderData.chatId, d0 = await this.all(), c0 = d0['config/main'] || {};
+      const staff = chat0 === OWNER || [c0.mgrPhone, c0.idoPhone, c0.partnerPhone, ...Object.entries(d0).filter(([k]) => k.startsWith('reps/')).map(([, r]) => r.phone)].filter(Boolean).map(waChat).includes(chat0);
+      const key = (await s.get('openai'))?.key;
+      if (staff && !key) { await waSend(this.env, chat0, 'קיבלתי הקלטה 🎙️ אבל עוד אין לי חיבור לתמלול – ' + (chat0 === OWNER ? 'שלח לי "מפתח תמלול: sk-…"' : 'כרגע אנא כתוב/כתבי לי בטקסט 🙏')); return; }
+      if (staff) {
+        const url = b.messageData.fileMessageData?.downloadUrl; let txt = '';
+        try {
+          const a = await fetch(url); const blob = await a.blob(), fd = new FormData();
+          fd.append('file', new File([blob], 'voice.ogg', { type: b.messageData.fileMessageData?.mimeType || 'audio/ogg' })); fd.append('model', 'gpt-4o-transcribe'); fd.append('language', 'he');
+          fd.append('prompt', 'הודעה קולית של מתאם פגישות בחברת נדל"ן: תיאום, פגישה, להזיז, לבטל, במבי, טוצ\'אט, לקוח, משימה, מחר, יום ראשון');
+          const r = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { authorization: 'Bearer ' + key }, body: fd });
+          const j = await r.json().catch(() => ({})); txt = String(j.text || '').trim(); if (!r.ok) await s.put('voice:lastErr', JSON.stringify(j).slice(0, 300));
+        } catch (e) { await s.put('voice:lastErr', String(e).slice(0, 300)); }
+        if (!txt) { await waSend(this.env, chat0, 'לא הצלחתי לשמוע את ההקלטה 🙏 אפשר לכתוב לי?'); return; }
+        await waSend(this.env, chat0, `🎙️ שמעתי: "${txt.slice(0, 400)}"`);
+        b = { ...b, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: txt } } };
+      }
     }
     // Johnny 2 shadow: remember the conversation, then decide in parallel to old Johnny (logged only)
     const docs0 = await this.all(), chat = b?.senderData?.chatId || '', md = b?.messageData || {};
