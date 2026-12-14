@@ -116,7 +116,33 @@ async function waIncoming(env, docs, body, store, approveFn) {
         const live = (await store.get('inv:mode')) === 'live';
         return waSend(env, chat, live ? `כן 🙂 מעכשיו אני שולח ללקוח זימון בוואטסאפ (ובמייל אם יש בתיק) אחרי כל פגישה ${G('שאתה קובע', 'שאת קובעת')}, ותזכורת ערב לפני.\nאין צורך לשלוח בעצמך – אני מעדכן ${G('אותך', 'אותך')} כשהלקוח מאשר או מבטל 👍` : `עדיין לא – בינתיים ${G('תמשיך', 'תמשיכי')} לשלוח ללקוח כרגיל. אעדכן כשאתחיל לשלוח בעצמי 🙂`);
       }
+      { // the rep says the count is wrong -> ask for the clients' names, then check each one in the calendar
+        const dsp = await store.get('dispute:' + chat), st0 = await store.get('statsAsk:' + chat);
+        if (dsp && Date.now() - dsp < 3600e3) {
+          await store.delete('dispute:' + chat);
+          const { date } = ilNow(), names = text.split(/[\n,،]+|\s+ו(?=[א-ת])/).map(x => x.replace(/[^\u0590-\u05FFa-zA-Z' ]/g, ' ').replace(/\s+/g, ' ').trim()).filter(x => x.length >= 2).slice(0, 8);
+          const all = []; for (const [k, dd] of Object.entries(docs)) if (k.startsWith('days/') && k.slice(5) >= date.slice(0, 8) + '01') for (const m of dd.cal || []) all.push({ ...m, day: k.slice(5) });
+          const fmt = d => `${d.slice(8, 10)}.${d.slice(5, 7)}`, nm = id => String(docs['reps/' + id]?.name || '').split(' ')[0] || '?', L = [];
+          for (const n of names) {
+            const words = n.split(' ').filter(w => w.length >= 2), hits = all.filter(m => words.every(w => String(m.client || '').includes(w)));
+            const h = hits.sort((a, b) => (b.created || '').localeCompare(a.created || ''))[0];
+            if (!h) L.push(`❌ *${n}* – לא מצאתי פגישה ביומן. אולי נשמרה כמשימה ולא כפגישה, או נקבעה רחוק מ־2 שבועות קדימה.`);
+            else if (h.rep !== rid) L.push(`⚠️ *${n}* – יש פגישה ב־${fmt(h.day)} ${h.time}, אבל היא רשומה על *${nm(h.rep)}* ולא עליך – לכן לא נספרה לך.`);
+            else if (h.created && h.created !== date) L.push(`ℹ️ *${n}* – הפגישה (${fmt(h.day)} ${h.time}) נקבעה ב־${fmt(h.created)}, לא היום – היא נספרה ביום שבו קבעת אותה.`);
+            else if (h.canc) L.push(`⚠️ *${n}* – הפגישה ב־${fmt(h.day)} ${h.time} מסומנת כמבוטלת.`);
+            else L.push(`✅ *${n}* – פגישה ב־${fmt(h.day)} ${h.time}, נקבעה היום ונספרה לך.`);
+          }
+          const msg = `🔎 בדקתי ביומן:\n${L.join('\n') || 'לא הבנתי את השמות – תכתוב שם מלא של כל לקוח בשורה נפרדת 🙏'}\n\n(הנתונים מבמבי מתעדכנים כל 5 דקות)`;
+          const c = docs['config/main'] || {}; if (c.mgrPhone && L.length) await waSend(env, c.mgrPhone, `🔎 ${rp.name} טען/ה שהספירה שלו/ה לא נכונה. בדקתי:\n${L.join('\n')}`);
+          return waSend(env, chat, msg);
+        }
+        if (st0 && Date.now() - st0 < 3600e3 && (/\d\s*תיאומ|לא נכון|טעות|לא מדויק|יותר|עשיתי\s*\d|תיאמתי\s*\d/.test(text)) && !/כמה/.test(text)) {
+          await store.put('dispute:' + chat, Date.now());
+          return waSend(env, chat, `אוקיי, בוא${G('', 'י')} נבדוק 🔎\nתכתוב לי את השמות של הלקוחות שתיאמת היום (כל אחד בשורה), ואבדוק כל אחד ביומן.`);
+        }
+      }
       if (/כמה\s*(תיאומים|פגישות|הגעות|משימות)|על כמה|מה המצב שלי|כמה (יש לי|עשיתי|קבעתי)/.test(text)) {
+        await store.put('statsAsk:' + chat, Date.now());
         const { date } = ilNow(), ms = date.slice(0, 8) + '01', num = x => +(x && typeof x === 'object' ? x.v : x) || 0;
         let mMonth = 0, tMonth = 0, arr = 0; for (let d = ms; d <= date; d = new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10)) { const dd = docs['days/' + d]; const e = dd?.entries?.[rid]; if (e) { mMonth += num(e.meetings); tMonth += num(e.tasks); } arr += (dd?.cal || []).filter(m => m.rep === rid && m.arr === 1).length; }
         const e0 = docs['days/' + date]?.entries?.[rid], future = Object.keys(docs).filter(k => k.startsWith('days/') && k.slice(5) > date).reduce((a, k) => a + (docs[k].cal || []).filter(m => m.rep === rid && !m.canc).length, 0);
