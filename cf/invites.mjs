@@ -29,7 +29,7 @@ const OFFICE = `במשרדינו שנמצאים ב:
 לינק לוויז:
 נסיעה עם Waze אל חניון בר כוכבא 2, בר כוכבא 2, בני ברק: https://waze.com/ul/hsv8y8`;
 
-const kindOf = m => /זום|zoom/i.test(`${m.desc || ''} ${m.type || ''} ${m.loc || ''}`) ? 'zoom' : (String(m.loc || '').trim() || /בבית/.test(m.desc || '')) ? 'home' : 'office';
+export const kindOf = m => (m.zoom || /זום|zoom/i.test(`${m.desc || ''} ${m.type || ''} ${m.loc || ''}`)) ? 'zoom' : (m.home || String(m.loc || '').trim() || /בבית/.test(m.desc || '')) ? 'home' : 'office';
 const ZOOM_NOLINK = 'את הקישור לזום נשלח לך לפני הפגישה 💻';
 const fullDay = d => `${DAYS[dow(d)]} | ${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
 const coordLine = rep => `📞 \n${isFem(rep) ? 'מתאמת' : 'מתאם'} הפגישה | ${repFirst(rep)}: ${fmtPhone(rep?.phone)}`;
@@ -223,4 +223,37 @@ export async function emailTicks({ docs, st, send, waGroup }) {
     if (s === 'YES') { inv.conf = Date.now(); await st.put('inv:' + inv.taskId, inv); await markConfirmed(st, inv); if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${inv.client} (${repFirst(rep)}, ${when}) אישר/ה הגעה במייל – אין צורך לוודא שוב 😇`); }
     if (s === 'NO') { inv.emailNo = Date.now(); await st.put('inv:' + inv.taskId, inv); const msg = `🔄 *חמ דרך ארץ עדכונים:* ${inv.client} (התיאום של ${repFirst(rep)}, ${when}) דחה/תה את הזימון במייל.`; await toParties(docs, inv, send, msg); if (waGroup) await send(waGroup, msg); }
   }
+}
+
+// ---- Agents after a meeting (Haim & Ben, 14.12): 1.5h after the meeting, ask for a summary + follow-up task ----
+export async function agentAfterMeeting({ docs, st, send, isAgent }) {
+  const { date: today, time } = ilNowLocal();
+  for (const m of docs['days/' + today]?.cal || []) {
+    if (!m.taskId || m.canc || hm(time) < hm(m.time) + 90 || hm(time) > hm(m.time) + 240) continue;
+    for (const id of m.users || []) {
+      const ag = docs['reps/' + id]; if (!ag || !ag.phone || !isAgent(ag)) continue;
+      const key = `agpost:${m.taskId}:${id}`; if (await st.get(key)) continue; await st.put(key, Date.now());
+      const f = isFem(ag), G = (a, b) => f ? b : a, out = m.home || kindOf(m) === 'home';
+      let td = addD(today, 1); while (dow(td) > 4) td = addD(td, 1);
+      const tdName = td === addD(today, 1) ? 'למחר' : `ליום ${DAYS[dow(td)]}`;
+      const L = [`היי ${repFirst(ag)} מקווה שהפגישה עם ${m.client} הלכה טוב 🍒`, `אנא ${G('עדכן', 'עדכני')} בבמבי סיכום פגישה ${G('ותקבע', 'ותקבעי')} משימה למעקב מול הלקוח`, 'זו בקשה אישית מחיים ובן 🔒'];
+      if (out) {
+        L.push('', 'אני רואה בסטטוס לקוח שהיית בפגישת חוץ 🚕', `אם ${G('אתה רוצה', 'את רוצה')} ${G('תרשום', 'תרשמי')} לי פה (בוואטסאפ) סיכום קצר ואני אקים לך משימה חדשה עם הפרטים שנתת (ואוסיף לתיאור הפגישה)`, `אשים לך את המשימה ${tdName} ב־11:00, אם ${G('תרצה', 'תרצי')} ${G('כשתגיע', 'כשתגיעי')} למשרד ${G('תשנה', 'תשני')} ידנית ☺️✍️`);
+        await st.put('agpost:chat:' + mobile(ag.phone), { taskId: m.taskId, clientId: m.clientId || '', client: m.client, meetDate: today, agentId: id, taskDate: td, at: Date.now() });
+      }
+      await send(ag.phone, L.join('\n'));
+    }
+  }
+}
+// The agent's WhatsApp summary -> robot job. Returns true when handled.
+export async function agentSummary({ docs, st, send, chat, text }) {
+  const ph = mobile(String(chat).replace(/@c\.us$/, '')); if (!ph) return false;
+  const a = await st.get('agpost:chat:' + ph); if (!a || Date.now() - a.at > 20 * 3600e3) return false;
+  const t = String(text || '').trim(); if (t.length < 8 || /^\s*\d{1,2}\s*[.)\-:]/m.test(t)) return false;
+  await st.delete('agpost:chat:' + ph);
+  const ag = docs['reps/' + a.agentId] || {}, jobs = (await st.get('bambi:jobs')) || [];
+  jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'agent-followup', chat, taskId: a.taskId, clientId: a.clientId, client: a.client, meetDate: a.meetDate, agentId: a.agentId, agentName: repFirst(ag), taskDate: a.taskDate, summary: t.slice(0, 600) });
+  await st.put('bambi:jobs', jobs.slice(-200));
+  await send(chat, `קיבלתי ✅ אני רושם את הסיכום בתיאור הפגישה ופותח לך משימת מעקב ל־${fmtDay(a.taskDate)} ב־11:00. אעדכן כשזה בפנים.`);
+  return true;
 }

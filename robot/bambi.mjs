@@ -402,7 +402,7 @@ async function readCalRange(page) {
       const after = blk.slice(Math.max(0, blk.indexOf('[SubProductID]')));
       const p = ilParts(startSec), c = ins ? ilParts(ins) : null;
       items.push({ date: p.date, time: p.time, coord: clean(owner), client: clean(g(blk, /\[ClientName\] => ([^\[\n]+?)\s*\[/) || ''), phone: (after.match(/0\d{8,9}/) || [''])[0],
-        loc: clean(g(blk, /\[Location\] => ([^\[\n]*)/) || ''), desc: clean(g(blk, /\[(?:Message|Description|Subject|Remark)\] => ([^\[\n]*)/) || '').slice(0, 120),
+        loc: clean(g(blk, /\[Location\] => ([^\[\n]*)/) || ''), home: /בבית הלקוח|פגישת חוץ|בית הלקוח/.test(blk), zoom: /זום|zoom/i.test(blk), desc: clean(g(blk, /\[(?:Message|Description|Subject|Remark)\] => ([^\[\n]*)/) || '').slice(0, 120),
         users: [...new Set([...blk.matchAll(/\[UserName\] => ([^\[\n]+?)\s*(?:\[|\))/g)].map(x => clean(x[1])).filter(Boolean))], // owner + attached users (agents)
         status: g(blk, /\[Status\] => (\w+)/) || '', created: c ? c.date : '', createdBy: g(blk, /\[CreateUserID\] => (\d+)/) || '', taskId: (/^\s*(\d+)/.exec(blk) || [])[1] || '', clientId: g(blk, /\[ClientID\] => (\d+)/) || '' });
     }
@@ -812,6 +812,20 @@ async function runQueue(page, ctx) {
     }
     if (j.action === 'boardshot') {
       try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
+    if (j.action === 'agent-followup') { // agent's WhatsApp summary of an outside meeting -> meeting description + follow-up task
+      res = { ok: true, steps: [] };
+      try {
+        const stamp = `ג׳וני לבקשת ${j.agentName} ${date} ${time}`;
+        if (j.taskId) { const p = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + j.taskId); await addNote(p, `סיכום פגישה: ${j.summary} (${stamp})`); await pressOK(p, path.join(path.dirname(STATE), 'jobs-out', j.id + '-meet')); res.steps.push('meeting note'); }
+        const n = await taskForm(ctx, `https://www.bmby.com/CRMTasks/TaskEdit.php?ClientID=${j.clientId}&TaskID=0`);
+        await setDate(n, j.taskDate); await setTime(n, '11', '00', 15);
+        await n.selectOption('select[name=CRM_TaskOwnerUserID]', String(j.agentId)).catch(e => log('owner select', e.message));
+        await n.fill('input[name=CRM_Subject]', 'מעקב אחרי פגישה');
+        await addNote(n, `מעקב אחרי הפגישה מ־${j.meetDate.split('-').reverse().join('.')}: ${j.summary} (${stamp})`);
+        res.created = await formVals(n); await pressOK(n, path.join(path.dirname(STATE), 'jobs-out', j.id + '-task')); res.steps.push('task');
+      } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
     if (j.action === 'client-email') { // e-mail address on the client file (for the meeting invite)

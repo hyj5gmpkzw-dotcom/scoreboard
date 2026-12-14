@@ -107,6 +107,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
       return;
     }
   }
+  if (chat !== OWNER && chat.endsWith('@c.us') && text && !md.quotedMessage) { const { agentSummary } = await import('./invites.mjs'); if (await agentSummary({ docs, st: store, send: (to, t) => waSend(env, to, t), chat, text })) return; }
   if (chat !== OWNER && chat.endsWith('@c.us') && text) { // agent answers the 09:00 "meetings that took place" list
     const ag = await store.get('agm:sent:' + chat), qt = String(md.quotedMessage?.textMessage || '');
     if (ag && ag.list?.length && Date.now() - ag.at < 30 * 3600e3 && (/שהתקיימו אצלך/.test(qt) || /רלוונט/.test(text) || /^\s*\d{1,2}\s*[.)\-:]/m.test(text))) {
@@ -443,7 +444,7 @@ export class Store extends DurableObject {
   }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { const I = await import('./invites.mjs'), { isAgent } = await import('./johnny.mjs'); await I.agentAfterMeeting({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), isAgent }); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };
@@ -483,6 +484,10 @@ export class Store extends DurableObject {
       return { ok: true };
     }
     if (j.action === 'boardshot') { await waSend(this.env, j.chat, r.ok ? '✅ הלוח נשלח לקבוצה.' : 'לא הצלחתי לצלם את הלוח 🙏'); return { ok: true }; }
+    if (j.action === 'agent-followup') {
+      if (j.chat) await waSend(this.env, j.chat, r.ok ? `✅ רשמתי את הסיכום בתיאור הפגישה עם ${j.client} ופתחתי לך משימת מעקב ל־${j.taskDate.split('-').reverse().slice(0, 2).join('.')} ב־11:00 ✍️` : 'לא הצלחתי לפתוח את המשימה בבמבי 🙏 תפתח/י אותה ידנית בינתיים.');
+      return { ok: true };
+    }
     if (j.action === 'client-email') {
       const inv = await s.get('inv:' + j.taskId), docs = await this.all(), I = await import('./invites.mjs');
       if (inv && r.ok && r.email && !inv.email) { inv.email = r.email; await s.put('inv:' + j.taskId, inv); const er = await I.emailInvite(s, inv, docs['reps/' + inv.repId] || {});
