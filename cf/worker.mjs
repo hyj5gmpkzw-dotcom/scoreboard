@@ -485,7 +485,7 @@ export class Store extends DurableObject {
     }
     if (j.action === 'boardshot') { await waSend(this.env, j.chat, r.ok ? '✅ הלוח נשלח לקבוצה.' : 'לא הצלחתי לצלם את הלוח 🙏'); return { ok: true }; }
     if (j.action === 'agent-followup') {
-      if (j.chat) await waSend(this.env, j.chat, r.ok ? `✅ רשמתי את הסיכום בתיאור הפגישה עם ${j.client} ופתחתי לך משימת מעקב ל־${j.taskDate.split('-').reverse().slice(0, 2).join('.')} ב־11:00 ✍️` : 'לא הצלחתי לפתוח את המשימה בבמבי 🙏 תפתח/י אותה ידנית בינתיים.');
+      if (j.chat) await waSend(this.env, j.chat, r.ok ? `✅ רשמתי את הסיכום בתיאור הפגישה עם ${j.client} ופתחתי לך משימת מעקב ל־${j.taskDate.split('-').reverse().slice(0, 2).join('.')} ב־${j.taskTime || '11:00'} ✍️` : 'לא הצלחתי לפתוח את המשימה בבמבי 🙏 תפתח/י אותה ידנית בינתיים.');
       return { ok: true };
     }
     if (j.action === 'client-email') {

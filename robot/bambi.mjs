@@ -820,7 +820,7 @@ async function runQueue(page, ctx) {
         const stamp = `ג׳וני לבקשת ${j.agentName} ${date} ${time}`;
         if (j.taskId) { const p = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + j.taskId); await addNote(p, `סיכום פגישה: ${j.summary} (${stamp})`); await pressOK(p, path.join(path.dirname(STATE), 'jobs-out', j.id + '-meet')); res.steps.push('meeting note'); }
         const n = await taskForm(ctx, `https://www.bmby.com/CRMTasks/TaskEdit.php?ClientID=${j.clientId}&TaskID=0`);
-        await setDate(n, j.taskDate); await setTime(n, '11', '00', 15);
+        await setDate(n, j.taskDate); { const [th, tmm] = (j.taskTime || '11:00').split(':'); await setTime(n, th, tmm, 15); }
         await n.selectOption('select[name=CRM_TaskOwnerUserID]', String(j.agentId)).catch(e => log('owner select', e.message));
         await n.fill('input[name=CRM_Subject]', 'מעקב אחרי פגישה');
         await addNote(n, `מעקב אחרי הפגישה מ־${j.meetDate.split('-').reverse().join('.')}: ${j.summary} (${stamp})`);

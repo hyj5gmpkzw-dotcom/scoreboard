@@ -251,9 +251,17 @@ export async function agentSummary({ docs, st, send, chat, text }) {
   const a = await st.get('agpost:chat:' + ph); if (!a || Date.now() - a.at > 20 * 3600e3) return false;
   const t = String(text || '').trim(); if (t.length < 8 || /^\s*\d{1,2}\s*[.)\-:]/m.test(t)) return false;
   await st.delete('agpost:chat:' + ph);
+  { // a date / time in the summary ("לחזור בחמישי", "בעוד שבוע", "20.12 בשעה 14:00") -> the follow-up task goes there
+    const { parseDay } = await import('./johnny.mjs'), today = ilNowLocal().date;
+    let d = /בעוד שבועיים/.test(t) ? addD(today, 14) : /בעוד שבוע|שבוע הבא/.test(t) ? addD(today, 7) : (/בעוד (\d+) ימים/.exec(t) ? addD(today, +/בעוד (\d+) ימים/.exec(t)[1]) : parseDay(t, today));
+    if (d && d <= today) d = addD(d, 7);
+    if (d) a.taskDate = d;
+    const tm = /(?:בשעה|ב-?|ל-?)\s*(\d{1,2})(?::(\d{2}))?(?!\d|[./])/.exec(t.replace(/\d{1,2}[./]\d{1,2}([./]\d{2,4})?/g, ' '));
+    if (tm && +tm[1] >= 8 && +tm[1] <= 21) a.taskTime = `${String(+tm[1]).padStart(2, '0')}:${tm[2] || '00'}`;
+  }
   const ag = docs['reps/' + a.agentId] || {}, jobs = (await st.get('bambi:jobs')) || [];
-  jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'agent-followup', chat, taskId: a.taskId, clientId: a.clientId, client: a.client, meetDate: a.meetDate, agentId: a.agentId, agentName: repFirst(ag), taskDate: a.taskDate, summary: t.slice(0, 600) });
+  jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'agent-followup', chat, taskId: a.taskId, clientId: a.clientId, client: a.client, meetDate: a.meetDate, agentId: a.agentId, agentName: repFirst(ag), taskDate: a.taskDate, taskTime: a.taskTime || '11:00', summary: t.slice(0, 600) });
   await st.put('bambi:jobs', jobs.slice(-200));
-  await send(chat, `קיבלתי ✅ אני רושם את הסיכום בתיאור הפגישה ופותח לך משימת מעקב ל־${fmtDay(a.taskDate)} ב־11:00. אעדכן כשזה בפנים.`);
+  await send(chat, `קיבלתי ✅ אני רושם את הסיכום בתיאור הפגישה ופותח לך משימת מעקב ל־${fmtDay(a.taskDate)} ב־${a.taskTime || '11:00'}. אעדכן כשזה בפנים.`);
   return true;
 }

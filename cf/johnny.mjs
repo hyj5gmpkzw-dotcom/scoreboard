@@ -19,7 +19,7 @@ const g = (name, rep) => (FEMALE.has(first(name)) || rep?.female) ? (m, f) => f 
 const heWd = d => ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][dow(d)];
 // "מחר", "יום ראשון", "אתמול", "12/12" ... -> YYYY-MM-DD (null if no day was named)
 export function parseDay(text, today) {
-  const t = text.replace(/[?!.,]/g, ' ');
+  const t = text.replace(/(\d)\.(\d)/g, '$1/$2').replace(/[?!.,]/g, ' ');
   if (/מחרתיים/.test(t)) return addD(today, 2);
   if (/מחר/.test(t)) return addD(today, 1);
   if (/שלשום/.test(t)) return addD(today, -2);
