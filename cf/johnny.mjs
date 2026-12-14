@@ -16,6 +16,7 @@ const hm = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1]
 const first = n => String(n || '').split(' ')[0];
 const g = (name, rep) => (FEMALE.has(first(name)) || rep?.female) ? (m, f) => f : (m) => m;
 
+const heWd = d => ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][dow(d)];
 // "מחר", "יום ראשון", "אתמול", "12/12" ... -> YYYY-MM-DD (null if no day was named)
 export function parseDay(text, today) {
   const t = text.replace(/[?!.,]/g, ' ');
@@ -145,10 +146,10 @@ export function dailyMsgs(docs, d) {
     if (t == null && v(e, 'meetings') == null && !cal.length) continue;
     const G = g(rep.name, rep), wk = weekCal(docs, rep.id, ws, d);
     const st = steps(docs, rep, d, wk, { lowMeet: m < 2, lowMeetTxt: `היום ${m === 0 ? 'לא קבעת' : 'קבעת רק ' + m}.` });
-    let pd = addD(d, -1); for (let i = 0; i < 6 && (dow(pd) > 4 || !docs['days/' + pd]); i++) pd = addD(pd, -1);
+    const pd = addD(d, -7); // compare with the same weekday last week (Sunday vs last Sunday…)
     const pday = docs['days/' + pd] || {}, pe = pday.entries?.[rep.id], pcal = (pday.cal || []).filter(x => x.rep === rep.id);
     const a = cal.filter(x => x.arr === 1).length, c = cal.filter(x => x.canc).length, pa = pcal.filter(x => x.arr === 1).length, pc = pcal.filter(x => x.canc).length;
-    const L = [`היי ${first(rep.name)} 👋 ככה היה היום:`, ...headLines(G, { l: v(e, 'leads'), m, t, a, c, pct: pct(a, c) }, { l: v(pe, 'leads'), m: v(pe, 'meetings') ?? 0, t: v(pe, 'tasks'), a: pa, c: pc, pct: pct(pa, pc) }, dow(pd) === dow(d) - 1 ? 'אתמול' : 'יום עבודה קודם'),
+    const L = [`היי ${first(rep.name)} 👋 ככה היה היום:`, ...headLines(G, { l: v(e, 'leads'), m, t, a, c, pct: pct(a, c) }, { l: v(pe, 'leads'), m: v(pe, 'meetings') ?? 0, t: v(pe, 'tasks'), a: pa, c: pc, pct: pct(pa, pc) }, `${heWd(d)} שעבר`),
       '', '*מה עושים מחר:*', '', ...st.lines, ...rocket(G, forecastNums(docs, rep.id, d), st.back, lastMonthArrivals(docs, rep.id, d)), '', 'בהצלחה מחר! 💪'];
     out.push({ id: rep.id, name: rep.name, phone: rep.phone || '', text: L.join('\n') });
   }
@@ -257,11 +258,11 @@ export function boardCaption(docs, d) {
   const cfg = docs['config/main'] || {}, w = { tasks: 0.1, meetings: 3, arrivals: 10, leads: 0.5, deals: 15, ...(cfg.weights || {}) }, mp = cfg.arrivalsMapping === 'confirmed';
   const tb = { on: cfg.taskBonus?.on !== false, th: cfg.taskBonus?.th ?? 80, pts: cfg.taskBonus?.pts ?? 4 };
   const sc = e => { if (!e) return null; const t = v(e, 'tasks'); if (t == null && v(e, 'meetings') == null) return null; return (t || 0) * w.tasks + (v(e, 'meetings') || 0) * w.meetings + (mp ? (v(e, 'arrivals') || 0) * w.arrivals : 0) - (v(e, 'leads') || 0) * w.leads + (v(e, 'deals') || 0) * w.deals + (tb.on && t >= tb.th ? tb.pts : 0); };
-  let pd = addD(d, -1); for (let i = 0; i < 6 && (dow(pd) > 4 || !docs['days/' + pd]); i++) pd = addD(pd, -1);
+  const pd = addD(d, -7); // same weekday last week
   const reps = activeReps(docs).map(r => ({ n: first(r.name), s: sc(docs['days/' + d]?.entries?.[r.id]), p: sc(docs['days/' + pd]?.entries?.[r.id]) })).filter(x => x.s != null).sort((a, b) => b.s - a.s);
   const medal = ['🥇', '🥈', '🥉'], L = [`🏆 *לוח התוצאות – ${heDay(d)}*`, ...reps.slice(0, 3).map((x, i) => `${medal[i]} ${x.n}`)];
   const imp = reps.filter(x => x.p != null && x.s - x.p > 0).sort((a, b) => (b.s - b.p) - (a.s - a.p))[0];
-  if (imp) L.push('', `🚀 השיפור הכי גדול מאתמול: ${imp.n} – כל הכבוד! 👏`);
+  if (imp) L.push('', `🚀 השיפור הכי גדול לעומת ${heWd(d)} שעבר: ${imp.n} – כל הכבוד! 👏`);
   return L.join('\n');
 }
 
