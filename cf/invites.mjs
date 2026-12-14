@@ -109,6 +109,10 @@ export async function inviteTicks({ docs, st, send }) {
       if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
       await st.put(k, inv);
     }
+    if (inv.verify && !inv.conf && !inv.vNudge && Date.now() - inv.sentAt >= 2 * 36e5 && cal && !cal.canc) { // one-off verify: coordinator alert 2h later
+      inv.vNudge = Date.now(); await st.put(k, inv);
+      if (rep.phone) await send(rep.phone, `⏳ ${inv.client} לא ${'הגיב/ה'} להודעת וידוא ההגעה ששלחתי לפני שעתיים (פגישה מחר ${inv.time}).\nכדאי ${isFem(rep) ? 'שתתקשרי' : 'שתתקשר'} לוודא שמגיע/ה 🙏`);
+    }
     if (inv.date === today && hm(time) >= hm(inv.time) && !inv.atTime && cal && !cal.canc && cal.arr !== 1) { // meeting time: ask to mark arrival
       inv.atTime = Date.now(); await st.put(k, inv);
       if (rep.phone) await send(rep.phone, `אנא ${isFem(rep) ? 'עדכני' : 'עדכן'} סטטוס הגעת הלקוח ${inv.client} בבמבי 🤓 (פגישה ${inv.time})`);
@@ -287,7 +291,7 @@ export async function verifyList({ docs, st, date }) {
     const rep = reps[m.rep], ph = mobile(m.phone);
     if (!rep) continue;
     if (!ph || mgrs.includes(ph)) { skip.push(`${m.client} (אין נייד)`); continue; }
-    out.push({ m, rep, inv: { taskId: m.taskId, phone: ph, client: m.client, first: firstName(m.client), date, time: m.time, repId: rep.id, agents: (m.users || []).filter(u => u !== rep.id), clientId: m.clientId || '', kind: kindOf(m), loc: m.loc || '', zoom, sentAt: Date.now(), mode: 'live', reminded: Date.now(), verify: 1 } });
+    out.push({ m, rep, inv: { taskId: m.taskId, phone: ph, client: m.client, first: firstName(m.client), date, time: m.time, repId: rep.id, agents: (m.users || []).filter(u => u !== rep.id), clientId: m.clientId || '', kind: kindOf(m), loc: m.loc || '', zoom, sentAt: Date.now(), mode: 'live', reminded: Date.now(), nudged: 1, verify: 1 } });
   }
   return { out: out.sort((a, b) => hm(a.m.time) - hm(b.m.time)), skip };
 }
