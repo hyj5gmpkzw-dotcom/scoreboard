@@ -383,30 +383,72 @@ async function readLeads(page) {
     if ((await label()) !== 'היום') { await shot(page, 'leads'); throw new Error('leads report is not on today'); }
   }
   // Haim (14.12): "received" per rep is wrong (the blue crown stays on Ben Reuveni / the previous user when Ido moves a file).
-  // The truth: click the TOTAL "לידים - התקבלו" -> list of every lead that came in today with its CURRENT handler (נציג מטפל).
+  // The truth: click the TOTAL "לידים - התקבלו" -> every lead that came in, with its CURRENT handler (נציג מטפל).
+  // Thursday counts until 19:00; Sunday counts the weekend Thu 19:00 -> Sun (the part until 09:00 is marked w=1).
   const total = data.reduce((a, r) => a + (+r.ReceivedLeads || 0), 0);
-  let list = null;
-  if (total) {
-    try {
-      await page.locator('div.TotalReceivedLeads').first().click();
-      for (let i = 0; i < 20 && !list; i++) {
-        await page.waitForTimeout(1000);
-        list = await page.evaluate(n => { const g = window.jQuery && jQuery('#clients_popup').data('kendoGrid'); if (!g) return null; const rows = g.dataSource.data().toJSON(); return rows.length >= n ? rows.map(r => ({ cid: String(r.ClientNumber || ''), name: r.ClientName || '', phone: r.ClientPhone || '', rep: (r.Salesperson || '').trim(), stage: r.ClientStage || '', status: r.Status || '', media: r.Media || '' })) : null; }, total).catch(() => null);
-      }
-    } catch (e) { log('leads list failed', e.message); }
-  }
-  let out;
+  let list = total ? await leadsPopup(page, total) : [];
   if (list) {
+    const seen = leadsSeen(); const S = seen[date] = seen[date] || {};
+    for (const r of list) if (r.d === date && !S[r.cid]) S[r.cid] = time;
+    const dw = new Date(date + 'T12:00:00Z').getUTCDay();
+    if (dw === 4) list = list.filter(r => (S[r.cid] || time) < '19:00');
+    if (dw === 0) {
+      for (const r of list) if ((S[r.cid] || time) < '09:00') r.w = 1;
+      try {
+        const day = readDay(); let wk = day.wkLeads && Date.now() - day.wkLeads.at < 30 * 60e3 ? day.wkLeads.rows : null;
+        if (!wk) { wk = await leadsRange(page, addDay(date, -3), addDay(date, -1)); writeDay({ ...readDay(), wkLeads: { at: Date.now(), rows: wk } }); await page.goto(BASE + '/MBeat/Pages/CallCenter/RepresentativesActivityReport/', { waitUntil: 'domcontentloaded' }); }
+        const thu = addDay(date, -3), T = seen[thu] || null;
+        list = [...wk.filter(r => r.d !== thu || (T ? !(T[r.cid] && T[r.cid] < '19:00') : false)).map(r => ({ ...r, w: 1 })), ...list];
+      } catch (e) { log('weekend leads failed', e.message); }
+    }
+    for (const k of Object.keys(seen)) if (k < addDay(date, -10)) delete seen[k];
+    leadsSeen(seen);
     const by = {}; for (const r of list) { const k = clean(r.rep || '—'); by[k] = (by[k] || 0) + 1; }
     const names = new Set([...data.filter(r => r.AgentName).map(r => clean(r.AgentName)), ...Object.keys(by)]);
-    out = [...names].filter(n => n !== '—').map(n => ({ name: n, leads: by[n] || 0 }));
+    const out = [...names].filter(n => n !== '—').map(n => ({ name: n, leads: by[n] || 0 }));
     out.list = list;
-    log('leads by current handler', JSON.stringify(by));
-  } else {
-    out = data.filter(r => r.AgentName).map(r => ({ name: clean(r.AgentName), leads: r.ReceivedLeads ?? 0, leadsHandled: r.Handled ?? 0 }));
-    log('leads rows (fallback: received column)', out.length);
+    log('leads by current handler', list.length, JSON.stringify(by));
+    return out;
   }
-  return out;
+  log('leads rows (fallback: received column)');
+  return data.filter(r => r.AgentName).map(r => ({ name: clean(r.AgentName), leads: r.ReceivedLeads ?? 0, leadsHandled: r.Handled ?? 0 }));
+}
+const addDay = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const SEENF = () => path.join(path.dirname(STATE), 'leads-seen.json');
+function leadsSeen(v) { if (v) { try { fs.writeFileSync(SEENF(), JSON.stringify(v)); } catch {} return v; } try { return JSON.parse(fs.readFileSync(SEENF(), 'utf8')); } catch { return {}; } }
+// Click the footer total of "לידים - התקבלו" and read the popup list (all rows are loaded client side).
+async function leadsPopup(page, total) {
+  try {
+    await page.evaluate(() => { const g = window.jQuery && jQuery('#clients_popup').data('kendoGrid'); if (g) g.dataSource.data([]); });
+    await page.locator('div.TotalReceivedLeads').first().click();
+    for (let i = 0; i < 25; i++) {
+      await page.waitForTimeout(1000);
+      const rows = await page.evaluate(n => { const g = window.jQuery && jQuery('#clients_popup').data('kendoGrid'); if (!g) return null; const r = g.dataSource.data().toJSON(); if (r.length < n) return null;
+        return r.map(x => ({ cid: String(x.ClientNumber || ''), name: x.ClientName || '', phone: x.ClientPhone || '', rep: (x.Salesperson || '').trim(), stage: x.ClientStage || '', status: x.Status || '', media: x.Media || '', d: x.LeadDate ? new Date(Date.parse(x.LeadDate) + 3 * 3600e3).toISOString().slice(0, 10) : '' })); }, Math.min(total, 1)).catch(() => null);
+      if (rows && rows.length >= total) return rows;
+      if (rows && i >= 8) return rows; // list loaded but shorter than the grid total (the popup counts by date)
+    }
+  } catch (e) { log('leads popup failed', e.message); }
+  return null;
+}
+// Leads for whole days a..b (the popup is by date), via the report's own date-time range.
+async function leadsRange(page, a, b) {
+  await page.goto(BASE + '/MBeat/Pages/CallCenter/RepresentativesActivityReport/', { waitUntil: 'domcontentloaded' });
+  const grid = async () => page.evaluate(() => { const g = window.jQuery && jQuery(".k-grid[bound-id='AgentActRep']").data('kendoGrid'); return g ? g.dataSource.data().toJSON() : null; }).catch(() => null);
+  for (let i = 0; i < 30 && !(await grid()); i++) await page.waitForTimeout(1000);
+  await page.locator('li.main_filter, i.fa-filter').filter({ visible: true }).first().click().catch(() => {});
+  await page.waitForTimeout(1500);
+  const [y1, m1, d1] = a.split('-').map(Number), [y2, m2, d2] = b.split('-').map(Number);
+  const ok = await page.evaluate(([y1, m1, d1, y2, m2, d2]) => { const f = jQuery('#FromDateTest').data('kendoDateTimePicker'), t = jQuery('#ToDateTest').data('kendoDateTimePicker'); if (!f || !t) return false;
+    f.value(new Date(y1, m1 - 1, d1, 0, 0)); f.trigger('change'); t.value(new Date(y2, m2 - 1, d2, 23, 59)); t.trigger('change'); return true; }, [y1, m1, d1, y2, m2, d2]);
+  if (!ok) throw new Error('range pickers not found');
+  await page.getByText('בצע', { exact: true }).filter({ visible: true }).first().click();
+  await page.waitForTimeout(6000);
+  const data = (await grid()) || [], total = data.reduce((s, r) => s + (+r.ReceivedLeads || 0), 0);
+  const rows = total ? await leadsPopup(page, total) : [];
+  if (!rows) throw new Error('range popup empty');
+  log('weekend leads', a, b, rows.length);
+  return rows;
 }
 
 // ---- 3b) Calendar for a whole range (14 days back .. 14 ahead) from the calendar's print report.

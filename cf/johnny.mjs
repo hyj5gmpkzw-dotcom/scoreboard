@@ -468,7 +468,9 @@ export function leadsByRep(docs, d) {
   const prev = {}; for (const r of P?.rows || []) prev[nm(r.rep)] = (prev[nm(r.rep)] || 0) + 1;
   const rows = Object.entries(by).sort((a, b) => b[1].n - a[1].n);
   const asOf = L.at ? ` · נכון ל־${String(L.at).slice(11, 16)}` : '';
-  return [head, `סה"כ: *${L.rows.length}*${P?.rows ? ` (יום ${wd} שעבר: ${P.rows.length})` : ''}${asOf}`, '',
+  const wk = L.rows.filter(r => r.w).length, isSun = dow(d) === 0, isThu = dow(d) === 4;
+  return [head, `סה"כ: *${L.rows.length}*${P?.rows ? ` (יום ${wd} שעבר: ${P.rows.length})` : ''}${asOf}`,
+    ...(isSun ? [`(כולל סוף השבוע: ${wk} לידים מחמישי 19:00 עד היום 09:00)`] : isThu ? ['(עד 19:00 – מה שנכנס אחרי נספר ליום ראשון)'] : []), '',
     ...rows.flatMap(([k, o]) => [`▫️ *${short(k)}: ${o.n}*${prev[k] != null ? ` (${prev[k]})` : ''}`, '      ' + Object.entries(o.st).sort((a, b) => b[1] - a[1]).map(([t, c]) => `${t} ${c}`).join(' · ')]),
     ...(by['בן ראובני'] ? ['', `ℹ️ ${by['בן ראובני'].n} עדיין על בן ראובני = לא חולקו למתאם`] : [])].join('\n');
 }
