@@ -284,6 +284,11 @@ async function waIncoming(env, docs, body, store, approveFn) {
     catch (e) { return waSend(env, OWNER, '❌ חתימה ירוקה: ' + e.message); }
   }
   if (/תבנית\s*(ה)?סודיות\s*(\d+)/.test(text)) { const id = /תבנית\s*(ה)?סודיות\s*(\d+)/.exec(text)[2]; const c = (await store.get('2sign')) || {}; c.ndaTemplateId = id; await store.put('2sign', c); return waSend(env, OWNER, `✅ תבנית הסכם הסודיות: ${id}`); }
+  { // 2sign password (Haim, when the client-secret login is not enabled) – stored only in Johnny's storage
+    const m = /(?:2sign|חתימה ירוקה)[^\n]*?(?:סיסמה|סיסמא|password)\s*[:\-]?\s*(\S{4,})/i.exec(text);
+    if (m && chat === OWNER) { const cur = (await store.get('2sign')) || {}; await store.put('2sign', { ...cur, email: cur.email || 'Haimarko.live@gmail.com', password: m[1], at: Date.now() }); await store.delete('2sign:tok');
+      return waSend(env, OWNER, '🔐 שמרתי. עכשיו *תמחק את ההודעה עם הסיסמה* מהצ\'אט 🙏\nואז תכתוב לי: חתימה ירוקה בדיקה'); }
+  }
   { // 2sign (חתימה ירוקה) API secret from Haim – stored in Johnny's storage only
     const m = /(?:2sign|חתימה ירוקה)[^\n]*?(?:מפתח|secret|key)[^\w-]*([\w\-+/=]{16,})/i.exec(text);
     if (m) { const cur = (await store.get('2sign')) || {}; await store.put('2sign', { ...cur, clientId: cur.clientId || '14f54e8a-1054-43bb-a9a7-856da60932c6', secret: m[1], at: Date.now() });
