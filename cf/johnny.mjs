@@ -293,7 +293,7 @@ export function dataSnapshot(docs, today) {
     team: { meetings_in_month: sum('meetings_in_month'), arrived: sum('arrived'), canceled: sum('canceled'), future_scheduled: sum('future_scheduled'), arrivals_forecast_month_end: sum('arrivals_forecast_month_end'), tasks_month: sum('tasks_month'), leads_month: sum('leads_month'), meetings_set_month: sum('meetings_set_month') },
     campaigns_this_month: docs['campaigns/' + today.slice(0, 7)] || null,
     campaigns_last_month: (() => { const t = new Date(today + 'T12:00:00Z'); t.setUTCMonth(t.getUTCMonth() - 1); return docs['campaigns/' + t.toISOString().slice(0, 7)] || null; })(),
-    reps, note: 'arrivals_forecast = arrivals so far projected by pace over remaining Sun–Thu workdays; meetings_in_month = meetings dated this month (including future/canceled); meetings_set_month = meetings the coordinators SET (booked) so far this month; campaigns_* = Bambi conversion-ratio report per campaign (media): leads, relevant, meetingsSet, meetingsDone (=arrived), canceled, opportunities, deals' };
+    reps, ...snapshotExtra(docs, today), note: 'upcoming_14_days = meetings already in the calendar per day (total + per coordinator, not canceled); last_30_days / last_month per coordinator: set = meetings they booked, arrived, canceled (by meeting date); today = what each coordinator did today so far; arrivals_forecast = arrivals so far projected by pace over remaining Sun–Thu workdays; meetings_in_month = meetings dated this month (including future/canceled); meetings_set_month = meetings the coordinators SET (booked) so far this month; campaigns_* = Bambi conversion-ratio report per campaign (media): leads, relevant, meetingsSet, meetingsDone (=arrived), canceled, opportunities, deals' };
 }
 
 // Campaign block for the weekly managers' report (Haim + Ben Reuveni only): month to date from Bambi's conversion-ratio report.
@@ -428,4 +428,31 @@ export function agentText(rep, L, hello) {
   L.forEach((m, i) => T.push(`${i + 1}. ${m.client}${m.ph5 ? ' …' + m.ph5 : ''} (${m.date.slice(8, 10)}.${m.date.slice(5, 7)})${m.coord ? ' – ' + m.coord : ''}`));
   T.push('', `${G('תכתוב', 'תכתבי')} לי בקצרה מה קורה עם כל אחד (לפי המספר) 🙏`, `פגישה שכבר לא רלוונטית – ${G('תכתוב', 'תכתבי')} "לא רלוונטי" ואוריד אותה מהרשימה.`);
   return T.join('\n');
+}
+
+function snapshotExtra(docs, today) {
+  const reps = activeReps(docs), nm = id => (reps.find(r => r.id === id) || {}).name || id, v = x => +(x && typeof x === 'object' ? x.v : x) || 0;
+  const upcoming = [];
+  for (let d = today; d <= addD(today, 14); d = addD(d, 1)) { const by = {}; let n = 0; for (const m of docs['days/' + d]?.cal || []) if (!m.canc) { n++; by[first(nm(m.rep))] = (by[first(nm(m.rep))] || 0) + 1; } if (n) upcoming.push({ date: d, day: ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'][dow(d)], total: n, by }); }
+  const range = (a, b) => reps.map(r => { const o = { name: r.name, set: 0, arrived: 0, canceled: 0, tasks: 0 }; for (let d = a; d <= b; d = addD(d, 1)) { const e = docs['days/' + d]?.entries?.[r.id]; if (e) { o.set += v(e.meetings); o.tasks += v(e.tasks); } for (const m of docs['days/' + d]?.cal || []) if (m.rep === r.id) { if (m.arr === 1) o.arrived++; if (m.canc) o.canceled++; } } return o; }).filter(o => o.set || o.arrived || o.canceled || o.tasks);
+  const lmS = (() => { const t = new Date(today.slice(0, 7) + '-01T12:00:00Z'); t.setUTCMonth(t.getUTCMonth() - 1); return t.toISOString().slice(0, 10); })(), lmE = addD(today.slice(0, 7) + '-01', -1);
+  const todayRows = reps.map(r => { const e = docs['days/' + today]?.entries?.[r.id]; return e ? { name: r.name, set: v(e.meetings), tasks: v(e.tasks), leads: v(e.leads) } : null; }).filter(Boolean);
+  return { upcoming_14_days: upcoming, last_30_days: range(addD(today, -30), today), last_month: range(lmS, lmE), today_by_rep: todayRows };
+}
+
+// 13:00 anomalies: a coordinator who usually books meetings has 0 by now although he works; cancellations spike.
+export function anomalies(docs, today) {
+  const v = x => +(x && typeof x === 'object' ? x.v : x) || 0, L = [];
+  for (const r of activeReps(docs)) {
+    if (isAgent(r)) continue;
+    const days = []; for (let d = addD(today, -1), n = 0; n < 40 && days.length < 15; d = addD(d, -1), n++) { if (dow(d) > 4) continue; const e = docs['days/' + d]?.entries?.[r.id]; if (e && v(e.tasks) >= 10) days.push(v(e.meetings)); }
+    if (days.length < 5) continue;
+    const avg = days.reduce((a, b) => a + b, 0) / days.length, e = docs['days/' + today]?.entries?.[r.id], set = e ? v(e.meetings) : 0, tasks = e ? v(e.tasks) : 0;
+    if (avg >= 1.5 && set === 0 && tasks >= 15) L.push(`• ${first(r.name)}: 0 תיאומים עד עכשיו (${tasks} משימות). בממוצע ${avg.toFixed(1)} תיאומים ביום`);
+  }
+  // cancellations on today's + tomorrow's meetings vs usual
+  const canc = d => (docs['days/' + d]?.cal || []).filter(m => m.canc).length, tot = d => (docs['days/' + d]?.cal || []).length;
+  const past = []; for (let d = addD(today, -1), n = 0; past.length < 15 && n < 40; d = addD(d, -1), n++) if (dow(d) <= 4 && tot(d) >= 3) past.push(canc(d) / tot(d));
+  if (past.length >= 5 && tot(today) >= 4) { const avg = past.reduce((a, b) => a + b, 0) / past.length, now = canc(today) / tot(today); if (now >= Math.max(0.35, avg * 1.6)) L.push(`• ביטולים היום: ${canc(today)} מתוך ${tot(today)} פגישות (${Math.round(now * 100)}%). בדרך כלל ${Math.round(avg * 100)}%`); }
+  return L.length ? `⚠️ *חריגות עד 13:00*\n${L.join('\n')}` : null;
 }

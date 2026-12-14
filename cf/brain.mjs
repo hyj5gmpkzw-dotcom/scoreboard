@@ -46,7 +46,7 @@ export async function answer(env, question, snapshot) {
   const sys = `אתה ג'וני, העוזר של חיים מרקו (מנכ"ל דרך ארץ). ענה בעברית, קצר וברור לווצאפ (עד 8 שורות), רק לפי הנתונים ב-JSON. אם הנתון לא קיים – אמור שאין לך אותו. בלי להמציא. מספרים עגולים. אפשר אימוג'י אחד-שניים.`;
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: env.BRAIN_MODEL || 'claude-haiku-5-5', max_tokens: 600, system: sys, messages: [{ role: 'user', content: `נתונים:\n${JSON.stringify(snapshot)}\n\nשאלה: ${question}` }] }) });
+      body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 900, system: sys, messages: [{ role: 'user', content: `נתונים:\n${JSON.stringify(snapshot)}\n\nשאלה: ${question}` }] }) });
     if (!r.ok) return null;
     const j = await r.json(); return (j.content || []).map(x => x.text || '').join('').trim() || null;
   } catch { return null; }

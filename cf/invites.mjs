@@ -130,8 +130,8 @@ export async function inviteTicks({ docs, st, send }) { st0 = st;
 
 // A WhatsApp from a client who got an invite. Returns true when handled.
 const CONFIRM = /^(\s*[\p{Extended_Pictographic}❤️‍]+\s*)+$|אגיע|נגיע|מגיע|מגיעה|טוב|בסדר|מאשר|מאשרת|סגור|אוקי|אוקיי|ok|תודה|נתראה|מעולה|👍|❤/iu;
-const CANCEL = /לבטל|ביטול|לא אגיע|לא נגיע|לא מגיע|לא יכול|לא יכולה|לא אוכל|לא תיאמו|לא קבעתי|לא ביקשתי|להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|לא מתאים|לא רלוונטי|לא מעוניין|לא מעוניינת/;
-export async function clientReply({ docs, st, send, chat, text, md, waGroup }) { st0 = st;
+const CANCEL = /לבטל|ביטול|מבטל|מבטלת|אבטל|נבטל|לא אגיע|לא נגיע|לא מגיע|לא יכול|לא יכולה|לא אוכל|לא תיאמו|לא קבעתי|לא ביקשתי|להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|לא מתאים|לא רלוונטי|לא מעוניין|לא מעוניינת/;
+export async function clientReply({ env, docs, st, send, chat, text, md, waGroup }) { st0 = st;
   const ph = mobile(String(chat).replace(/@c\.us$/, '')); if (!ph) return false;
   const tid = await st.get('inv:chat:' + ph); if (!tid) return false;
   const inv = await st.get('inv:' + tid); if (!inv || inv.mode !== 'live' || inv.date < ilNowLocal().date) return false;
@@ -166,6 +166,15 @@ export async function clientReply({ docs, st, send, chat, text, md, waGroup }) {
       else if (!isReaction) await send(ph, 'מעולה, נתראה! 😇');
     }
     return true;
+  }
+  // a logistics question (where / parking / how long / can I bring someone) -> Johnny answers; investment questions -> the coordinator
+  if (env?.ANTHROPIC_API_KEY && t.length >= 4) {
+    const f = await clientFaq(env, inv, rep, t).catch(() => null);
+    if (f && f.answer && !f.forward) {
+      await send(ph, f.answer);
+      await toParties(docs, inv, send, `ℹ️ ${who} (${when}) שאל/ה את ג׳וני: "${t.slice(0, 200)}"\nעניתי: "${f.answer.slice(0, 300)}"`);
+      return true;
+    }
   }
   // anything else -> the coordinator
   await toParties(docs, inv, send, `📩 ${who} (${when}) כתב/ה לג׳וני: "${t.slice(0, 400)}"\nמי שמתאם/ת – לחזור אליו/ה בבקשה 🙏`);
@@ -304,4 +313,17 @@ export async function verifySend({ docs, st, send, date }) {
     await st.put('inv:' + m.taskId, inv); await st.put('inv:chat:' + inv.phone, m.taskId); sent.push(`${m.time} ${m.client} (${repFirst(rep)})`);
   }
   return { sent, fail, skip };
+}
+
+// Client FAQ – only logistics from the invite itself. Anything about the deal / price / land -> forward to the coordinator.
+async function clientFaq(env, inv, rep, q) {
+  const place = inv.kind === 'zoom' ? `פגישת זום. קישור: ${inv.zoom || 'יישלח לפני הפגישה'}` : inv.kind === 'home' ? `נציג מגיע לבית הלקוח${inv.addr ? ' (' + inv.addr + ')' : ''}` : "משרדי ח.מ דרך ארץ, מגדל H חג'ג' – My Tower, קומה 9, בני ברק. חניה: חניון בר כוכבא 2 (צמוד לבניין), הסדר עם פנגו – להביא את פתק החניה. Waze: https://waze.com/ul/hsv8y8";
+  const sys = `אתה ג'וני, עוזר וירטואלי של ח.מ דרך ארץ. לקוח שנקבעה לו פגישה כתב הודעה. ענה *רק* על שאלות לוגיסטיות לפי הפרטים כאן, בעברית, קצר וחם (עד 3 שורות, אימוג'י אחד).
+פרטי הפגישה: ${fullDay(inv.date)} בשעה ${inv.time}. מקום: ${place}. ${isFem(rep) ? 'מתאמת' : 'מתאם'} הפגישה: ${repFirst(rep)} ${fmtPhone(rep.phone)}. הפגישה בדרך כלל כשעה. מותר ורצוי להגיע עם בן/בת זוג או שותף.
+אם ההודעה היא שאלה על ההשקעה / מחיר / הקרקע / תשואה / חוזה / משהו שלא מופיע כאן, או שזו לא שאלה בכלל – forward=true.
+החזר JSON בלבד: {"forward":true/false,"answer":"..."}`;
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 300, system: sys, messages: [{ role: 'user', content: q.slice(0, 600) }] }) });
+  if (!r.ok) return null; const j = await r.json(), m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join(''));
+  try { return JSON.parse(m[0]); } catch { return null; }
 }
