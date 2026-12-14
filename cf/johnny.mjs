@@ -149,7 +149,7 @@ export function dailyMsgs(docs, d) {
     const pd = addD(d, -7); // compare with the same weekday last week (Sunday vs last Sunday…)
     const pday = docs['days/' + pd] || {}, pe = pday.entries?.[rep.id], pcal = (pday.cal || []).filter(x => x.rep === rep.id);
     const a = cal.filter(x => x.arr === 1).length, c = cal.filter(x => x.canc).length, pa = pcal.filter(x => x.arr === 1).length, pc = pcal.filter(x => x.canc).length;
-    const L = [`היי ${first(rep.name)} 👋 ככה היה היום:`, ...headLines(G, { l: v(e, 'leads'), m, t, a, c, pct: pct(a, c) }, { l: v(pe, 'leads'), m: v(pe, 'meetings') ?? 0, t: v(pe, 'tasks'), a: pa, c: pc, pct: pct(pa, pc) }, `${heWd(d)} שעבר`),
+    const L = [`היי ${first(rep.name)} 👋 ככה היה היום:`, ...headLines(G, { l: null, m, t, a, c, pct: pct(a, c) }, { l: null, m: v(pe, 'meetings') ?? 0, t: v(pe, 'tasks'), a: pa, c: pc, pct: pct(pa, pc) }, `${heWd(d)} שעבר`),
       '', '*מה עושים מחר:*', '', ...st.lines, ...rocket(G, forecastNums(docs, rep.id, d), st.back, lastMonthArrivals(docs, rep.id, d)), '', 'בהצלחה מחר! 💪'];
     out.push({ id: rep.id, name: rep.name, phone: rep.phone || '', text: L.join('\n') });
   }
