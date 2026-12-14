@@ -944,6 +944,14 @@ async function runJob(page, ctx, file) {
         await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [cid, job.uid]); await c.p.waitForTimeout(4000); await c.p.close();
         c = await clientPage(ctx, cid); res.out.push({ cid, before, after: c.owners.map(o => o.id + ' ' + clean(o.name)), net, dialogs: DIALOGS.splice(0) }); await c.p.close(); }
       res.ok = true; save(); return res; }
+    if (job.action === 'client-shot') { // screenshot a client file + its "בטיפול של" menu, for Haim
+      const out = path.join(path.dirname(STATE), 'jobs-out'); const c = await clientPage(ctx, job.cid);
+      res.owners = c.owners.map(o => o.id + ' ' + clean(o.name)); res.status = c.statusText;
+      await c.p.screenshot({ path: path.join(out, job.id + '-client.png'), fullPage: false });
+      res.menu = await c.f.evaluate(() => { const el = document.getElementById('UsersMenu_id') || [...document.querySelectorAll('*')].find(e => e.children.length < 3 && /בטיפול של/.test(e.textContent || '')); if (el) { el.scrollIntoView(); el.click(); } return el ? (el.outerHTML || '').slice(0, 600) : null; }).catch(e => 'err ' + e.message);
+      await c.p.waitForTimeout(2500); await c.p.screenshot({ path: path.join(out, job.id + '-menu.png'), fullPage: false });
+      res.menuHtml = await c.f.evaluate(() => [...document.querySelectorAll('input[name="UsersMenu[]"]')].map(x => (x.checked ? '[x] ' : '[ ] ') + x.value + ' ' + (x.closest('tr')?.innerText || '').trim()).join('\n')).catch(() => '');
+      await c.p.close(); res.ok = true; save(); return res; }
     if (job.action === 'owner-info') { res.out = []; for (const cid of job.cids) { const c = await clientPage(ctx, cid); const info = await c.f.evaluate(() => ({ info: (document.querySelector('.clientSalePersonInfo') || {}).innerText, sel: (document.querySelector('.clientSalePersonSelect select') || {}).value, menu: (document.getElementById('UsersMenu_id') || {}).title })); res.out.push({ cid, ...info, owners: c.owners.map(o => clean(o.name)) }); await c.p.close(); }
       const nl = await readNewLeads(page, ctx); res.off = (nl.off || []).filter(x => job.cids.includes(x.cid)); res.ok = true; save(); return res; }
     if (job.action === 'home-direct') { Object.assign(res, await homeJob(page, ctx, job, job.owner)); if (job.wa) { const site = process.env.SITE_URL.replace(/\/$/, ''); const tok = (await (await fetch(site + '/api/login', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code: job.code }) })).json()).token; for (const m of job.wa) await fetch(site + '/api/wa', { method: 'POST', headers: { 'content-type': 'application/json', 'x-auth': tok }, body: JSON.stringify(m) }); delete job.code; } save(); return res; }
