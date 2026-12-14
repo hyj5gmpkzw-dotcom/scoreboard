@@ -178,6 +178,11 @@ async function waIncoming(env, docs, body, store, approveFn) {
       }
     }
   }
+  if (chat !== OWNER && chat.endsWith('@c.us') && text && !/\?\s*$/.test(text)) { // agent's short answers about his files -> Bambi work, no questions asked (15.12)
+    const rp = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat).map(([k, r]) => ({ ...r, id: k.slice(5) }))[0];
+    if (rp) { try { const { agentFiles } = await import('./agentfiles.mjs'); const q = String(md.quotedMessage?.textMessage || md.quotedMessage?.extendedTextMessage?.text || '');
+      const a = await agentFiles({ env, docs, store, chat, text, quoted: q, rep: rp, today: ilNow().date }); if (a) return waSend(env, chat, a); } catch (e) { await store.put('af:err', String(e && e.stack || e).slice(0, 300)); } }
+  }
   if (chat !== OWNER && chat.endsWith('@c.us') && text && /סיימתי|סידרתי|עדכנתי|טיפלתי|בוצע|טופל/.test(text)) { // agent done with the urgent files (14.12)
     const u = await store.get('urgent:' + chat);
     if (u && Date.now() - u.at < 3 * 864e5) { await store.delete('urgent:' + chat); const c = docs['config/main'] || {};
@@ -454,6 +459,7 @@ export class Store extends DurableObject {
       }
     }
   }
+  async queueJob(j) { const st = this.ctx.storage, jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'aj', status: 'pending', at: new Date().toISOString(), ...j }); await st.put('bambi:jobs', jobs.slice(-200)); }
   async setKV(p) { if (!/^(gas|2sign|inv:mode|(urgent|dispute|statsAsk):\d+@c\.us)$/.test(p.key || '')) return { ok: false }; await this.ctx.storage.put(p.key, p.value); return { ok: true }; }
   async gasTest(email) { const { gasCall } = await import('./invites.mjs'); return gasCall(this.ctx.storage, { action: 'invite', email, start: new Date(Date.now() + 864e5).toISOString(), title: 'בדיקה – זימון מג׳וני (אפשר למחוק)', description: 'בדיקת חיבור המייל של ג׳וני.' }); }
   async setConv(p) { await this.ctx.storage.put('assist:conv:' + p.chat, { ...p.value, at: Date.now() }); return { ok: true }; }
@@ -699,12 +705,19 @@ export class Store extends DurableObject {
       const { per, reps } = R.analyze(docs, r.out || [], ilNow().date), sent = [], noPhone = [];
       for (const [name, items] of Object.entries(per)) {
         const ph = reps[name]?.phone; if (!ph) { noPhone.push(`${name} (${items.length})`); continue; }
-        const x = await send(ph, R.agentMsg(name, items)); if (x.ok) { sent.push(`${name.split(' ')[0]} (${items.length})`); await s.put('urgent:' + waChat(ph), { name: name.split(' ')[0], clients: items.map(i => i.client), at: Date.now() }); }
+        const x = await send(ph, R.agentMsg(name, items)); if (x.ok) { sent.push(`${name.split(' ')[0]} (${items.length})`); await s.put('urgent:' + waChat(ph), { name: name.split(' ')[0], clients: items.map(i => i.client), items: items.map(i => ({ client: i.client, clientId: i.clientId, taskId: i.taskId, date: i.date })), at: Date.now() }); }
       }
       const total = (r.out || []).length, bad = Object.values(per).reduce((a, b) => a + b.length, 0);
       const t = [`🗂️ *בדיקת תיקי פגישות* – ${total} פגישות שהתקיימו ב־14 הימים האחרונים`, bad ? `⚠️ ${bad} תיקים לא מסודרים. שלחתי בקשה דחופה (בשמך ושם בן 🔒) ל: ${sent.join(', ') || '—'}` : '✅ כל התיקים מסודרים – יש סיכום ומשימת המשך בתוקף 👏',
         ...(noPhone.length ? [`(בלי טלפון במערכת: ${noPhone.join(', ')})`] : []), ...Object.entries(per).flatMap(([n, it]) => ['', `*${n.split(' ')[0]}:*`, ...it.map(i => `• ${i.client} (${i.date.slice(8, 10)}.${i.date.slice(5, 7)}) – ${i.issues.join('; ')}`)])].join('\n');
       for (const ph of [c.mgrPhone, c.partnerPhone].filter(Boolean)) for (let i = 0; i < t.length; i += 3800) await send(ph, t.slice(i, i + 3800));
+      return { ok: true };
+    }
+    if (j.action === 'agent-tasks') {
+      const c = (await this.all())['config/main'] || {}, it = r.items || [];
+      const L = it.map(x => `${x.ok ? '✅' : '❌'} ${x.client}${x.closed ? ` · נסגרו ${x.closed} משימות ישנות` : ''}${(x.steps || []).filter(s => /^task|^status/.test(s)).map(s => ' · ' + s.replace(/^task /, 'משימה ').replace(/^status /, 'סטטוס ')).join('')}${x.error ? ' · ' + x.error : ''}`);
+      if (c.mgrPhone) await waSend(this.env, c.mgrPhone, `🗂️ *${j.agentName}* – עדכנתי בבמבי לפי התשובות שלו:\n${L.join('\n') || (r.error || '—')}`);
+      const bad = it.filter(x => !x.ok); if (bad.length && j.chat) await waSend(this.env, j.chat, `לא הצלחתי לעדכן בבמבי את: ${bad.map(x => x.client).join(', ')} 🙏 חיים יבדוק.`);
       return { ok: true };
     }
     if (j.action === 'agent-followup') {
@@ -907,6 +920,7 @@ export default {
       if (b.groups) { const r = await fetch(`${greenBase(env)}/getChats/${env.GREEN_TOKEN}`); const j = await r.json().catch(() => []); return json((Array.isArray(j) ? j : []).filter(c => String(c.id || '').endsWith('@g.us')).map(c => ({ id: c.id, name: c.name || c.subject || '' }))); }
       if (b.leadsFix && Array.isArray(b.leadsFix)) { const out = []; for (const x of b.leadsFix) { const by = {}; for (const r of x.rows || []) by[r.rep] = (by[r.rep] || 0) + 1; const all0 = await db.all(), ent = all0['days/' + x.date]?.entries || {}, old = Object.keys(ent).filter(id => ent[id]?.leads != null).map(id => all0['reps/' + id]?.name).filter(Boolean); const names = [...new Set([...(x.names || []), ...Object.keys(by), ...old])]; const r = await db.ingest({ date: x.date, time: '23:00', activity: names.map(n => ({ name: n, leads: by[n] || 0 })), leadsList: { date: x.date, rows: x.rows } }); out.push([x.date, r.status]); } return json(out); }
       if (b.history) { const docs = await db.all(), r0 = docs['reps/' + b.history.rep], chatId = b.history.chat || (r0 && waChat(r0.phone)); const r = await fetch(`${greenBase(env)}/getChatHistory/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, count: b.history.count || 100 }) }); return json({ chatId, name: r0?.name, msgs: await r.json().catch(() => null) }); }
+      if (b.job && b.job.action === 'agent-tasks') { await db.queueJob(b.job); return json({ ok: true }); }
       if (b.cron) return json(await db.cron());
       if (b.schedLog) return json(await db.schedLog());
       if (b.debug) return json(await db.waDebug());

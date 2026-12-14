@@ -50,7 +50,7 @@ export function analyze(docs, results, today) {
     const agentOnMeeting = (x.users || []).filter(u => u !== x.rep).map(u => docs['reps/' + u]?.name).find(Boolean);
     const owner = agentOnMeeting || (x.owners || []).map(o => o.name).find(n => byName(n)) || docs['reps/' + x.rep]?.name;
     if (!owner) continue;
-    (per[owner] = per[owner] || []).push({ client: x.client, date: x.date, issues });
+    (per[owner] = per[owner] || []).push({ client: x.client, date: x.date, issues, clientId: x.clientId || '', taskId: x.taskId || '' });
   }
   return { per, all, reps: Object.fromEntries(reps.map(r => [r.name, r])) };
 }

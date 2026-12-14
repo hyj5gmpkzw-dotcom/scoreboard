@@ -891,6 +891,43 @@ async function runQueue(page, ctx) {
       try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
+    if (j.action === 'agent-tasks') { // agent's short answers about his files -> close old open tasks, new follow-up task (or "not interested" status)
+      res = { ok: true, items: [] };
+      const uid = bambiId(j.agentName || '');
+      for (const it of j.items || []) {
+        const r = { client: it.client, cid: it.clientId, closed: 0, steps: [] };
+        try {
+          const c = await clientPage(ctx, it.clientId);
+          const rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].map(tr => ({ id: tr.id.replace('trTask_', ''), open: !!tr.querySelector('input[name="yy"]'), text: tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 200) })));
+          let statusOpt = null;
+          if (it.notInterested) statusOpt = await c.f.evaluate(() => { const s = document.querySelector('select[name="SLStatus"]'); if (!s) return null; const o = [...s.options].find(o => /התקיימה פגישה.{0,3}לא מעוניין/.test(o.text)) || [...s.options].find(o => /לא מעוניין \(לאחר מעקב\)/.test(o.text)); return o ? { v: o.value, t: o.text } : null; });
+          await c.p.close();
+          const due = t => { const m = [...String(t).matchAll(/(\d\d)\/(\d\d)\/(\d\d)/g)].pop(); return m ? `20${m[3]}-${m[2]}-${m[1]}` : ''; };
+          for (const row of rows.filter(x => x.open && x.id !== String(it.meetTaskId || '') && due(x.text) && due(x.text) <= date)) {
+            try { const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + row.id);
+              if (!(await t.locator('input[name=CRM_Status][value=completed]').count())) { r.steps.push('no completed option ' + row.id); await t.close(); continue; }
+              await t.check('input[name=CRM_Status][value=completed]'); await t.waitForTimeout(1200);
+              await addNote(t, `נסגר ע״י ג׳וני – עדכון של ${j.agentName}: ${it.note}`);
+              await pressOK(t, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-${it.clientId}-close-${row.id}`)); r.closed++;
+            } catch (e) { r.steps.push('close fail ' + row.id + ' ' + e.message.slice(0, 60)); }
+          }
+          if (it.notInterested) {
+            if (statusOpt) { await setLeadStatus(ctx, it.clientId, statusOpt.v); r.steps.push('status ' + statusOpt.t); } else r.steps.push('status option not found');
+          } else {
+            const n = await taskForm(ctx, `https://www.bmby.com/CRMTasks/TaskEdit.php?ClientID=${it.clientId}&TaskID=0`);
+            await setDate(n, it.taskDate); { const [th, tmm] = (it.taskTime || '12:00').split(':'); await setTime(n, th, tmm, 15); }
+            if (uid) await n.selectOption('select[name=CRM_TaskOwnerUserID]', uid).catch(e => log('owner select', e.message));
+            await n.fill('input[name=CRM_Subject]', 'מעקב אחרי פגישה');
+            await addNote(n, `${it.note} (עדכון של ${j.agentName} לג׳וני ${date})`);
+            r.created = await formVals(n); await pressOK(n, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-${it.clientId}-task`)); r.steps.push('task ' + it.taskDate + ' ' + (it.taskTime || '12:00'));
+          }
+          r.ok = true;
+        } catch (e) { r.ok = false; r.error = e.message.slice(0, 120); }
+        res.items.push(r);
+      }
+      res.ok = res.items.every(x => x.ok);
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
     if (j.action === 'agent-followup') { // agent's WhatsApp summary of an outside meeting -> meeting description + follow-up task
       res = { ok: true, steps: [] };
       try {
