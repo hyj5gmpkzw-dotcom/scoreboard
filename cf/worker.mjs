@@ -797,6 +797,15 @@ export class Store extends DurableObject {
     else { j.status = 'rejected'; await s.put('bambi:jobs', jobs); await waSend(this.env, chat, '👍 לא בוצע. עדכנתי את המתאם.'); for (const o of others) await waSend(this.env, o, `ℹ️ ${who} לא אישר את הבקשה של ${j.repName} (${j.client || j.phone}).`); await jobResult(docs, j, (to, t) => waSend(this.env, to, t)); }
     return true;
   }
+  async calImage(date, bytes, to) { // tomorrow's meetings picture: group (once per day) or a sample to Haim
+    const docs = await this.all(), c = docs['config/main'] || {}, key = 'sched:cal-image:' + date;
+    const n = (docs['days/' + date]?.cal || []).filter(m => !m.canc).length, wd = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][new Date(date + 'T12:00:00Z').getUTCDay()];
+    const cap = `📅 *הפגישות של מחר – יום ${wd} ${+date.slice(8)}.${+date.slice(5, 7)}*\n${n ? `${n} פגישות ביומן. כל מתאם – לוודא הגעה לפגישות שלו הערב 🙏` : 'אין עדיין פגישות ביומן למחר – יאללה למלא! 💪'}`;
+    if (to === 'haim') return waSendFile(this.env, c.mgrPhone, bytes, `פגישות-מחר-${date}.png`, '🧪 דוגמה (רק אצלך):\n' + cap);
+    if (await this.ctx.storage.get(key)) return { ok: true, already: true };
+    if (!c.waGroup) return { ok: false, error: 'no group set' };
+    const r = await waSendFile(this.env, c.waGroup, bytes, `פגישות-מחר-${date}.png`, cap); if (r.ok) await this.ctx.storage.put(key, Date.now()); return r;
+  }
   async boardImage(date, bytes, adhoc) {
     const key = 'sched:board-image:' + date;
     if (!adhoc && await this.ctx.storage.get(key)) return { ok: true, already: true };
@@ -914,7 +923,7 @@ export default {
       if (!env.ROBOT_TOKEN || req.headers.get('x-robot') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
       const date = url.searchParams.get('date') || '';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'date' }, 400);
-      const r = await db.boardImage(date, new Uint8Array(await req.arrayBuffer()), url.searchParams.get('adhoc') === '1');
+      const r = url.searchParams.get('kind') === 'cal' ? await db.calImage(date, new Uint8Array(await req.arrayBuffer()), url.searchParams.get('to') || '') : await db.boardImage(date, new Uint8Array(await req.arrayBuffer()), url.searchParams.get('adhoc') === '1');
       return json(r, r.ok ? 200 : 400);
     }
     if (p === '/api/bambi-jobs') { // robot: GET pending meeting jobs (?peek=1 only counts), POST a result
@@ -938,6 +947,7 @@ export default {
       if (b.groups) { const r = await fetch(`${greenBase(env)}/getChats/${env.GREEN_TOKEN}`); const j = await r.json().catch(() => []); return json((Array.isArray(j) ? j : []).filter(c => String(c.id || '').endsWith('@g.us')).map(c => ({ id: c.id, name: c.name || c.subject || '' }))); }
       if (b.leadsFix && Array.isArray(b.leadsFix)) { const out = []; for (const x of b.leadsFix) { const by = {}; for (const r of x.rows || []) by[r.rep] = (by[r.rep] || 0) + 1; const all0 = await db.all(), ent = all0['days/' + x.date]?.entries || {}, old = Object.keys(ent).filter(id => ent[id]?.leads != null).map(id => all0['reps/' + id]?.name).filter(Boolean); const names = [...new Set([...(x.names || []), ...Object.keys(by), ...old])]; const r = await db.ingest({ date: x.date, time: '23:00', activity: names.map(n => ({ name: n, leads: by[n] || 0 })), leadsList: { date: x.date, rows: x.rows } }); out.push([x.date, r.status]); } return json(out); }
       if (b.history) { const docs = await db.all(), r0 = docs['reps/' + b.history.rep], chatId = b.history.chat || (r0 && waChat(r0.phone)); const r = await fetch(`${greenBase(env)}/getChatHistory/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, count: b.history.count || 100 }) }); return json({ chatId, name: r0?.name, msgs: await r.json().catch(() => null) }); }
+      if (b.job && b.job.action === 'calshot') { await db.queueJob(b.job); return json({ ok: true }); }
       if (b.job && b.job.action === 'agent-tasks') { await db.queueJob(b.job); return json({ ok: true }); }
       if (b.cron) return json(await db.cron());
       if (b.schedLog) return json(await db.schedLog());

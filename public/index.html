@@ -437,8 +437,9 @@ const workMin=(d,id)=>{const w=S.days[d]?.login?.[id]?.work;return w?hm2m(w):nul
 const hasAnyDay=d=>Object.values(S.days[d]?.entries||{}).some(e=>F.some(([f])=>e?.[f]?.v!=null&&e[f].src!=='range'));
 const TVROT=5*60*1000;
 function tvPhase(){const T=ilDate(),n=calList(S.days[T]).length;if(!n||S.view.tvd||S.view.tvPin)return S.view.tvPin||'board';return Math.floor(Date.now()/TVROT)%2?'meet':'board'}
-function tvMeet(){
- const T=ilDate(),day=S.days[T],ms=calList(day).slice().sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));
+function tvMeet(T0){
+ const T=T0||ilDate(),fut=!!T0&&T0>ilDate(),day=S.days[T],ms=calList(day).slice().sort((a,b)=>(a.time||'99').localeCompare(b.time||'99'));
+ if(fut)return tvMeetNext(T,ms);
  const st=m=>m.arr===1?'ok':(m.canc||m.arr===0)?'no':'wait';
  const cnt={ok:0,no:0,wait:0};ms.forEach(m=>cnt[st(m)]++);
  const pend={};ms.filter(m=>st(m)==='wait').forEach(m=>{const n=(m.rep?repName(m.rep,T):m.coordRaw)||'—';pend[n]=(pend[n]||0)+1});
@@ -456,7 +457,20 @@ function tvClk(){const rot=calList(S.days[ilDate()]).length&&!S.view.tvd&&!S.vie
 function tvTick(){const n=document.getElementById('tvNow');if(!n)return;n.textContent=new Intl.DateTimeFormat('he-IL',{hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false,timeZone:'Asia/Jerusalem'}).format(new Date());
  const c=document.getElementById('tvCd');if(c){const ms=TVROT-Date.now()%TVROT,sec=Math.ceil(ms/1000);c.textContent=Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');const b=document.getElementById('tvCdBar');if(b)b.style.width=(100-ms/TVROT*100)+'%';if(ms<1000)setTimeout(()=>render(),1100)}}
 setInterval(tvTick,1000);
+// Tomorrow's meetings as one picture (robot screenshots /?cal=YYYY-MM-DD#tv and sends it to the group before the 20:00 board)
+function tvMeetNext(T,ms){
+ const st=m=>m.canc?'no':m.conf?'ok':'wait',cnt={ok:0,no:0,wait:0};ms.forEach(m=>cnt[st(m)]++);
+ const lab={ok:'✔ אישר הגעה',no:'✖ בוטל',wait:'⏳ לוודא הגעה'},act=ms.filter(m=>!m.canc);
+ const by={};act.forEach(m=>{const n=(m.rep?repName(m.rep,T):m.coordRaw)||'—';by[n]=(by[n]||0)+1});
+ const wd=['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'][new Date(T+'T12:00:00Z').getUTCDay()];
+ return`<div class="tv tvm"><div class="tv-head"><div><h1 class="tv-title">הפגישות של מחר – יום ${wd}</h1><div class="tv-sub">${esc(heDate(T))}</div></div></div>
+ <div class="tvm-sum"><div><b class="num">${act.length}</b>פגישות</div><div class="ok"><b class="num">${cnt.ok}</b>אישרו הגעה</div><div class="wait"><b class="num">${cnt.wait}</b>לוודא הגעה</div>${cnt.no?`<div class="no"><b class="num">${cnt.no}</b>בוטלו</div>`:''}</div>
+ ${Object.keys(by).length?`<div class="tvm-pend"><span>לפי מתאם:</span>${Object.entries(by).sort((a,b)=>b[1]-a[1]).map(([n,c])=>`<strong>${esc(n)} (${c})</strong>`).join('')}</div>`:''}
+ <div class="tvm-list" style="--n:${ms.length}">${ms.map(m=>`<div class="tvm-r ${st(m)}"><div class="t num">${esc(m.time||'—')}</div><div class="co">${esc((m.rep?repName(m.rep,T):m.coordRaw)||'—')}</div><div class="cl">${esc(m.client||'')}</div><div class="s">${lab[st(m)]}</div></div>`).join('')}</div>
+ ${ms.length?'':'<div class="tv-msg">אין פגישות ביומן למחר</div>'}</div>`;
+}
 function tvView(){
+ {const qc=new URLSearchParams(location.search).get('cal');if(qc&&S.ready.days&&!S.err)return tvMeet(qc);}
  if(S.ready.days&&!S.err&&tvPhase()==='meet')return tvMeet();
  if(S.err)return`<div class="tv-msg">${esc(S.err)}</div>`;
  if(!S.ready.days)return`<div class="tv-msg">טוען את לוח התוצאות…${S.stale?'<small>הנתונים עדיין לא נטענו. ודא שהדפדפן מחובר לאינטרנט ול־Claude.</small>':''}</div>`;

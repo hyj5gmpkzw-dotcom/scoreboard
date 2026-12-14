@@ -531,6 +531,22 @@ const readDay = () => { try { const x = JSON.parse(fs.readFileSync(DAYF, 'utf8')
 const writeDay = x => { try { fs.writeFileSync(DAYF, JSON.stringify({ ...x, date })); } catch {} };
 
 // 20:00 – screenshot of today's final board (TV view) for the company WhatsApp group.
+// Tomorrow's meetings picture (next work day), sent to the group right before the 20:00 board (Haim 15.12). to='haim' = sample to Haim only.
+const nextWork = d => { let x = d; do { x = new Date(Date.parse(x + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10); } while ([5, 6].includes(new Date(x + 'T12:00:00Z').getUTCDay())); return x; };
+async function calShot(to, d) {
+  const day = d || nextWork(date), browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
+  try {
+    const page = await browser.newPage({ viewport: { width: 1200, height: 1500 }, deviceScaleFactor: 1 });
+    await page.goto(process.env.SITE_URL.replace(/\/$/, '') + '/?cal=' + day + '#tv', { waitUntil: 'networkidle' });
+    await page.waitForTimeout(5000);
+    const h = await page.evaluate(() => Math.min(3000, Math.max(700, (document.querySelector('.tvm')?.scrollHeight || 900) + 40)));
+    await page.setViewportSize({ width: 1200, height: h }); await page.waitForTimeout(800);
+    const png = await page.screenshot({ type: 'png', fullPage: true });
+    const r = await fetch(process.env.SITE_URL.replace(/\/$/, '') + '/api/board-image?kind=cal&date=' + day + (to ? '&to=' + to : ''), { method: 'POST', headers: { 'content-type': 'image/png', 'x-robot': process.env.ROBOT_TOKEN }, body: png });
+    log('cal image', day, '->', r.status, await r.text().catch(() => ''));
+    return r.ok;
+  } finally { await browser.close(); }
+}
 async function boardShot(adhoc) {
   const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   try {
@@ -886,6 +902,10 @@ async function runQueue(page, ctx) {
       try { res = { ok: true, fallen: await readFallen(page) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message));
       log('fallen', j.id, res.ok ? res.fallen.noFuture + '/' + res.fallen.read : res.error); continue;
+    }
+    if (j.action === 'calshot') {
+      try { res = { ok: await calShot(j.to || 'haim', j.date) }; } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
     if (j.action === 'boardshot') {
       try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
@@ -1258,6 +1278,7 @@ async function runJob(page, ctx, file) {
 async function main() {
   const day = readDay();
   if (time >= '20:00' && time <= '20:14' && !day.board && !process.env.LEADS_BACKFILL && !process.env.EXPLORE) {
+    if (!day.calImg) { try { if (await calShot()) { day.calImg = time; writeDay(day); } } catch (e) { log('FAILED cal image', e.message); } }
     try { if (await boardShot()) { day.board = time; writeDay(day); } } catch (e) { log('FAILED board image', e.message); }
   }
   if (day.sleep && !process.env.FORCE && !process.env.LEADS_BACKFILL && !process.env.CAL_ONLY && !process.env.EXPLORE && !process.env.BAMBI_JOB && !process.env.BAMBI_QUEUE && !process.env.NEWLEADS) { log('sleeping – everyone disconnected at', day.sleep); return; }
