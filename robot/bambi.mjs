@@ -911,6 +911,21 @@ async function runQueue(page, ctx) {
       try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
+    if (j.action === 'move-task') { // change the date/time of an open task in a client file (matched by text)
+      res = { ok: false, moved: [] };
+      try {
+        const c = await clientPage(ctx, j.clientId);
+        const rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].map(tr => ({ id: tr.id.replace('trTask_', ''), open: !!tr.querySelector('input[name="yy"]'), text: tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 200) })));
+        await c.p.close();
+        for (const row of rows.filter(x => x.open && x.text.includes(j.match)).slice(0, 1)) {
+          const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + row.id);
+          await setDate(t, j.taskDate); { const [h, m] = j.taskTime.split(':'); await setTime(t, h, m, 15); }
+          await pressOK(t, path.join(path.dirname(STATE), 'jobs-out', j.id + '-move')); res.moved.push(row.id);
+        }
+        res.ok = res.moved.length > 0; if (!res.ok) res.error = 'task not found';
+      } catch (e) { res.error = e.message; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
     if (j.action === 'agent-tasks') { // agent's short answers about his files -> close old open tasks, new follow-up task (or "not interested" status)
       res = { ok: true, items: [] };
       const uid = bambiId(j.agentName || '');

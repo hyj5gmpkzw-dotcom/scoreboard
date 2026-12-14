@@ -730,6 +730,7 @@ export class Store extends DurableObject {
       for (const ph of [c.mgrPhone, c.partnerPhone].filter(Boolean)) for (let i = 0; i < t.length; i += 3800) await send(ph, t.slice(i, i + 3800));
       return { ok: true };
     }
+    if (j.action === 'move-task') { const c = (await this.all())['config/main'] || {}; if (c.mgrPhone) await waSend(this.env, c.mgrPhone, r.ok ? `✅ ${j.label || 'המשימה'} הועברה ל־${j.taskDate.split('-').reverse().slice(0, 2).join('.')} ${j.taskTime}` : `❌ לא הצלחתי להזיז את המשימה: ${r.error || ''}`); return { ok: true }; }
     if (j.action === 'agent-tasks') {
       const c = (await this.all())['config/main'] || {}, it = r.items || [];
       const L = it.map(x => `${x.ok ? '✅' : '❌'} ${x.client}${x.closed ? ` · נסגרו ${x.closed} משימות ישנות` : ''}${(x.steps || []).filter(s => /^task|^status/.test(s)).map(s => ' · ' + s.replace(/^task /, 'משימה ').replace(/^status /, 'סטטוס ')).join('')}${x.error ? ' · ' + x.error : ''}`);
@@ -947,7 +948,7 @@ export default {
       if (b.groups) { const r = await fetch(`${greenBase(env)}/getChats/${env.GREEN_TOKEN}`); const j = await r.json().catch(() => []); return json((Array.isArray(j) ? j : []).filter(c => String(c.id || '').endsWith('@g.us')).map(c => ({ id: c.id, name: c.name || c.subject || '' }))); }
       if (b.leadsFix && Array.isArray(b.leadsFix)) { const out = []; for (const x of b.leadsFix) { const by = {}; for (const r of x.rows || []) by[r.rep] = (by[r.rep] || 0) + 1; const all0 = await db.all(), ent = all0['days/' + x.date]?.entries || {}, old = Object.keys(ent).filter(id => ent[id]?.leads != null).map(id => all0['reps/' + id]?.name).filter(Boolean); const names = [...new Set([...(x.names || []), ...Object.keys(by), ...old])]; const r = await db.ingest({ date: x.date, time: '23:00', activity: names.map(n => ({ name: n, leads: by[n] || 0 })), leadsList: { date: x.date, rows: x.rows } }); out.push([x.date, r.status]); } return json(out); }
       if (b.history) { const docs = await db.all(), r0 = docs['reps/' + b.history.rep], chatId = b.history.chat || (r0 && waChat(r0.phone)); const r = await fetch(`${greenBase(env)}/getChatHistory/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, count: b.history.count || 100 }) }); return json({ chatId, name: r0?.name, msgs: await r.json().catch(() => null) }); }
-      if (b.job && ['calshot', 'cancel'].includes(b.job.action)) { await db.queueJob(b.job); return json({ ok: true }); }
+      if (b.job && ['calshot', 'cancel', 'move-task'].includes(b.job.action)) { await db.queueJob(b.job); return json({ ok: true }); }
       if (b.job && b.job.action === 'agent-tasks') { await db.queueJob(b.job); return json({ ok: true }); }
       if (b.cron) return json(await db.cron());
       if (b.schedLog) return json(await db.schedLog());
