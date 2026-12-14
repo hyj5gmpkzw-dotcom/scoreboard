@@ -235,6 +235,19 @@ async function readNewLeads(page, ctx) {
 }
 
 // Haim's request only: put every "born new" lead (open crown) on Ben Reuveni with status "חדש".
+// Meetings that took place: the meeting's text + the file's task rows (for "is there a summary / overdue task").
+async function meetingReview(ctx, list) {
+  const out = [];
+  for (const m of list) {
+    const x = { ...m };
+    try { const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + m.taskId); const v = await formVals(t); x.message = String(v.CRM_Message || '').slice(0, 500); await t.close(); } catch (e) { x.err1 = e.message; }
+    try { const c = await clientPage(ctx, m.clientId); x.status = c.statusText; x.owners = c.owners.map(o => ({ id: o.id, name: clean(o.name) }));
+      x.rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].slice(0, 15).map(tr => (tr.querySelector('input[name="yy"]') ? 'OPEN ' : '') + tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 260)));
+      await c.p.close(); } catch (e) { x.err2 = e.message; }
+    out.push(x);
+  }
+  return out;
+}
 // The file must end up with ONE handler only (Haim, 14.12): add him as main handler, then open "בטיפול של",
 // untick everyone else and press "אישור". Returns the client page info after the change (page closed).
 async function soleOwner(ctx, cid, uid = '66295') {
@@ -834,6 +847,10 @@ async function runQueue(page, ctx) {
         res.email = ((t.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []).find(e => !/hmde|bmby|derech/i.test(e))) || ''; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
+    if (j.action === 'meeting-review') {
+      try { res = { ok: true, out: await meetingReview(ctx, j.list || []) }; } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message)); continue;
+    }
     if (j.action === 'owners-sweep') { // every lead in "חדשים 2026": only Ben Reuveni as handler
       res = { ok: true, out: [] };
       try {
@@ -1024,7 +1041,8 @@ async function runJob(page, ctx, file) {
       res.html = (await t.content()).length; fs.writeFileSync(path.join(path.dirname(STATE), 'jobs-out', job.id + '.html'), await t.content());
       await t.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await t.close();
       res.ok = true; save(); return res; }
-    if (job.action === 'meeting-review') { // meetings that took place: meeting text + what's in the file after it
+    if (job.action === 'meeting-review') { res.out = await meetingReview(ctx, job.list); res.ok = true; save(); return res; }
+    if (job.action === 'meeting-review-old') { // kept for reference
       res.out = [];
       for (const m of job.list) {
         const x = { ...m };
