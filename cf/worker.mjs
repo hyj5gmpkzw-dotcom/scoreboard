@@ -520,12 +520,12 @@ export class Store extends DurableObject {
   async verifyOneOff() { // 14.12: preview to Haim on deploy, send to clients at 17:30 (tomorrow's open meetings)
     const { date, time } = ilNow(), st = this.ctx.storage; if (date !== '2026-12-14' || await st.get('vfy:stop') || await st.get('vfy:done')) return;
     const I = await import('./invites.mjs'), docs = await this.all(), tmr = '2026-12-15', send = (to, t) => waSend(this.env, to, t);
-    if (!(await st.get('vfy:preview'))) {
+    if (false && !(await st.get('vfy:preview'))) { // Haim approved at 16:59 – send now
       await st.put('vfy:preview', 1); const { out, skip } = await I.verifyList({ docs, st, date: tmr });
       const ex = out[0] ? I.verifyText(out[0].inv, out[0].rep) : '';
       await waSend(this.env, OWNER, `📋 *וידוא הגעה – יישלח היום ב־17:30* ל־${out.length} לקוחות (פגישות מחר שעוד לא שלחתי להם):\n${out.map(o => `• ${o.m.time} ${o.m.client}`).join('\n')}${skip.length ? `\n\nלא נשלח:\n${skip.map(x => '• ' + x).join('\n')}` : ''}\n\n*דוגמה:*\n────────\n${ex}\n────────\nלביטול כתוב: *עצור וידוא*`);
     }
-    if (time < '17:30' || time > '19:30') return;
+    if (time < '16:55' || time > '19:30') return;
     await st.put('vfy:done', 1); const r = await I.verifySend({ docs, st, send, date: tmr });
     await waSend(this.env, OWNER, `✅ וידוא הגעה נשלח ל־${r.sent.length} לקוחות:\n${r.sent.map(x => '• ' + x).join('\n')}${r.fail.length ? `\n❌ נכשל: ${r.fail.join(', ')}` : ''}\nתשובות הלקוחות יגיעו למתאמים ולקבוצה כרגיל.`);
   }
