@@ -100,7 +100,8 @@ export async function clientReply({ docs, st, send, chat, text, md, waGroup }) {
   if (email) {
     inv.email = email; await st.put('inv:' + tid, inv);
     const q = (await st.get('inv:emailq')) || []; q.push({ taskId: tid, email, at: Date.now() }); await st.put('inv:emailq', q.slice(-100));
-    await send(ph, 'תודה! 🙏 אוציא לך זימון מסודר למייל.'); return true;
+    const er = await emailInvite(st, inv, rep);
+    await send(ph, er?.ok ? 'תודה! 🙏 שלחתי לך זימון מסודר למייל.' : 'תודה! 🙏 אוציא לך זימון מסודר למייל.'); return true;
   }
   const isReaction = md?.typeMessage === 'reactionMessage';
   if (CANCEL.test(t)) {
@@ -135,4 +136,37 @@ async function markConfirmed(st, inv) {
 function ilNowLocal() {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()).map(x => [x.type, x.value]));
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour === '24' ? '00' : p.hour}:${p.minute}` };
+}
+
+// ---- E-mail invites through the Apps Script web app of info@hmde.co.il (url + token kept in storage key 'gas') ----
+export async function gasCall(st, body) {
+  const g = await st.get('gas'); if (!g?.url || !g?.token) return { ok: false, error: 'mail not connected' };
+  try { const r = await fetch(g.url, { method: 'POST', redirect: 'follow', headers: { 'content-type': 'text/plain' }, body: JSON.stringify({ ...body, token: g.token }) }); const t = await r.text(); try { return JSON.parse(t); } catch { return { ok: false, error: 'bad answer ' + r.status + ' ' + t.slice(0, 80) }; } }
+  catch (e) { return { ok: false, error: e.message }; }
+}
+const ilOffset = d => { const n = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jerusalem', timeZoneName: 'shortOffset' }).formatToParts(new Date(d + 'T12:00:00Z')).find(x => x.type === 'timeZoneName')?.value || 'GMT+2'; const h = +(/GMT([+-]\d+)/.exec(n) || [0, 2])[1]; return (h >= 0 ? '+' : '-') + String(Math.abs(h)).padStart(2, '0') + ':00'; };
+export async function emailInvite(st, inv, rep) {
+  if (!inv.email || inv.gasId) return null;
+  const start = `${inv.date}T${inv.time}:00${ilOffset(inv.date)}`;
+  const r = await gasCall(st, { action: 'invite', email: inv.email, start, title: 'פגישה במשרדי ח.מ דרך ארץ', description: `נקבעה לך פגישה במשרדינו – מגדל H חג'ג' (My Tower), קומה 9, בני ברק.\nיש לנו הסדר עם פנגו בחניון הצמוד לבניין – תביאו את הפתק.\nוויז: https://waze.com/ul/hsv8y8\nמתאם הפגישה: ${repFirst(rep)} ${fmtPhone(rep?.phone)}\n\nנשמח שתאשר/י את הזימון 🙏` });
+  if (r.ok) { inv.gasId = r.id; inv.emailSent = Date.now(); await st.put('inv:' + inv.taskId, inv); }
+  return r;
+}
+// Called from the cron: e-mails waiting to be invited + answers to e-mail invites.
+export async function emailTicks({ docs, st, send, waGroup }) {
+  const mode = (await st.get('inv:mode')) || 'test'; if (mode !== 'live' || !(await st.get('gas'))) return;
+  const list = await st.list({ prefix: 'inv:' }), today = ilNowLocal().date, pend = [];
+  for (const [k, inv] of list) {
+    if (!/^inv:\d+$/.test(k) || !inv || inv.mode !== 'live' || inv.done || inv.date < today) continue;
+    const rep = docs['reps/' + inv.repId] || {};
+    if (inv.email && !inv.gasId) { await emailInvite(st, inv, rep); continue; }
+    if (inv.gasId && !inv.conf && !inv.emailNo) pend.push(inv);
+  }
+  if (!pend.length) return;
+  const r = await gasCall(st, { action: 'status', ids: pend.map(x => x.gasId) }); if (!r.ok) return;
+  for (const inv of pend) {
+    const s = String(r.status?.[inv.gasId] || ''), rep = docs['reps/' + inv.repId] || {}, when = `ליום ${fmtDay(inv.date)} בשעה ${inv.time}`;
+    if (s === 'YES') { inv.conf = Date.now(); await st.put('inv:' + inv.taskId, inv); await markConfirmed(st, inv); if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${inv.client} (${repFirst(rep)}, ${when}) אישר/ה הגעה במייל – אין צורך לוודא שוב 😇`); }
+    if (s === 'NO') { inv.emailNo = Date.now(); await st.put('inv:' + inv.taskId, inv); const msg = `🔄 *חמ דרך ארץ עדכונים:* ${inv.client} (התיאום של ${repFirst(rep)}, ${when}) דחה/תה את הזימון במייל.`; if (rep.phone) await send(rep.phone, msg); if (waGroup) await send(waGroup, msg); }
+  }
 }
