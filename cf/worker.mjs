@@ -358,6 +358,15 @@ export class Store extends DurableObject {
     }
     const c = docs['config/main'] || {}; if (c.mgrPhone) await waSend(this.env, c.mgrPhone, `✅ נשלח דוח הפגישות שהתקיימו ל: ${sent.join(', ') || 'אף אחד'}${miss.length ? `\n⚠️ לא נשלח ל: ${miss.join(', ')}` : ''}`);
   }
+  async fallenDaily() { // Sun–Thu 09:15: "נפלו בין הכיסאות" to Haim and Ido
+    const { date, time } = ilNow(), st = this.ctx.storage, dow = new Date(date + 'T12:00:00Z').getUTCDay();
+    if (dow > 4 || time < '09:15' || time > '12:00' || await st.get('fallen:daily:' + date)) return;
+    await st.put('fallen:daily:' + date, time);
+    const c = (await this.all())['config/main'] || {}; if (!c.mgrPhone) return;
+    const jobs = (await st.get('bambi:jobs')) || [];
+    jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'fallen', chat: waChat(c.mgrPhone), alsoTo: c.idoPhone ? [waChat(c.idoPhone)] : [] });
+    await st.put('bambi:jobs', jobs.slice(-200));
+  }
   async agentsMorning() {
     const { date, time } = ilNow(), st = this.ctx.storage, dow = new Date(date + 'T12:00:00Z').getUTCDay();
     if (dow > 4 || time < '09:00' || time > '11:00') return;
@@ -410,7 +419,7 @@ export class Store extends DurableObject {
   }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };
@@ -446,7 +455,7 @@ export class Store extends DurableObject {
     if (j.action === 'fallen') {
       const { fallenText } = await import('./johnny.mjs');
       if (r.ok && r.fallen) { const n0 = ilNow(); await s.put('doc:fallen/latest', { at: n0.date + 'T' + n0.time, ...r.fallen, list: (r.fallen.list || []).slice(0, 300) }); }
-      if (j.chat) { const t = r.ok ? fallenText(r.fallen) : 'לא הצלחתי לקרוא את הדוח בבמבי 🙏 ' + String(r.error || '').slice(0, 100); for (let i = 0; i < t.length; i += 3800) await waSend(this.env, j.chat, t.slice(i, i + 3800)); }
+      for (const to of [j.chat, ...(j.alsoTo || [])].filter(Boolean)) { const t = r.ok ? fallenText(r.fallen) : 'לא הצלחתי לקרוא את הדוח בבמבי 🙏 ' + String(r.error || '').slice(0, 100); for (let i = 0; i < t.length; i += 3800) await waSend(this.env, to, t.slice(i, i + 3800)); }
       return { ok: true };
     }
     if (j.action === 'boardshot') { await waSend(this.env, j.chat, r.ok ? '✅ הלוח נשלח לקבוצה.' : 'לא הצלחתי לצלם את הלוח 🙏'); return { ok: true }; }
