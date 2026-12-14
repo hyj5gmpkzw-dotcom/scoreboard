@@ -1002,6 +1002,12 @@ async function runJob(page, ctx, file) {
         await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [cid, job.uid]); await c.p.waitForTimeout(4000); await c.p.close();
         c = await clientPage(ctx, cid); res.out.push({ cid, before, after: c.owners.map(o => o.id + ' ' + clean(o.name)), net, dialogs: DIALOGS.splice(0) }); await c.p.close(); }
       res.ok = true; save(); return res; }
+    if (job.action === 'probe-taskform') { // dump every field of a task form (read only)
+      const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + job.taskId);
+      res.fields = await t.evaluate(() => [...document.querySelectorAll('input,select,textarea')].map(e => ({ n: e.name, id: e.id, t: e.type, v: e.type === 'checkbox' || e.type === 'radio' ? (e.checked ? 'ON ' : 'off ') + e.value : String(e.value).slice(0, 60), lbl: (e.closest('tr')?.innerText || e.parentElement?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80), opts: e.tagName === 'SELECT' ? [...e.options].slice(0, 40).map(o => o.value + '=' + o.text.trim()).join('|').slice(0, 900) : undefined })));
+      res.html = (await t.content()).length; fs.writeFileSync(path.join(path.dirname(STATE), 'jobs-out', job.id + '.html'), await t.content());
+      await t.screenshot({ path: path.join(path.dirname(STATE), 'jobs-out', job.id + '.png'), fullPage: true }); await t.close();
+      res.ok = true; save(); return res; }
     if (job.action === 'meeting-review') { // meetings that took place: meeting text + what's in the file after it
       res.out = [];
       for (const m of job.list) {
