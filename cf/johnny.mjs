@@ -464,11 +464,11 @@ export function leadsByRep(docs, d) {
   if (!L?.rows?.length) return `${head}
 עוד אין רשימה מבמבי להיום – הרובוט מושך אותה בכל סבב.`;
   const nm = s => String(s || '—').replace(/\s+/g, ' ').trim(), short = s => { const w = nm(s).split(' '); return w[0] === w[1] && w[0] !== 'בן' ? w[0] : nm(s); };
-  const by = {}; for (const r of L.rows) { const k = nm(r.rep); const o = by[k] = by[k] || { n: 0, nr: 0, mt: 0 }; o.n++; if (/לא רלוונטי/.test(r.stage)) o.nr++; if (/פגישה/.test(r.stage + ' ' + r.status)) o.mt++; }
+  const by = {}; for (const r of L.rows) { const k = nm(r.rep); const o = by[k] = by[k] || { n: 0, st: {} }; o.n++; const t = nm(r.status) || '—'; o.st[t] = (o.st[t] || 0) + 1; }
   const prev = {}; for (const r of P?.rows || []) prev[nm(r.rep)] = (prev[nm(r.rep)] || 0) + 1;
   const rows = Object.entries(by).sort((a, b) => b[1].n - a[1].n);
   const asOf = L.at ? ` · נכון ל־${String(L.at).slice(11, 16)}` : '';
   return [head, `סה"כ: *${L.rows.length}*${P?.rows ? ` (יום ${wd} שעבר: ${P.rows.length})` : ''}${asOf}`, '',
-    ...rows.map(([k, o]) => `▫️ *${short(k)}*: ${o.n}${prev[k] != null ? ` (${prev[k]})` : ''}${o.mt ? ` · 📅 ${o.mt} פגישה` : ''}${o.nr ? ` · ❌ ${o.nr} לא רלוונטי` : ''}`),
+    ...rows.flatMap(([k, o]) => [`▫️ *${short(k)}: ${o.n}*${prev[k] != null ? ` (${prev[k]})` : ''}`, '      ' + Object.entries(o.st).sort((a, b) => b[1] - a[1]).map(([t, c]) => `${t} ${c}`).join(' · ')]),
     ...(by['בן ראובני'] ? ['', `ℹ️ ${by['בן ראובני'].n} עדיין על בן ראובני = לא חולקו למתאם`] : [])].join('\n');
 }
