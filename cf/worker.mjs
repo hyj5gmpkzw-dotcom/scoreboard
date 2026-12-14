@@ -2,6 +2,8 @@
 // Data lives in one Durable Object (SQLite-backed, free plan), one storage key per document ("doc:<path>").
 import { DurableObject } from 'cloudflare:workers';
 import { applyIngest } from './ingest-core.mjs';
+import * as J2 from './johnny2.mjs';
+const OUTCAP = new Map(); // Johnny 2 shadow: what old Johnny sent to the chat being handled
 import { handle as johnny, boardCaption } from './johnny.mjs';
 import { runSchedule } from './schedule.mjs';
 import { assist, jobResult, approvalText } from './assist.mjs';
@@ -28,6 +30,7 @@ async function waSend(env, to, message, quotedMessageId) {
   const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
   const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendMessage/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(quotedMessageId ? { chatId, message, quotedMessageId } : { chatId, message }) });
   const j = await r.json().catch(() => ({}));
+  if (r.ok && j.idMessage && typeof message === 'string' && chatId.endsWith('@c.us')) { try { await J2.logMsg(chatId, 'j', message); if (OUTCAP.has(chatId)) OUTCAP.get(chatId).push(message); } catch (e) {} }
   return r.ok && j.idMessage ? { ok: true, id: j.idMessage } : { ok: false, error: j.message || ('HTTP ' + r.status) };
 }
 const greenBase = env => `${(env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '')}/waInstance${env.GREEN_ID}`;
@@ -76,6 +79,10 @@ async function waIncoming(env, docs, body, store, approveFn) {
   }
   if (chat.endsWith('@g.us') && chat === (docs['config/main'] || {}).mgrGroup) return;
   let text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
+  if (chat === OWNER && text) {
+    const rc = await J2.ruleCmd(text); if (rc) return waSend(env, OWNER, rc);
+    const cm = /^\s*(?:השוואה|צל|ג['׳]?וני 2)\s*(\d+)?\s*$/.exec(text); if (cm) { const t = await J2.compareText(Math.min(30, +(cm[1] || 8))); for (let i = 0; i < t.length; i += 3800) await waSend(env, OWNER, t.slice(i, i + 3800)); return; }
+  }
   if (!chat.endsWith('@g.us') && chat !== OWNER) { // a client answering his meeting invite
     const cfg = docs['config/main'] || {}, staff = new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone, ...Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([, r]) => r.phone)].filter(Boolean).map(waChat));
     if (!staff.has(chat)) { const { clientReply } = await import('./invites.mjs'); if (await clientReply({ docs, st: store, send: (to, t) => waSend(env, to, t), chat, text: text || md.extendedTextMessageData?.text || '', md, waGroup: cfg.waGroup })) return; }
@@ -371,6 +378,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
 }
 
 export class Store extends DurableObject {
+  constructor(ctx, env) { super(ctx, env); J2.setStore(ctx.storage); }
   async all() {
     const m = await this.ctx.storage.list({ prefix: 'doc:' });
     const docs = {};
@@ -387,8 +395,18 @@ export class Store extends DurableObject {
       if (ts && Date.now() / 1000 - ts > 180) return;
       if (id) { if (await s.get('wa:seen:' + id)) return; await s.put('wa:seen:' + id, Date.now()); }
     }
-    try { return await waIncoming(this.env, await this.all(), b, s, (c, a, w) => this.approve(c, a, w)); }
+    // Johnny 2 shadow: remember the conversation, then decide in parallel to old Johnny (logged only)
+    const docs0 = await this.all(), chat = b?.senderData?.chatId || '', md = b?.messageData || {};
+    const txt = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
+    const q = md.quotedMessage ? String(md.quotedMessage.textMessage || md.quotedMessage.extendedTextMessage?.text || md.quotedMessage.caption || md.quotedMessage.text || '') : '';
+    const rep2 = b?.typeWebhook === 'incomingMessageReceived' && chat.endsWith('@c.us') && chat !== OWNER && txt ? Object.entries(docs0).filter(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat).map(([k, r]) => ({ ...r, id: k.slice(5) }))[0] : null;
+    if (b?.typeWebhook === 'incomingMessageReceived' && chat.endsWith('@c.us') && txt) { try { await J2.logMsg(chat, 'u', txt, q); } catch (e) {} }
+    if (rep2) OUTCAP.set(chat, []);
+    try { return await waIncoming(this.env, docs0, b, s, (c, a, w) => this.approve(c, a, w)); }
     catch (e) { await s.put('wa:lastErr', { at: new Date().toISOString(), err: String(e && e.stack || e).slice(0, 800) }); throw e; }
+    finally {
+      if (rep2) { const out = OUTCAP.get(chat) || []; OUTCAP.delete(chat); try { await J2.shadow(this.env, docs0, rep2, chat, txt, q, ilNow(), out); } catch (e) { await s.put('j2:lastErr', String(e && e.stack || e).slice(0, 400)); } }
+    }
   }
   async setKV(p) { if (!/^(gas|2sign|inv:mode|(urgent|dispute|statsAsk):\d+@c\.us)$/.test(p.key || '')) return { ok: false }; await this.ctx.storage.put(p.key, p.value); return { ok: true }; }
   async gasTest(email) { const { gasCall } = await import('./invites.mjs'); return gasCall(this.ctx.storage, { action: 'invite', email, start: new Date(Date.now() + 864e5).toISOString(), title: 'בדיקה – זימון מג׳וני (אפשר למחוק)', description: 'בדיקת חיבור המייל של ג׳וני.' }); }

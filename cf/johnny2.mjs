@@ -1,0 +1,128 @@
+// Johnny 2 – one brain that sees the conversation.
+// Shadow mode: for every private message from staff it decides what it WOULD do (action + reply) and logs it next to
+// what old Johnny actually answered. Nothing is executed or sent to the rep. Haim sees the comparison with "השוואה".
+// Permissions stay in code: the brain only proposes an action from a fixed list; executing comes later, behind the same checks.
+
+const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+const addD = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const dow = d => new Date(d + 'T12:00:00Z').getUTCDay();
+const dm = d => `${+d.slice(8, 10)}.${+d.slice(5, 7)}`;
+const chatOf = p => { let d = String(p || '').replace(/\D/g, ''); if (d.startsWith('0')) d = '972' + d.slice(1); return d ? d + '@c.us' : ''; };
+const short = (s, n = 400) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, n);
+
+// ---------- conversation memory (both directions, last 15 per chat, 3 days) ----------
+let ST = null; export const setStore = st => { ST = st; };
+export async function logMsg(chat, role, text, quoted) {
+  if (!ST || !/@c\.us$/.test(chat || '') || !text) return;
+  const k = 'c2:' + chat, now = Date.now(), a = ((await ST.get(k)) || []).filter(x => now - x.at < 3 * 864e5);
+  a.push({ r: role, t: short(text, 700), ...(quoted ? { q: short(quoted, 300) } : {}), at: now });
+  await ST.put(k, a.slice(-15));
+}
+const convo = async chat => ((await ST.get('c2:' + chat)) || []).filter(x => Date.now() - x.at < 3 * 864e5);
+
+// ---------- the rulebook Haim edits by WhatsApp ----------
+export async function rules() { return (await ST.get('j2:rules')) || []; }
+export async function ruleCmd(text) {
+  let m = /^\s*(?:ג['׳]?וני[,:\s]*)?חוק חדש\s*[:\-]\s*([\s\S]{3,})$/.exec(text);
+  if (m) { const r = await rules(); r.push({ t: m[1].trim().slice(0, 600), at: Date.now() }); await ST.put('j2:rules', r); return `📘 נרשם חוק ${r.length}:\n${m[1].trim()}`; }
+  if (/^\s*(?:ג['׳]?וני[,:\s]*)?(?:ספר )?חוקים\s*\??\s*$/.test(text)) { const r = await rules(); return r.length ? `📘 *ספר החוקים של ג'וני*\n${r.map((x, i) => `${i + 1}. ${x.t}`).join('\n')}\n\nלמחיקה: "מחק חוק 3"` : 'ספר החוקים ריק. להוספה: "חוק חדש: …"'; }
+  m = /^\s*מחק חוק\s*(\d+)\s*$/.exec(text);
+  if (m) { const r = await rules(), i = +m[1] - 1; if (!r[i]) return 'אין חוק כזה'; const [x] = r.splice(i, 1); await ST.put('j2:rules', r); return `🗑️ נמחק: ${x.t}`; }
+  return null;
+}
+
+// ---------- what the brain may propose (executed later, in code, with all checks) ----------
+const ACTIONS = `move_meeting {taskId,new_date,new_time,notes} – להזיז פגישה קיימת של השולח
+cancel_meeting {taskId,notes} – לבטל פגישה של השולח
+open_meeting {phone,date,time,notes} – פתיחת פגישה חדשה שתיאם בטוצ'אט (שיוך הליד אליו)
+meeting_summary {taskId,summary,followup_date,followup_time} – סוכן נותן סיכום פגישה / יעד המשך
+absence_reason {reason} – מתאם מסביר למה הפסיק לעבוד
+my_stats {period:today|week|month} – שואל על הנתונים שלו
+client_status {taskId} – שואל על אישור הגעה / מצב לקוח
+docs {phone,kind:id|nda} – שולח/מבקש מסמכים
+ask {question} – חסר פרט אחד חיוני: שואל שאלה אחת ממוקדת
+none {} – שיחה רגילה / תודה / אישור – רק תשובה קצרה (או בלי תשובה)
+escalate {why} – משהו שרק חיים/עידו יכולים להחליט`;
+
+function sysPrompt(rulesList) {
+  return `אתה ג'וני, העוזר בווטסאפ של חברת הנדל"ן "ח.מ דרך ארץ" (מנכ"ל: חיים מרקו). אתה מדבר עם מתאמי פגישות וסוכנים.
+תפקידך: להבין מה האדם רוצה *בהקשר של השיחה* ולהחליט על פעולה אחת מהרשימה + תשובה קצרה.
+
+איך להבין:
+- קרא את כל השיחה האחרונה. הודעה קצרה ("תזיז אותו", "יעדכן אותי", "כן", "למחר") מתייחסת כמעט תמיד למה שנאמר ממש לפניה – בעיקר להודעה האחרונה של ג'וני.
+- אם יש "ציטוט" – האדם עונה בדיוק להודעה המצוטטת.
+- אם ג'וני הזכיר לקוח לאחרונה והאדם לא נקב בשם – זה הלקוח הזה. אל תשאל "מי הלקוח" כשזה ברור מההקשר.
+- שאלה עליו עצמו ("כמה תיאמתי?") = my_stats, לא דיווח.
+- כשחסר פרט חיוני אחד – ask עם שאלה אחת ממוקדת שכוללת את מה שכבר ידוע ("למתי להזיז את מוריס (מחר 13:00)?"). לעולם לא "לא הבנתי".
+- taskId רק מתוך רשימת הפגישות שלמטה ורק פגישה של השולח. אם הלקוח לא אצלו – escalate.
+
+סגנון: עברית, קצר וחם, חבר לצוות. אימוג'י אחד לכל היותר. פנייה בלשון נקבה לימית, מאי, מיכל.
+חוקי ברזל (בקוד, אבל גם אתה): רק חיים מאשר פעולות מחוץ לתיקים של השולח. לא נוגעים בליד "נחתם חוזה" או "מרגל". לא ממציאים נתונים.
+${rulesList.length ? '\nחוקים מחיים:\n' + rulesList.map((r, i) => `${i + 1}. ${r.t}`).join('\n') : ''}
+
+פעולות אפשריות:
+${ACTIONS}
+
+החזר JSON בלבד: {"action":"…","args":{…},"reply":"התשובה שתישלח לאדם (או \"\" אם לא צריך)","confidence":0-1,"why":"משפט קצר למה"}`;
+}
+
+function context(docs, rep, today, time) {
+  const mine = [], recent = [];
+  for (let d = addD(today, -3); d <= addD(today, 14); d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
+    const isMine = m.rep === rep.id || (m.users || []).includes(rep.id); if (!isMine) continue;
+    const st = m.canc ? 'בוטל' : m.arr === 1 ? 'הגיע' : m.arr === 0 ? 'לא הגיע' : d < today ? 'לא סומן' : 'פתוחה';
+    (d >= today ? mine : recent).push(`${m.taskId} | ${DAYS[dow(d)]} ${dm(d)} ${m.time} | ${m.client} …${String(m.phone || '').slice(-4)} | ${st}${m.rep !== rep.id ? ' (משתתף)' : ''}`);
+  }
+  return `היום: יום ${DAYS[dow(today)]} ${today}, השעה ${time}.
+השולח: ${rep.name} (${rep.role || (rep.agent ? 'סוכן' : 'מתאם')}).
+הפגישות שלו מהיום ו־14 יום קדימה:\n${mine.slice(0, 40).join('\n') || '—'}
+פגישות שלו מ־3 הימים האחרונים:\n${recent.slice(0, 20).join('\n') || '—'}`;
+}
+
+async function callModel(env, model, system, user) {
+  const r = await fetch('https://api.anthropic.com/v1/messages', {
+    method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model, max_tokens: 500, system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: user }] })
+  });
+  if (!r.ok) return { error: 'http ' + r.status + ' ' + (await r.text()).slice(0, 150) };
+  const j = await r.json(), t = (j.content || []).map(x => x.text || '').join(''), m = /\{[\s\S]*\}/.exec(t);
+  try { return { ...JSON.parse(m[0]), usage: j.usage, model }; } catch { return { error: 'bad json', raw: t.slice(0, 200) }; }
+}
+
+const SIMPLE = /^\s*([\p{Extended_Pictographic}\s❤️]+|תודה( רבה)?|סבבה|אוקי+|בסדר|כן|לא|מעולה|👍|קיבלתי|סגור|ok)\s*[.!]*\s*$/iu;
+
+// Decide (shadow). rep = {id,name,...}; text = incoming; quoted = the message he replied to (if any).
+export async function decide(env, docs, rep, chat, text, quoted, now) {
+  if (!env.ANTHROPIC_API_KEY) return null;
+  const conv = (await convo(chat)).slice(0, -1); // the incoming message is already logged last
+  const hist = conv.map(x => `${x.r === 'j' ? "ג'וני" : rep.name.split(' ')[0]}: ${x.t}`).join('\n');
+  const user = `${context(docs, rep, now.date, now.time)}
+
+השיחה האחרונה בצ'אט הזה (ישן→חדש):
+${hist || '(אין)'}
+${quoted ? `\nהאדם ציטט/ענה להודעה: "${short(quoted, 300)}"` : ''}
+ההודעה החדשה: "${text}"`;
+  const model = SIMPLE.test(text) && !quoted ? 'claude-haiku-5-5' : (env.BRAIN2_MODEL || 'claude-sonnet-5-5');
+  return callModel(env, model, sysPrompt(await rules()), user);
+}
+
+// ---------- shadow log + comparison ----------
+export async function shadow(env, docs, rep, chat, text, quoted, now, oldReplies) {
+  const d = await decide(env, docs, rep, chat, text, quoted, now);
+  if (!d) return;
+  const e = { at: Date.now(), name: rep.name, chat, text: short(text, 300), quoted: quoted ? short(quoted, 120) : '', old: oldReplies.map(x => short(x, 250)), action: d.action, args: d.args, reply: short(d.reply, 400), conf: d.confidence, why: short(d.why, 160), err: d.error, model: d.model, tok: d.usage ? (d.usage.input_tokens || 0) + (d.usage.cache_read_input_tokens || 0) + (d.usage.output_tokens || 0) : 0 };
+  const log = (await ST.get('j2:shadow')) || []; log.push(e); await ST.put('j2:shadow', log.slice(-60));
+  // "you didn't understand" -> error log for the weekly review
+  if (/לא הבנת|לא נכון|טעית|לא זה|מה אתה רוצה|לא ביקשתי/.test(text)) { const er = (await ST.get('j2:errors')) || []; er.push(e); await ST.put('j2:errors', er.slice(-100)); }
+}
+
+export async function compareText(n = 8) {
+  const log = ((await ST.get('j2:shadow')) || []).slice(-n);
+  if (!log.length) return 'עדיין אין השוואות – ג׳וני 2 מתחיל לרשום מההודעה הבאה של מתאם/סוכן.';
+  const hhmm = t => new Date(t).toLocaleTimeString('he-IL', { timeZone: 'Asia/Jerusalem', hour: '2-digit', minute: '2-digit' });
+  return ['🧪 *ג׳וני 2 – מצב צל* (רק אתה רואה, לא נשלח לאף אחד)', ...log.map(e => [
+    '────────', `🕐 ${hhmm(e.at)} · *${e.name.split(' ')[0]}*: "${e.text}"${e.quoted ? `\n↩️ ענה/תה ל: "${e.quoted}"` : ''}`,
+    `🤖 ג׳וני היום: ${e.old.length ? e.old.map(x => `"${x}"`).join(' / ') : '(לא ענה)'}`,
+    e.err ? `⚠️ ג׳וני 2: שגיאה ${e.err}` : `🧠 ג׳וני 2: ${e.reply ? `"${e.reply}"` : '(בלי תשובה)'}\n   ⚙️ ${e.action}${e.args && Object.keys(e.args).length ? ' ' + short(JSON.stringify(e.args), 120) : ''}`].join('\n')),
+    '', 'עוד: "השוואה 20" · חוקים: "חוק חדש: …" / "חוקים"'].join('\n');
+}
