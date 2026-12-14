@@ -265,3 +265,38 @@ export async function agentSummary({ docs, st, send, chat, text }) {
   await send(chat, `קיבלתי ✅ אני רושם את הסיכום בתיאור הפגישה ופותח לך משימת מעקב ל־${fmtDay(a.taskDate)} ב־${a.taskTime || '11:00'}. אעדכן כשזה בפנים.`);
   return true;
 }
+
+// One-off (14.12, 17:30): "do you remember tomorrow?" + arrival details, for tomorrow's open meetings Johnny hasn't messaged yet.
+export function verifyText(m, rep) {
+  const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
+  const L = [hi, 'רק רצינו לוודא שהפגישה שלך מחר בלו"ז 🙏', '', '📅 ', '*פגישה לגבי הקרקע למגורים*', `ליום ${fullDay(m.date)}`, `🕰️ *בשעה ${m.time}*`, ''];
+  if (m.kind === 'home') L.push('🏠 ', 'נציג מטעם ח.מ דרך ארץ יגיע אליך הביתה.', 'נשמח שתשלח/י לנו את הכתובת המלאה (עיר, רחוב, מספר בית וקומה)');
+  else if (m.kind === 'zoom') L.push('💻 ', m.zoom || ZOOM_NOLINK);
+  else L.push(...PLACE.office);
+  L.push('', coordLine(rep), '', '✅ *נשמח שתאשר/י הגעה* – מספיק להשיב "מגיע/ה" או 👍');
+  return L.join('\n');
+}
+export async function verifyList({ docs, st, date }) {
+  const reps = Object.fromEntries(Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => [k.slice(5), { ...r, id: k.slice(5) }]));
+  const cfg = docs['config/main'] || {}, mgrs = [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone].map(mobile).filter(Boolean);
+  const out = [], skip = [], zoom = (await st.get('zoom:link')) || '';
+  for (const m of docs['days/' + date]?.cal || []) {
+    if (!m.taskId || m.canc || m.arr === 1 || m.arr === 0) continue;
+    const prev = await st.get('inv:' + m.taskId);
+    if (prev && prev.mode === 'live') { skip.push(`${m.client} (כבר קיבל/ה זימון ממני)`); continue; }
+    const rep = reps[m.rep], ph = mobile(m.phone);
+    if (!rep) continue;
+    if (!ph || mgrs.includes(ph)) { skip.push(`${m.client} (אין נייד)`); continue; }
+    out.push({ m, rep, inv: { taskId: m.taskId, phone: ph, client: m.client, first: firstName(m.client), date, time: m.time, repId: rep.id, agents: (m.users || []).filter(u => u !== rep.id), clientId: m.clientId || '', kind: kindOf(m), loc: m.loc || '', zoom, sentAt: Date.now(), mode: 'live', reminded: Date.now(), verify: 1 } });
+  }
+  return { out: out.sort((a, b) => hm(a.m.time) - hm(b.m.time)), skip };
+}
+export async function verifySend({ docs, st, send, date }) {
+  const { out, skip } = await verifyList({ docs, st, date }), sent = [], fail = [];
+  for (const { m, rep, inv } of out) {
+    const r = await send(inv.phone, verifyText(inv, rep));
+    if (r?.ok === false) { fail.push(m.client); continue; }
+    await st.put('inv:' + m.taskId, inv); await st.put('inv:chat:' + inv.phone, m.taskId); sent.push(`${m.time} ${m.client} (${repFirst(rep)})`);
+  }
+  return { sent, fail, skip };
+}
