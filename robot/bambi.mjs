@@ -688,13 +688,12 @@ async function assignJob(page, ctx, j, owner) {
   if (!mine && !j.approved && !(c.open.length === 0 && j.tcToday)) { await c.p.close(); return { ...res, ok: false, needApproval: true }; }
   res.case = mine ? 'own' : 'moved';
   if (j.dry) { await c.p.close(); return { ...res, ok: true, dry: true }; }
-  if (!mine) {
-    await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [cid, String(owner)]);
-    await c.p.waitForTimeout(4000); await c.p.close();
-    c = await clientPage(ctx, cid);
-    const ok = c.owners.some(o => o.id === String(owner)); await c.p.close();
-    if (!ok) return { ...res, ok: false, error: 'owner did not change' };
-  } else await c.p.close();
+  await c.p.close();
+  { // the coordinator becomes the ONLY handler (Haim: "כן תמיד")
+    const so = await soleOwner(ctx, cid, String(owner));
+    if (!so.owners.some(o => o.id === String(owner))) return { ...res, ok: false, error: 'owner did not change' };
+    res.soleOk = so.owners.length === 1; res.ownersAfter = so.owners.map(o => clean(o.name));
+  }
   const stamp = `ג׳וני לבקשת ${clean(j.repName).split(' ')[0]} ${date} ${time}`;
   await createAppt(ctx, cid, { date: j.newDate, time: j.newTime, owner, subject: 'פגישה', note: `תואם בטוצ'אט – ${stamp}${j.notes ? '\n' + j.notes : ''}` }, path.join(dir, `assign-${j.id}-appt`));
   const v = await findMeeting(page, { client: res.client, date: j.newDate, owner });
