@@ -457,11 +457,18 @@ export function anomalies(docs, today) {
   return L.length ? `⚠️ *חריגות עד 13:00*\n${L.join('\n')}` : null;
 }
 
-// Leads each coordinator received today (Bambi "לידים" per rep), vs the same weekday last week.
+// Leads that came in today, by the CURRENT handler of the file (Bambi: total "לידים - התקבלו" -> נציג מטפל). vs same weekday last week.
 export function leadsByRep(docs, d) {
-  const v = x => +(x && typeof x === 'object' ? x.v : x) || 0, p = addD(d, -7);
-  const rows = activeReps(docs).filter(r => !isAgent(r)).map(r => ({ n: first(r.name), t: v(docs['days/' + d]?.entries?.[r.id]?.leads), w: v(docs['days/' + p]?.entries?.[r.id]?.leads) })).filter(x => x.t || x.w).sort((a, b) => b.t - a.t);
-  const T = rows.reduce((a, x) => a + x.t, 0), W = rows.reduce((a, x) => a + x.w, 0), wd = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][dow(p)];
-  if (!rows.length) return `🆕 *לידים שקיבל כל מתאם – ${+d.slice(8)}.${+d.slice(5, 7)}*\nעוד אין נתון על לידים להיום.`;
-  return [`🆕 *לידים שקיבל כל מתאם – ${+d.slice(8)}.${+d.slice(5, 7)}*`, `סה"כ: *${T}* (יום ${wd} שעבר: ${W})`, '', ...rows.map(x => `• ${x.n}: ${x.t}${x.w ? ` (${x.w})` : ''}`)].join('\n');
+  const p = addD(d, -7), wd = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][dow(p)], L = docs['leadslist/' + d], P = docs['leadslist/' + p];
+  const head = `🆕 *לידים שנכנסו היום – אצל מי הם עכשיו* (${+d.slice(8)}.${+d.slice(5, 7)})`;
+  if (!L?.rows?.length) return `${head}
+עוד אין רשימה מבמבי להיום – הרובוט מושך אותה בכל סבב.`;
+  const nm = s => String(s || '—').replace(/\s+/g, ' ').trim(), short = s => { const w = nm(s).split(' '); return w[0] === w[1] && w[0] !== 'בן' ? w[0] : nm(s); };
+  const by = {}; for (const r of L.rows) { const k = nm(r.rep); const o = by[k] = by[k] || { n: 0, nr: 0, mt: 0 }; o.n++; if (/לא רלוונטי/.test(r.stage)) o.nr++; if (/פגישה/.test(r.stage + ' ' + r.status)) o.mt++; }
+  const prev = {}; for (const r of P?.rows || []) prev[nm(r.rep)] = (prev[nm(r.rep)] || 0) + 1;
+  const rows = Object.entries(by).sort((a, b) => b[1].n - a[1].n);
+  const asOf = L.at ? ` · נכון ל־${String(L.at).slice(11, 16)}` : '';
+  return [head, `סה"כ: *${L.rows.length}*${P?.rows ? ` (יום ${wd} שעבר: ${P.rows.length})` : ''}${asOf}`, '',
+    ...rows.map(([k, o]) => `▫️ *${short(k)}*: ${o.n}${prev[k] != null ? ` (${prev[k]})` : ''}${o.mt ? ` · 📅 ${o.mt} פגישה` : ''}${o.nr ? ` · ❌ ${o.nr} לא רלוונטי` : ''}`),
+    ...(by['בן ראובני'] ? ['', `ℹ️ ${by['בן ראובני'].n} עדיין על בן ראובני = לא חולקו למתאם`] : [])].join('\n');
 }

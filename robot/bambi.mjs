@@ -382,8 +382,30 @@ async function readLeads(page) {
     } catch (e) { log('leads: could not switch to today', e.message); }
     if ((await label()) !== 'היום') { await shot(page, 'leads'); throw new Error('leads report is not on today'); }
   }
-  const out = data.filter(r => r.AgentName).map(r => ({ name: clean(r.AgentName), leads: r.ReceivedLeads ?? 0, leadsHandled: r.Handled ?? 0 }));
-  log('leads rows', out.length);
+  // Haim (14.12): "received" per rep is wrong (the blue crown stays on Ben Reuveni / the previous user when Ido moves a file).
+  // The truth: click the TOTAL "לידים - התקבלו" -> list of every lead that came in today with its CURRENT handler (נציג מטפל).
+  const total = data.reduce((a, r) => a + (+r.ReceivedLeads || 0), 0);
+  let list = null;
+  if (total) {
+    try {
+      await page.locator('div.TotalReceivedLeads').first().click();
+      for (let i = 0; i < 20 && !list; i++) {
+        await page.waitForTimeout(1000);
+        list = await page.evaluate(n => { const g = window.jQuery && jQuery('#clients_popup').data('kendoGrid'); if (!g) return null; const rows = g.dataSource.data().toJSON(); return rows.length >= n ? rows.map(r => ({ cid: String(r.ClientNumber || ''), name: r.ClientName || '', phone: r.ClientPhone || '', rep: (r.Salesperson || '').trim(), stage: r.ClientStage || '', status: r.Status || '', media: r.Media || '' })) : null; }, total).catch(() => null);
+      }
+    } catch (e) { log('leads list failed', e.message); }
+  }
+  let out;
+  if (list) {
+    const by = {}; for (const r of list) { const k = clean(r.rep || '—'); by[k] = (by[k] || 0) + 1; }
+    const names = new Set([...data.filter(r => r.AgentName).map(r => clean(r.AgentName)), ...Object.keys(by)]);
+    out = [...names].filter(n => n !== '—').map(n => ({ name: n, leads: by[n] || 0 }));
+    out.list = list;
+    log('leads by current handler', JSON.stringify(by));
+  } else {
+    out = data.filter(r => r.AgentName).map(r => ({ name: clean(r.AgentName), leads: r.ReceivedLeads ?? 0, leadsHandled: r.Handled ?? 0 }));
+    log('leads rows (fallback: received column)', out.length);
+  }
   return out;
 }
 
@@ -1201,6 +1223,7 @@ async function main() {
       const L = await readLeads(page);
       payload.activity = payload.activity || [];
       for (const l of L) { const a = payload.activity.find(r => clean(r.name) === l.name); if (a) a.leads = l.leads; else if (l.leads) payload.activity.push({ name: l.name, leads: l.leads }); }
+      if (L.list) payload.leadsList = { date, rows: L.list };
     } catch (e) { log('FAILED leads', e.message); }
     await ctx.storageState({ path: STATE });
     }
