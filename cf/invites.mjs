@@ -109,6 +109,10 @@ export async function inviteTicks({ docs, st, send }) {
       if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
       await st.put(k, inv);
     }
+    if (inv.date === today && hm(time) >= hm(inv.time) && !inv.atTime && cal && !cal.canc && cal.arr !== 1) { // meeting time: ask to mark arrival
+      inv.atTime = Date.now(); await st.put(k, inv);
+      if (rep.phone) await send(rep.phone, `אנא ${isFem(rep) ? 'עדכני' : 'עדכן'} סטטוס הגעת הלקוח ${inv.client} בבמבי 🤓 (פגישה ${inv.time})`);
+    }
     if (!inv.conf && !inv.nudged && !inv.noWa && cal && !cal.canc && cal.arr !== 1 && workMins(inv.sentAt, Date.now()) >= 180 && dow(today) <= 4 && time >= '08:00' && time < '19:00' && (inv.date > today || hm(inv.time) > hm(time))) {
       inv.nudged = Date.now(); await st.put(k, inv);
       if (rep.phone) await send(rep.phone, `${inv.client} לא הגיב/ה לזימון שלי בוואטסאפ או במייל (פגישה ${fmtDay(inv.date)} ${inv.time}).\nמציע לך להתקשר לוודא ${isFem({ name: inv.client }) ? '' : ''}שראה/תה את ההודעה ששלחו מהחברה, ושיסמן/תסמן שם שמגיע/ה או לייק 👍`);
