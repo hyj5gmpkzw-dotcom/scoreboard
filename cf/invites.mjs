@@ -57,6 +57,7 @@ export async function scanNewMeetings({ docs, st, send, owner }) {
       const r = await send(ph, text); if (!r?.ok) continue;
       await st.put('inv:' + m.taskId, inv); await st.put('inv:chat:' + ph, m.taskId);
       if (rep.phone) await send(rep.phone, `✅ שלחתי ל${m.client} זימון בוואטסאפ לפגישה ב${fmtDay(d)} בשעה ${m.time}.`);
+      if (m.clientId) { const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + m.taskId.slice(-3), status: 'pending', at: new Date().toISOString(), action: 'client-email', clientId: m.clientId, taskId: m.taskId }); await st.put('bambi:jobs', jobs.slice(-200)); }
     } else {
       await st.put('inv:' + m.taskId, inv);
       await send(owner, `🧪 *זימון לדוגמה* (טסט – לא נשלח ללקוח)\nלקוח: ${m.client} ${fmtPhone(ph)} · מתאם: ${repFirst(rep)}\n────────\n${text}\n────────\nלהפעלה אמיתית כתוב: *הפעל זימונים*`);

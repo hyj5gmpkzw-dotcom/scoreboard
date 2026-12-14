@@ -483,6 +483,10 @@ export class Store extends DurableObject {
       return { ok: true };
     }
     if (j.action === 'boardshot') { await waSend(this.env, j.chat, r.ok ? '✅ הלוח נשלח לקבוצה.' : 'לא הצלחתי לצלם את הלוח 🙏'); return { ok: true }; }
+    if (j.action === 'client-email') {
+      if (r.ok && r.email) { const inv = await s.get('inv:' + j.taskId); if (inv && !inv.email) { inv.email = r.email; await s.put('inv:' + j.taskId, inv); const docs = await this.all(); const { emailInvite } = await import('./invites.mjs'); await emailInvite(s, inv, docs['reps/' + inv.repId] || {}); } }
+      return { ok: true };
+    }
     if (j.action === 'owners-sweep') {
       const out = r.out || [], ok = out.filter(x => x.ok), bad = out.filter(x => !x.ok);
       const t = !r.ok ? 'לא הצלחתי לבדוק את הלידים 🙏 ' + String(r.error || '').slice(0, 120)

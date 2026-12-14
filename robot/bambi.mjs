@@ -814,6 +814,12 @@ async function runQueue(page, ctx) {
       try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
+    if (j.action === 'client-email') { // e-mail address on the client file (for the meeting invite)
+      res = { ok: true };
+      try { const c = await clientPage(ctx, j.clientId); const t = await c.f.evaluate(() => document.body.innerText); await c.p.close();
+        res.email = ((t.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g) || []).find(e => !/hmde|bmby|derech/i.test(e))) || ''; } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
     if (j.action === 'owners-sweep') { // every lead in "חדשים 2026": only Ben Reuveni as handler
       res = { ok: true, out: [] };
       try {
