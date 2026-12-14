@@ -107,6 +107,12 @@ async function waIncoming(env, docs, body, store, approveFn) {
       return;
     }
   }
+  if (chat !== OWNER && chat.endsWith('@c.us') && text && /סיימתי|סידרתי|עדכנתי|טיפלתי|בוצע|טופל/.test(text)) { // agent done with the urgent files (14.12)
+    const u = await store.get('urgent:' + chat);
+    if (u && Date.now() - u.at < 3 * 864e5) { await store.delete('urgent:' + chat); const c = docs['config/main'] || {};
+      for (const ph of [c.mgrPhone, c.partnerPhone].filter(Boolean)) await waSend(env, ph, `✅ ${u.name} כתב/ה שסיים/ה לטפל בתיקים הדחופים (${u.clients.join(', ')}).\nכתוב לי "תבדוק תיקים דחופים" ואעבור על התיקים שוב.`);
+      return waSend(env, chat, 'תודה רבה 🙏 עדכנתי את חיים ובן.'); }
+  }
   if (chat !== OWNER && chat.endsWith('@c.us') && text && !md.quotedMessage) { const { agentSummary } = await import('./invites.mjs'); if (await agentSummary({ docs, st: store, send: (to, t) => waSend(env, to, t), chat, text })) return; }
   if (chat !== OWNER && chat.endsWith('@c.us') && text) { // agent answers the 09:00 "meetings that took place" list
     const ag = await store.get('agm:sent:' + chat), qt = String(md.quotedMessage?.textMessage || '');
