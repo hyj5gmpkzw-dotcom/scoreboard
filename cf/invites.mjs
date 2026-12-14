@@ -109,7 +109,7 @@ export async function inviteTicks({ docs, st, send }) {
       if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
       await st.put(k, inv);
     }
-    if (inv.date === today && !inv.conf && !inv.sameDayAlert && hm(inv.time) - hm(time) <= 120 && hm(inv.time) > hm(time) && rep.phone && !inv.reminded) {
+    if (inv.date === today && !inv.conf && !inv.sameDayAlert && hm(inv.time) - hm(time) <= 120 && hm(inv.time) > hm(time)) { // 2h before – every meeting, also those that got the evening alert
       inv.sameDayAlert = Date.now(); await toParties(docs, inv, send, `⏳ ${inv.client} (היום ${inv.time}) לא אישר/ה הגעה לזימון. כדאי לוודא 🙏`); await st.put(k, inv);
     }
   }
