@@ -173,6 +173,7 @@ export async function noChannel(docs, inv, send) {
 export async function emailInvite(st, inv, rep) {
   if (!inv.email || inv.gasId) return null;
   const start = `${inv.date}T${inv.time}:00${ilOffset(inv.date)}`;
+  if (inv.kind === 'home' || inv.kind === 'zoom') { const r2 = await gasCall(st, { action: 'invite', email: inv.email, start, title: inv.kind === 'zoom' ? 'פגישת זום – ח.מ דרך ארץ' : 'פגישה בביתך – ח.מ דרך ארץ', location: inv.kind === 'zoom' ? (inv.zoom || 'זום') : (inv.addr || inv.loc || 'בבית הלקוח'), description: `${inv.kind === 'zoom' ? (inv.zoom || ZOOM_NOLINK) : 'נציג מטעם ח.מ דרך ארץ יגיע אליך.'}\nמתאם הפגישה: ${repFirst(rep)} ${fmtPhone(rep?.phone)}\n\nנשמח שתאשר/י את הזימון 🙏` }); if (r2.ok) { inv.gasId = r2.id; inv.emailSent = Date.now(); await st.put('inv:' + inv.taskId, inv); } return r2; }
   const r = await gasCall(st, { action: 'invite', email: inv.email, start, title: 'פגישה במשרדי ח.מ דרך ארץ', description: `נקבעה לך פגישה במשרדינו – מגדל H חג'ג' (My Tower), קומה 9, בני ברק.\nיש לנו הסדר עם פנגו בחניון הצמוד לבניין – תביאו את הפתק.\nוויז: https://waze.com/ul/hsv8y8\nמתאם הפגישה: ${repFirst(rep)} ${fmtPhone(rep?.phone)}\n\nנשמח שתאשר/י את הזימון 🙏` });
   if (r.ok) { inv.gasId = r.id; inv.emailSent = Date.now(); await st.put('inv:' + inv.taskId, inv); }
   return r;
