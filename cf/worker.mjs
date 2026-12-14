@@ -258,6 +258,11 @@ async function waIncoming(env, docs, body, store, approveFn) {
     for (const t of out) await waSend(env, OWNER, t);
     return;
   }
+  { // 2sign (חתימה ירוקה) API secret from Haim – stored in Johnny's storage only
+    const m = /(?:2sign|חתימה ירוקה)[^\n]*?(?:מפתח|secret|key)[^\w-]*([\w\-+/=]{16,})/i.exec(text);
+    if (m) { const cur = (await store.get('2sign')) || {}; await store.put('2sign', { ...cur, clientId: cur.clientId || '14f54e8a-1054-43bb-a9a7-856da60932c6', secret: m[1], at: Date.now() });
+      return waSend(env, OWNER, '🔐 שמרתי את המפתח של חתימה ירוקה (לא בקוד ולא בשום מקום אחר).\nכדאי למחוק עכשיו את ההודעה עם המפתח מהצ\'אט 🙏'); }
+  }
   if (/(תבדוק|בדיקת|בדוק).*(תיקים|תיקי)/.test(text)) {
     { const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'meeting-review', chat: OWNER, list: (await import('./review.mjs')).reviewList(docs, ilNow().date) }); await store.put('bambi:jobs', jobs.slice(-200)); }
     return waSend(env, OWNER, 'עובר על כל תיקי הפגישות שהתקיימו ב־14 הימים האחרונים ⏳ (כ־10 דקות). כל סוכן עם תיק לא מסודר יקבל בקשה דחופה, ואתה ובן תקבלו סיכום.');
