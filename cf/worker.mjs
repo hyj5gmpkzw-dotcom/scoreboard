@@ -484,6 +484,9 @@ export class Store extends DurableObject {
     const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'meeting-review', chat, list }); await st.put('bambi:jobs', jobs.slice(-200));
     return list.length;
   }
+  async twosignTest() { const st = this.ctx.storage; await st.delete('2sign:tok'); const c = (await st.get('2sign')) || {}; const out = [];
+    for (const b of [{ GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret, RememberMe: false }, { GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret }]) { const r = await fetch('https://api.2sign.co.il/api/Account/LoginApi', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); out.push(r.status + ' ' + (await r.text()).slice(0, 400)); }
+    return { secretTail: String(c.secret || '').slice(-4), out }; }
   async twosignCb(k, form) { // 2Sign callback after signing
     const st = this.ctx.storage, c = (await st.get('2sign')) || {}; if (!c.cbKey || k !== c.cbKey) return { ok: false };
     const guid = form.taskGuid || form.TaskGuid; if (!guid) return { ok: false };
@@ -807,6 +810,7 @@ export default {
       if (b.setConv && /^\d+@c\.us$/.test(b.setConv.chat || '')) return json(await db.setConv(b.setConv));
       if (b.setKV) return json(await db.setKV(b.setKV));
       if (b.gasTest) return json(await db.gasTest(b.gasTest));
+      if (b.twosignTest) return json(await db.twosignTest());
       if (b.green && /^(getStateInstance|getSettings|lastIncomingMessages|getWaSettings)$/.test(b.green)) { const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, ''); const r = await fetch(`${base}/waInstance${env.GREEN_ID}/${b.green}/${env.GREEN_TOKEN}${b.green === 'lastIncomingMessages' ? '?minutes=60' : ''}`); const t = await r.text(); return json({ status: r.status, body: t.slice(0, 6000) }); }
       if (b.setWebhook) { // point Green API's incoming-message webhook at this site
         const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
