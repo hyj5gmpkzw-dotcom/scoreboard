@@ -29,13 +29,19 @@ const OFFICE = `במשרדינו שנמצאים ב:
 לינק לוויז:
 נסיעה עם Waze אל חניון בר כוכבא 2, בר כוכבא 2, בני ברק: https://waze.com/ul/hsv8y8`;
 
+const kindOf = m => /זום|zoom/i.test(`${m.desc || ''} ${m.type || ''} ${m.loc || ''}`) ? 'zoom' : (String(m.loc || '').trim() || /בבית/.test(m.desc || '')) ? 'home' : 'office';
+const ZOOM_NOLINK = 'את הקישור לזום נשלח לך לפני הפגישה 💻';
 export function inviteText(m, rep, today) {
-  const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
+  const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇', tail = [`הטלפון האישי של מתאם הפגישה שלך הוא: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`, ...(m.date !== today ? ['☺️ אני אתזכר אותך ערב לפני הפגישה'] : [])];
+  if (m.kind === 'home') return [hi, '', 'נקבעה לך פגישה בביתך', `ביום ${fmtDay(m.date)} בשעה ${m.time}`, 'נציג מטעם ח.מ דרך ארץ יגיע אליך.', '', 'רק כדי לוודא שהכל מדויק – מה הכתובת המלאה שלך? (עיר, רחוב, מספר בית וקומה) 🏠', '', ...tail].join('\n');
+  if (m.kind === 'zoom') return [hi, '', 'נקבעה לך פגישת זום עם ח.מ דרך ארץ', `ביום ${fmtDay(m.date)} בשעה ${m.time}`, '', m.zoom || ZOOM_NOLINK, '', ...tail].join('\n');
   const L = [hi, '', 'נקבעה לך פגישה', `ביום ${fmtDay(m.date)} בשעה ${m.time}`, '', OFFICE, '', `הטלפון האישי של מתאם הפגישה שלך הוא: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`];
   if (m.date !== today) L.push('☺️ אני אתזכר אותך ערב לפני הפגישה');
   return L.join('\n');
 }
 export function reminderText(m, rep) {
+  if (m.kind === 'home') return [m.first ? `היי ${m.first} 😇` : 'היי 😇', '', `תזכורת: מחר, יום ${fmtDay(m.date)}, בשעה ${m.time} נציג מטעם ח.מ דרך ארץ מגיע אליך הביתה 🏠`, '', `הטלפון של מתאם הפגישה שלך: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`, '', 'נשמח שתאשר/י 👍'].join('\n');
+  if (m.kind === 'zoom') return [m.first ? `היי ${m.first} 😇` : 'היי 😇', '', `תזכורת: מחר, יום ${fmtDay(m.date)}, בשעה ${m.time} פגישת הזום שלנו 💻`, '', m.zoom || ZOOM_NOLINK, '', `הטלפון של מתאם הפגישה שלך: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`, '', 'נשמח שתאשר/י 👍'].join('\n');
   return [m.first ? `היי ${m.first} 😇` : 'היי 😇', '', `תזכורת: מחר, יום ${fmtDay(m.date)}, בשעה ${m.time} נפגשים`, '', OFFICE, '', `הטלפון של מתאם הפגישה שלך: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`, '', 'נשמח שתאשר/י הגעה 👍'].join('\n');
 }
 
@@ -55,8 +61,8 @@ export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
     if (boot || m.canc || m.arr === 1) continue; // first run: only remember what is already there
     if (d === today && hm(m.time) <= hm(now.time) + 60) continue; // too late to invite
     const rep = reps[m.rep], ph = mobile(m.phone);
-    if (!rep || notOffice(m) || (ph && mgrs.includes(ph))) continue;
-    const inv = { taskId: m.taskId, phone: ph, client: m.client, first: firstName(m.client), date: d, time: m.time, repId: rep.id, agents: (m.users || []).filter(u => u !== rep.id), clientId: m.clientId || '', sentAt: Date.now(), mode };
+    if (!rep || (ph && mgrs.includes(ph))) continue;
+    const inv = { taskId: m.taskId, phone: ph, client: m.client, first: firstName(m.client), date: d, time: m.time, repId: rep.id, agents: (m.users || []).filter(u => u !== rep.id), clientId: m.clientId || '', kind: kindOf(m), loc: m.loc || '', zoom: (await st.get('zoom:link')) || '', sentAt: Date.now(), mode };
     const text = inviteText(inv, rep, today);
     if (mode === 'live') {
       let wa = !!ph; if (wa && checkWa) wa = await checkWa(ph).catch(() => true);
@@ -112,6 +118,12 @@ export async function clientReply({ docs, st, send, chat, text, md, waGroup }) {
     await send(ph, er?.ok ? 'תודה! 🙏 שלחתי לך זימון מסודר למייל.' : 'תודה! 🙏 אוציא לך זימון מסודר למייל.'); return true;
   }
   const isReaction = md?.typeMessage === 'reactionMessage';
+  if (inv.kind === 'home' && !inv.addr && t.length >= 6 && /\d/.test(t) && /[\u0590-\u05FFa-z]{2,}/i.test(t) && !CANCEL.test(t)) { // the client's address
+    inv.addr = t.slice(0, 200); inv.conf = inv.conf || Date.now(); await st.put('inv:' + tid, inv); await markConfirmed(st, inv);
+    await toParties(docs, inv, send, `🏠 ${who} (${when}) שלח/ה כתובת: "${inv.addr}"\nבתיק רשום: ${inv.loc || '—'}\n${inv.loc ? 'תבדקו שזה תואם 🙏' : 'אין כתובת בתיק – כדאי לעדכן 🙏'}`);
+    if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}, בבית הלקוח) אישר/ה הגעה ושלח/ה כתובת – אין צורך לוודא שוב 😇`);
+    await send(ph, 'תודה! 🙏 רשמתי את הכתובת. נתראה 😇'); return true;
+  }
   if (CANCEL.test(t)) {
     inv.change = t.slice(0, 300); await st.put('inv:' + tid, inv);
     await send(ph, 'קיבלתי 🙏 אני מעדכן את המתאם, ומהחברה יחזרו אליך לתיאום מחדש 😇');
