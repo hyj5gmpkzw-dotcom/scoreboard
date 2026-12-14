@@ -235,6 +235,26 @@ async function readNewLeads(page, ctx) {
 }
 
 // Haim's request only: put every "born new" lead (open crown) on Ben Reuveni with status "חדש".
+// The file must end up with ONE handler only (Haim, 14.12): add him as main handler, then open "בטיפול של",
+// untick everyone else and press "אישור". Returns the client page info after the change (page closed).
+async function soleOwner(ctx, cid, uid = '66295') {
+  let c = await clientPage(ctx, cid);
+  if (c.owners.length === 1 && c.owners[0].id === uid) { await c.p.close(); return { ...c, changed: false }; }
+  if (!c.owners.some(o => o.id === uid)) { await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [cid, uid]); await c.p.waitForTimeout(3500); await c.p.close(); c = await clientPage(ctx, cid); }
+  const r = await c.f.evaluate(uid => {
+    const cbs = [...document.querySelectorAll('input[name="UsersMenu[]"]')].filter(x => /^\d+$/.test(x.value));
+    for (const cb of cbs) { const want = cb.value === uid; if (cb.checked !== want) cb.click(); }
+    let root = cbs[0]; while (root && !(/אישור/.test(root.innerText || root.value || '') && root.querySelectorAll('input[name="UsersMenu[]"]').length)) root = root.parentElement;
+    const btn = root && [...root.querySelectorAll('input[type=button],input[type=submit],button,a,span,div,td')].filter(b => ((b.value || b.innerText || '').trim() === 'אישור')).pop();
+    if (btn) btn.click();
+    return { n: cbs.length, btn: !!btn, html: root ? root.outerHTML.slice(0, 2500) : '' };
+  }, uid);
+  await c.p.waitForTimeout(4500); await c.p.close();
+  c = await clientPage(ctx, cid); await c.p.close();
+  const ok = c.owners.length === 1 && c.owners[0].id === uid;
+  if (!ok) try { fs.writeFileSync(path.join(path.dirname(STATE), 'jobs-out', `sole-${cid}.html`), JSON.stringify({ r, owners: c.owners }, null, 1)); } catch {}
+  return { ...c, changed: true, ok, btn: r.btn };
+}
 async function fixNewLeads(ctx, list) {
   const out = [];
   for (const x of list) {
@@ -246,7 +266,8 @@ async function fixNewLeads(ctx, list) {
       if (!c.owners.some(o => o.id === '66295')) { await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [x.cid, '66295']); await c.p.waitForTimeout(3500); }
       await c.p.close();
       c = await setLeadStatus(ctx, x.cid, newId);
-      const ok = c.status === newId && c.owners.some(o => o.id === '66295');
+      if (!(c.owners.length === 1 && c.owners[0].id === '66295')) { const so = await soleOwner(ctx, x.cid); c = { ...c, owners: so.owners }; }
+      const ok = c.status === newId && c.owners.length === 1 && c.owners[0].id === '66295';
       out.push({ ...x, ok, nowStatus: c.statusText, nowOwner: c.owners.map(o => clean(o.name)).join(', ') });
       await new Promise(r => setTimeout(r, 2500));
     } catch (e) { out.push({ ...x, ok: false, error: e.message }); }
@@ -320,8 +341,7 @@ async function renewLead(ctx, cid, shotDir) {
     r.steps.push('deleted last task');
   }
   // 3) file -> Ben Reuveni (with its tasks)
-  c = await clientPage(ctx, cid);
-  await c.f.evaluate(([cid]) => SetMenuClientSalespersor(cid, '66295'), [cid]); await c.p.waitForTimeout(4000); await c.p.close();
+  await soleOwner(ctx, cid);
   c = await clientPage(ctx, cid);
   const after = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].slice(0, 3).map(tr => (tr.querySelector('input[name="yy"]') ? 'OPEN ' : '') + tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 150)));
   r.after = { owners: c.owners.map(o => clean(o.name)), status: c.statusText, rows: after };
@@ -778,7 +798,7 @@ async function runQueue(page, ctx) {
       for (const a of j.acts || []) {
         try {
           if (a.act === 'spy') { const c = await setLeadStatus(ctx, a.cid, '5879'); out.push({ ...a, ok: c.status === '5879' }); }
-          else if (a.act === 'ben') { let c = await clientPage(ctx, a.cid); if (/מרגל|חוזה/.test(c.statusText)) { out.push({ ...a, ok: false, error: c.statusText }); await c.p.close(); continue; } await c.f.evaluate(([cid]) => SetMenuClientSalespersor(cid, '66295'), [a.cid]); await c.p.waitForTimeout(3500); await c.p.close(); c = await clientPage(ctx, a.cid); out.push({ ...a, ok: c.owners.some(o => o.id === '66295'), owners: c.owners.map(o => clean(o.name)).join(', ') }); await c.p.close(); }
+          else if (a.act === 'ben') { let c = await clientPage(ctx, a.cid); if (/מרגל|חוזה/.test(c.statusText)) { out.push({ ...a, ok: false, error: c.statusText }); await c.p.close(); continue; } await c.p.close(); c = await soleOwner(ctx, a.cid); out.push({ ...a, ok: c.owners.length === 1 && c.owners[0].id === '66295', owners: c.owners.map(o => clean(o.name)).join(', ') }); }
           else if (a.act === 'renew') { const c0 = await clientPage(ctx, a.cid); const st = c0.statusText; await c0.p.close(); if (/מרגל|חוזה/.test(st)) { out.push({ ...a, ok: false, error: st }); continue; } const r = await renewLead(ctx, a.cid, path.join(path.dirname(STATE), 'jobs-out')); out.push({ ...a, ok: !!(r.after && /^OPEN/.test(r.after.rows[0] || '')), owners: (r.after?.owners || []).join(', ') }); }
         } catch (e) { out.push({ ...a, ok: false, error: e.message }); }
       }
@@ -793,6 +813,24 @@ async function runQueue(page, ctx) {
     if (j.action === 'boardshot') {
       try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
+    if (j.action === 'owners-sweep') { // every lead in "חדשים 2026": only Ben Reuveni as handler
+      res = { ok: true, out: [] };
+      try {
+        const nl = await readNewLeads(page, ctx);
+        for (const cid of nl.cids || []) {
+          try {
+            const c = await clientPage(ctx, cid); const st = c.statusText, owners = c.owners.map(o => clean(o.name)); await c.p.close();
+            if (c.owners.length === 1 && c.owners[0].id === '66295') continue;
+            if (/מרגל|חוזה/.test(st) || c.status === '5879' || c.status === '5894') { res.out.push({ cid, name: c.name, ok: false, error: 'לא נגעתי – ' + st, before: owners }); continue; }
+            const so = await soleOwner(ctx, cid);
+            res.out.push({ cid, name: c.name, ok: so.ok, before: owners, after: so.owners.map(o => clean(o.name)) });
+          } catch (e) { res.out.push({ cid, ok: false, error: e.message }); }
+        }
+        res.total = (nl.cids || []).length;
+      } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message));
+      log('owners-sweep', j.id, JSON.stringify(res.out || res.error)); continue;
     }
     if (j.action === 'newleads-fix') {
       try { res = { ok: true, fixed: await fixNewLeads(ctx, j.list || []) }; } catch (e) { res = { ok: false, error: e.message }; }

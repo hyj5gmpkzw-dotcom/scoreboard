@@ -204,6 +204,10 @@ async function waIncoming(env, docs, body, store, approveFn) {
     for (const t of out) await waSend(env, OWNER, t);
     return;
   }
+  if (/בן ראובני בלבד|רק בן ראובני|שני סוכנים|2 סוכנים/.test(text)) {
+    const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'owners-sweep', chat: OWNER }); await store.put('bambi:jobs', jobs.slice(-200));
+    return waSend(env, OWNER, 'עובר על כל הלידים בדוח "חדשים 2026" ומשאיר בכל תיק רק את בן ראובני ⏳ (כמה דקות)');
+  }
   if (/רשימת (ה)?הנהלה|לא רלוונטיים/.test(text)) {
     const mg = (await store.get('doc:mgmt/irrelevant')) || { list: [] }, L = mg.list.slice(-40);
     return waSend(env, OWNER, L.length ? '🗂️ רשימת הנהלה – פגישות שהסוכנים סימנו כלא רלוונטיות:\n' + L.map(x => `• ${x.client}${x.ph5 ? ' …' + x.ph5 : ''} – ${String(x.agent || '').split(' ')[0]} (פגישה ${x.meeting.slice(8, 10)}.${x.meeting.slice(5, 7)})${x.reason ? ' – ' + x.reason : ''}`).join('\n') : 'הרשימה ריקה כרגע 👍');
@@ -367,6 +371,9 @@ export class Store extends DurableObject {
     jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'fallen', chat: waChat(c.mgrPhone), alsoTo: c.idoPhone ? [waChat(c.idoPhone)] : [] });
     await st.put('bambi:jobs', jobs.slice(-200));
   }
+  async sweepOnce() { const st = this.ctx.storage; if (ilNow().date !== '2026-12-14' || await st.get('oneoff:sweep')) return; await st.put('oneoff:sweep', 1);
+    const c = (await this.all())['config/main'] || {}; if (!c.mgrPhone) return;
+    const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'owners-sweep', chat: waChat(c.mgrPhone) }); await st.put('bambi:jobs', jobs.slice(-200)); }
   async agentsMorning() {
     const { date, time } = ilNow(), st = this.ctx.storage, dow = new Date(date + 'T12:00:00Z').getUTCDay();
     if (dow > 4 || time < '09:00' || time > '11:00') return;
@@ -419,7 +426,7 @@ export class Store extends DurableObject {
   }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };
@@ -459,6 +466,13 @@ export class Store extends DurableObject {
       return { ok: true };
     }
     if (j.action === 'boardshot') { await waSend(this.env, j.chat, r.ok ? '✅ הלוח נשלח לקבוצה.' : 'לא הצלחתי לצלם את הלוח 🙏'); return { ok: true }; }
+    if (j.action === 'owners-sweep') {
+      const out = r.out || [], ok = out.filter(x => x.ok), bad = out.filter(x => !x.ok);
+      const t = !r.ok ? 'לא הצלחתי לבדוק את הלידים 🙏 ' + String(r.error || '').slice(0, 120)
+        : [`✅ בדקתי ${r.total || 0} לידים בדוח "חדשים 2026".`, ok.length ? `תיקנתי ${ok.length} – עכשיו רק בן ראובני:` : 'בכולם כבר היה רק בן ראובני 👍', ...ok.map(x => `• ${x.name || x.cid} (היה: ${(x.before || []).join(', ')})`), ...(bad.length ? ['', `⚠️ לא תיקנתי ${bad.length}:`, ...bad.map(x => `• ${x.name || x.cid} – ${x.error || 'עדיין: ' + (x.after || []).join(', ')}`)] : [])].join('\n');
+      if (j.chat) for (let i = 0; i < t.length; i += 3800) await waSend(this.env, j.chat, t.slice(i, i + 3800));
+      return { ok: true };
+    }
     if (j.action === 'newleads-fix') {
       const f = r.fixed || [], ok = f.filter(x => x.ok), bad = f.filter(x => !x.ok);
       await waSend(this.env, j.chat, r.ok ? `✅ תיקנתי ${ok.length} לידים – עכשיו על בן ראובני ובסטטוס "חדש".${bad.length ? `\n⚠️ לא הצלחתי ב-${bad.length}:\n${bad.map(x => `• ${x.name || x.cid} (${String(x.error || x.nowStatus + ' / ' + x.nowOwner).slice(0, 60)})`).join('\n')}` : ''}` : 'לא הצלחתי לבצע 🙏 ' + String(r.error || '').slice(0, 100));
