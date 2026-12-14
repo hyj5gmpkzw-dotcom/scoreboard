@@ -905,6 +905,7 @@ export default {
       const b = await req.json().catch(() => ({}));
       if (b.status) return json({ configured: !!(env.GREEN_ID && env.GREEN_TOKEN) });
       if (b.groups) { const r = await fetch(`${greenBase(env)}/getChats/${env.GREEN_TOKEN}`); const j = await r.json().catch(() => []); return json((Array.isArray(j) ? j : []).filter(c => String(c.id || '').endsWith('@g.us')).map(c => ({ id: c.id, name: c.name || c.subject || '' }))); }
+      if (b.leadsFix && Array.isArray(b.leadsFix)) { const out = []; for (const x of b.leadsFix) { const by = {}; for (const r of x.rows || []) by[r.rep] = (by[r.rep] || 0) + 1; const names = [...new Set([...(x.names || []), ...Object.keys(by)])]; const r = await db.ingest({ date: x.date, time: '23:00', activity: names.map(n => ({ name: n, leads: by[n] || 0 })), leadsList: { date: x.date, rows: x.rows } }); out.push([x.date, r.status]); } return json(out); }
       if (b.cron) return json(await db.cron());
       if (b.schedLog) return json(await db.schedLog());
       if (b.debug) return json(await db.waDebug());
