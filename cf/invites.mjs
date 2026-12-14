@@ -14,6 +14,11 @@ const hm = t => { const [h, m] = String(t || '0:0').split(':').map(Number); retu
 const repFirst = r => String(r?.name || '').split(' ')[0];
 const isFem = r => /^(ימית|מאי|מיכל)$/.test(repFirst(r)) || !!r?.female;
 
+// Everyone involved: the coordinator + agents attached to the meeting.
+export async function toParties(docs, inv, send, msg) {
+  const ids = [...new Set([inv.repId, ...(inv.agents || [])])];
+  for (const id of ids) { const ph = docs['reps/' + id]?.phone; if (ph) await send(ph, msg); }
+}
 const OFFICE = `במשרדינו שנמצאים ב:
 מגדל H חג'ג' - My Tower
 קומה 9
@@ -38,7 +43,7 @@ export function reminderText(m, rep) {
 const notOffice = m => !!String(m.loc || '').trim() || /בבית|בית הלקוח|זום|zoom/i.test(`${m.desc || ''} ${m.type || ''}`);
 
 // Called after every robot ingest and from the cron. Sends invites for meetings that appeared since the last scan.
-export async function scanNewMeetings({ docs, st, send, owner }) {
+export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
   const mode = (await st.get('inv:mode')) || 'test'; if (mode === 'off') return;
   const now = ilNowLocal(), today = now.date, seen = (await st.get('inv:seen')) || {}, boot = !(await st.get('inv:boot'));
   const reps = Object.fromEntries(Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => [k.slice(5), { ...r, id: k.slice(5) }]));
@@ -50,13 +55,15 @@ export async function scanNewMeetings({ docs, st, send, owner }) {
     if (boot || m.canc || m.arr === 1) continue; // first run: only remember what is already there
     if (d === today && hm(m.time) <= hm(now.time) + 60) continue; // too late to invite
     const rep = reps[m.rep], ph = mobile(m.phone);
-    if (!rep || !ph || notOffice(m) || mgrs.includes(ph)) continue;
-    const inv = { taskId: m.taskId, phone: ph, client: m.client, first: firstName(m.client), date: d, time: m.time, repId: rep.id, sentAt: Date.now(), mode };
+    if (!rep || notOffice(m) || (ph && mgrs.includes(ph))) continue;
+    const inv = { taskId: m.taskId, phone: ph, client: m.client, first: firstName(m.client), date: d, time: m.time, repId: rep.id, agents: (m.users || []).filter(u => u !== rep.id), clientId: m.clientId || '', sentAt: Date.now(), mode };
     const text = inviteText(inv, rep, today);
     if (mode === 'live') {
-      const r = await send(ph, text); if (!r?.ok) continue;
-      await st.put('inv:' + m.taskId, inv); await st.put('inv:chat:' + ph, m.taskId);
-      if (rep.phone) await send(rep.phone, `✅ שלחתי ל${m.client} זימון בוואטסאפ לפגישה ב${fmtDay(d)} בשעה ${m.time}.`);
+      let wa = !!ph; if (wa && checkWa) wa = await checkWa(ph).catch(() => true);
+      const r = wa ? await send(ph, text) : { ok: false };
+      inv.noWa = !r?.ok; await st.put('inv:' + m.taskId, inv); if (ph) await st.put('inv:chat:' + ph, m.taskId);
+      if (r?.ok && rep.phone) await send(rep.phone, `✅ שלחתי ל${m.client} זימון בוואטסאפ לפגישה ב${fmtDay(d)} בשעה ${m.time}.`);
+      if (inv.noWa && !m.clientId) await noChannel(docs, inv, send);
       if (m.clientId) { const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + m.taskId.slice(-3), status: 'pending', at: new Date().toISOString(), action: 'client-email', clientId: m.clientId, taskId: m.taskId }); await st.put('bambi:jobs', jobs.slice(-200)); }
     } else {
       await st.put('inv:' + m.taskId, inv);
@@ -80,11 +87,11 @@ export async function inviteTicks({ docs, st, send }) {
     const rep = reps[inv.repId] || {};
     if (inv.date === tomorrow && time >= '19:00' && !inv.reminded) {
       inv.reminded = Date.now(); await send(inv.phone, reminderText(inv, rep));
-      if (!inv.conf && rep.phone) await send(rep.phone, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
+      if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
       await st.put(k, inv);
     }
     if (inv.date === today && !inv.conf && !inv.sameDayAlert && hm(inv.time) - hm(time) <= 120 && hm(inv.time) > hm(time) && rep.phone && !inv.reminded) {
-      inv.sameDayAlert = Date.now(); await send(rep.phone, `⏳ ${inv.client} (היום ${inv.time}) לא אישר/ה הגעה לזימון. כדאי לוודא 🙏`); await st.put(k, inv);
+      inv.sameDayAlert = Date.now(); await toParties(docs, inv, send, `⏳ ${inv.client} (היום ${inv.time}) לא אישר/ה הגעה לזימון. כדאי לוודא 🙏`); await st.put(k, inv);
     }
   }
 }
@@ -109,7 +116,7 @@ export async function clientReply({ docs, st, send, chat, text, md, waGroup }) {
     inv.change = t.slice(0, 300); await st.put('inv:' + tid, inv);
     await send(ph, 'קיבלתי 🙏 אני מעדכן את המתאם, ומהחברה יחזרו אליך לתיאום מחדש 😇');
     const msg = `🔄 *חמ דרך ארץ עדכונים:* התיאום של ${repFirst(rep)} בשם ${who} ${when} ביקש: "${t.slice(0, 300)}"`;
-    if (rep.phone) await send(rep.phone, msg); if (waGroup) await send(waGroup, msg);
+    await toParties(docs, inv, send, msg); if (waGroup) await send(waGroup, msg);
     return true;
   }
   if (isReaction || CONFIRM.test(t)) {
@@ -123,7 +130,7 @@ export async function clientReply({ docs, st, send, chat, text, md, waGroup }) {
     return true;
   }
   // anything else -> the coordinator
-  if (rep.phone) await send(rep.phone, `📩 ${who} (${when}) כתב/ה לג׳וני: "${t.slice(0, 400)}"\n${isFem(rep) ? 'תחזרי' : 'תחזור'} אליו/ה בבקשה 🙏`);
+  await toParties(docs, inv, send, `📩 ${who} (${when}) כתב/ה לג׳וני: "${t.slice(0, 400)}"\nמי שמתאם/ת – לחזור אליו/ה בבקשה 🙏`);
   await send(ph, 'תודה! 🙏 העברתי למתאם הפגישה שלך והוא יחזור אליך.');
   return true;
 }
@@ -146,6 +153,11 @@ export async function gasCall(st, body) {
   catch (e) { return { ok: false, error: e.message }; }
 }
 const ilOffset = d => { const n = new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Jerusalem', timeZoneName: 'shortOffset' }).formatToParts(new Date(d + 'T12:00:00Z')).find(x => x.type === 'timeZoneName')?.value || 'GMT+2'; const h = +(/GMT([+-]\d+)/.exec(n) || [0, 2])[1]; return (h >= 0 ? '+' : '-') + String(Math.abs(h)).padStart(2, '0') + ':00'; };
+export async function noChannel(docs, inv, send) {
+  const rep = docs['reps/' + inv.repId] || {}, g = (docs['config/main'] || {}).waGroup;
+  const msg = `⚠️ *חמ דרך ארץ עדכונים:* לא הצלחתי לשלוח זימון ל${inv.client}${inv.phone ? ' ' + fmtPhone(inv.phone) : ''} (התיאום של ${repFirst(rep)}, ${fmtDay(inv.date)} ${inv.time}) – אין לו וואטסאפ ואין מייל בתיק. צריך לוודא הגעה טלפונית 🙏`;
+  await toParties(docs, inv, send, msg); if (g) await send(g, msg);
+}
 export async function emailInvite(st, inv, rep) {
   if (!inv.email || inv.gasId) return null;
   const start = `${inv.date}T${inv.time}:00${ilOffset(inv.date)}`;
@@ -168,6 +180,6 @@ export async function emailTicks({ docs, st, send, waGroup }) {
   for (const inv of pend) {
     const s = String(r.status?.[inv.gasId] || ''), rep = docs['reps/' + inv.repId] || {}, when = `ליום ${fmtDay(inv.date)} בשעה ${inv.time}`;
     if (s === 'YES') { inv.conf = Date.now(); await st.put('inv:' + inv.taskId, inv); await markConfirmed(st, inv); if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${inv.client} (${repFirst(rep)}, ${when}) אישר/ה הגעה במייל – אין צורך לוודא שוב 😇`); }
-    if (s === 'NO') { inv.emailNo = Date.now(); await st.put('inv:' + inv.taskId, inv); const msg = `🔄 *חמ דרך ארץ עדכונים:* ${inv.client} (התיאום של ${repFirst(rep)}, ${when}) דחה/תה את הזימון במייל.`; if (rep.phone) await send(rep.phone, msg); if (waGroup) await send(waGroup, msg); }
+    if (s === 'NO') { inv.emailNo = Date.now(); await st.put('inv:' + inv.taskId, inv); const msg = `🔄 *חמ דרך ארץ עדכונים:* ${inv.client} (התיאום של ${repFirst(rep)}, ${when}) דחה/תה את הזימון במייל.`; await toParties(docs, inv, send, msg); if (waGroup) await send(waGroup, msg); }
   }
 }

@@ -484,7 +484,11 @@ export class Store extends DurableObject {
     }
     if (j.action === 'boardshot') { await waSend(this.env, j.chat, r.ok ? '✅ הלוח נשלח לקבוצה.' : 'לא הצלחתי לצלם את הלוח 🙏'); return { ok: true }; }
     if (j.action === 'client-email') {
-      if (r.ok && r.email) { const inv = await s.get('inv:' + j.taskId); if (inv && !inv.email) { inv.email = r.email; await s.put('inv:' + j.taskId, inv); const docs = await this.all(); const { emailInvite } = await import('./invites.mjs'); await emailInvite(s, inv, docs['reps/' + inv.repId] || {}); } }
+      const inv = await s.get('inv:' + j.taskId), docs = await this.all(), I = await import('./invites.mjs');
+      if (inv && r.ok && r.email && !inv.email) { inv.email = r.email; await s.put('inv:' + j.taskId, inv); const er = await I.emailInvite(s, inv, docs['reps/' + inv.repId] || {});
+        if (inv.noWa && er?.ok) await I.toParties(docs, inv, (to, t) => waSend(this.env, to, t), `📧 ל${inv.client} אין וואטסאפ – שלחתי זימון במייל בלבד (${r.email}).`);
+        if (inv.noWa && !er?.ok) await I.noChannel(docs, inv, (to, t) => waSend(this.env, to, t)); }
+      else if (inv && inv.noWa && !inv.email) await I.noChannel(docs, inv, (to, t) => waSend(this.env, to, t));
       return { ok: true };
     }
     if (j.action === 'owners-sweep') {
@@ -562,7 +566,7 @@ export class Store extends DurableObject {
     if (day && r.status === 200 && !b.tochatError && b.login) { try { if (await this.alerts(db.docs, day, b.time)) r.changed.push('days/' + b.date); } catch (e) {} }
     if (day && r.status === 200 && b.login && b.date) { try { await this.morningCanc(db.docs, day, b.date, b.time); } catch (e) {} }
     for (const k of [...new Set(r.changed)]) await this.ctx.storage.put('doc:' + k, db.docs[k]);
-    if (r.status === 200 && b && b.calRange) { try { const { scanNewMeetings } = await import('./invites.mjs'); await scanNewMeetings({ docs: db.docs, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), owner: OWNER }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } }
+    if (r.status === 200 && b && b.calRange) { try { const { scanNewMeetings } = await import('./invites.mjs'); await scanNewMeetings({ docs: db.docs, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), owner: OWNER, checkWa: async ph => { const base = (this.env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, ''); const r = await fetch(`${base}/waInstance${this.env.GREEN_ID}/checkWhatsapp/${this.env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ phoneNumber: Number('972' + ph.slice(1)) }) }); const j = await r.json().catch(() => ({})); return j.existsWhatsapp !== false; } }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } }
     if (b && b.nlNotify && r.status === 200) { try { const { newLeadsAlert } = await import('./johnny.mjs'); const t = newLeadsAlert(db.docs); const c = db.docs['config/main'] || {}; if (t) for (const to of [c.mgrPhone, c.partnerPhone, c.idoPhone].filter(Boolean)) await waSend(this.env, to, t); } catch (e) {} }
     return r;
   }
