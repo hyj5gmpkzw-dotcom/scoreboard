@@ -84,7 +84,8 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
   if (chat !== OWNER && text && !chat.endsWith('@g.us')) { // a rep answering "why did you stop working?"
     const ask = await store.get('offask:' + chat);
-    if (ask && Date.now() - ask.at < 3 * 3600e3) {
+    const notAnswer = /\?|כמה|איך|מתי|למה אתה|אתה שולח|לשלוח|זימון|תיאומים|פגישות|להזיז|לבטל|לקבוע|תקבע|תזיז|תבטל/.test(text);
+    if (ask && Date.now() - ask.at < 3 * 3600e3 && !notAnswer) {
       await store.delete('offask:' + chat);
       const cfg = docs['config/main'] || {};
       for (const ph of mgrTargets(docs, [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone])) await waSend(env, ph, `📩 ${ask.name} ענה למה הפסיק לעבוד (במבי כבוי מ־${ask.since}):\n"${text.slice(0, 500)}"`);
@@ -105,6 +106,22 @@ async function waIncoming(env, docs, body, store, approveFn) {
       if (!a) a = boardText(docs, date, time);
       for (let i = 0; i < a.length; i += 3800) await waSend(env, chat, a.slice(i, i + 3800));
       return;
+    }
+  }
+  if (chat !== OWNER && chat.endsWith('@c.us') && text) { // a rep asking about himself
+    const repE = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat);
+    if (repE) {
+      const [rk, rp] = repE, rid = rk.slice(5), f = /^(ימית|מאי|מיכל)/.test(rp.name || ''), G = (a, b) => f ? b : a;
+      if (/(אתה|ג.וני).*(שולח|שלחת)|לא לשלוח|צריך לשלוח|(לשלוח|שולח).*(זימון|ללקוח)|זימון.*(ללקוח|אני)/.test(text) && !/להזיז|לבטל/.test(text)) {
+        const live = (await store.get('inv:mode')) === 'live';
+        return waSend(env, chat, live ? `כן 🙂 מעכשיו אני שולח ללקוח זימון בוואטסאפ (ובמייל אם יש בתיק) אחרי כל פגישה ${G('שאתה קובע', 'שאת קובעת')}, ותזכורת ערב לפני.\nאין צורך לשלוח בעצמך – אני מעדכן ${G('אותך', 'אותך')} כשהלקוח מאשר או מבטל 👍` : `עדיין לא – בינתיים ${G('תמשיך', 'תמשיכי')} לשלוח ללקוח כרגיל. אעדכן כשאתחיל לשלוח בעצמי 🙂`);
+      }
+      if (/כמה\s*(תיאומים|פגישות|הגעות|משימות)|על כמה|מה המצב שלי|כמה (יש לי|עשיתי|קבעתי)/.test(text)) {
+        const { date } = ilNow(), ms = date.slice(0, 8) + '01', num = x => +(x && typeof x === 'object' ? x.v : x) || 0;
+        let mMonth = 0, tMonth = 0, arr = 0; for (let d = ms; d <= date; d = new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10)) { const dd = docs['days/' + d]; const e = dd?.entries?.[rid]; if (e) { mMonth += num(e.meetings); tMonth += num(e.tasks); } arr += (dd?.cal || []).filter(m => m.rep === rid && m.arr === 1).length; }
+        const e0 = docs['days/' + date]?.entries?.[rid], future = Object.keys(docs).filter(k => k.startsWith('days/') && k.slice(5) > date).reduce((a, k) => a + (docs[k].cal || []).filter(m => m.rep === rid && !m.canc).length, 0);
+        return waSend(env, chat, `היי ${String(rp.name).split(' ')[0]} 📊\n*היום:* ${num(e0?.meetings)} תיאומים · ${num(e0?.tasks)} משימות\n*החודש:* ${mMonth} תיאומים · ${arr} הגעות · ${tMonth} משימות\n*פגישות עתידיות ביומן:* ${future}\n${G('יאללה, ממשיכים', 'יאללה, ממשיכות')} 💪`);
+      }
     }
   }
   if (chat !== OWNER && chat.endsWith('@c.us') && text && /סיימתי|סידרתי|עדכנתי|טיפלתי|בוצע|טופל/.test(text)) { // agent done with the urgent files (14.12)
