@@ -834,12 +834,13 @@ export class Store extends DurableObject {
     if (!env.GREEN_ID || cfg.waAlerts === false) return false;
     const now = hm(time), from = hm(cfg.alertFrom || '08:30'), until = hm('18:30'), off = +(cfg.alertOff || 15); // alert after 15 min out (board red stays at paceOff)
     if (now == null || now < from || now > until) return false;
-    day.offAlert = day.offAlert || {}; let changed = false;
+    day.offAlert = day.offAlert || {}; let changed = false; const { isAgent } = await import('./johnny.mjs');
     for (const [id, lg] of Object.entries(day.login || {})) {
       if (!lg.first) continue;
+      const rep = docs['reps/' + id] || {}, lim = isAgent(rep) ? 45 : off; // agents: only after 45 min (Haim 15.12)
       const last = hm(lg.last), tc = hm(day.tcActive?.[id]);
-      const offNow = last != null && now - last > off && !(tc != null && now - tc <= off);
-      const rep = docs['reps/' + id] || {}, first = String(rep.name || '').split(' ')[0], fem = /^(ימית|מאי|מיכל)$/.test(first) || rep.female;
+      const offNow = last != null && now - last > lim && !(tc != null && now - tc <= lim);
+      const first = String(rep.name || '').split(' ')[0], fem = /^(ימית|מאי|מיכל)$/.test(first) || rep.female;
       const mgrList = () => mgrTargets(docs, [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone, ...viewers(docs).filter(v => v.id !== id).map(v => v.phone)]);
       if (!offNow) {
         const a = day.offAlert[id];
