@@ -108,6 +108,23 @@ async function waIncoming(env, docs, body, store, approveFn) {
       return;
     }
   }
+  if (chat.endsWith('@c.us') && text && /הסכם\s*(ה)?סודיות/.test(text) && /שלח|תשלח|לשלוח/.test(text) && /0\d[\d\s-]{7,}/.test(text)) {
+    const { isAgent } = await import('./johnny.mjs');
+    const repE = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat);
+    const okUser = chat === OWNER || (repE && (isAgent(repE[1]) || /^גולן/.test(repE[1].name || '')));
+    if (okUser) {
+      const phone = text.match(/0\d[\d\s-]{7,}/)[0].replace(/\D/g, ''), email = (text.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [])[0] || '';
+      const name = text.replace(/0\d[\d\s-]{7,}/, ' ').replace(email, ' ').replace(/תשלח|שלח|לשלוח|הסכם\s*(ה)?סודיות|ל(?=\s)|ללקוח|לקוח|בבקשה|את|ה?שם|טלפון|:|,/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+      const T = await import('./twosign.mjs');
+      try {
+        const r = await T.sendNda(store, { phone, name, email, requester: repE ? repE[1].name : 'חיים' });
+        if (!r.ok) return waSend(env, chat, '❌ לא הצלחתי לשלוח את ההסכם: ' + r.error);
+        await store.put('nda:' + r.guid, { phone, name, email, chat, repId: repE ? repE[0].slice(5) : 'owner', repName: repE ? repE[1].name : 'חיים', at: Date.now() });
+        await waSend(env, phone, `היי${name ? ' ' + name.split(' ')[0] : ''} 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית (לוקח פחות מדקה):\n${r.link}\nתודה! 🙏`);
+        return waSend(env, chat, `✍️ שלחתי ל${name || phone} הסכם סודיות לחתימה (SMS + וואטסאפ).\nכשיחתום – אעלה את ההסכם החתום לתיק בבמבי ואעדכן אותך ✅`);
+      } catch (e) { return waSend(env, chat, '❌ חתימה ירוקה: ' + e.message); }
+    }
+  }
   if (chat !== OWNER && chat.endsWith('@c.us') && text) { // a rep asking about himself
     const repE = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat);
     if (repE) {
@@ -258,6 +275,15 @@ async function waIncoming(env, docs, body, store, approveFn) {
     for (const t of out) await waSend(env, OWNER, t);
     return;
   }
+  if (/חתימה ירוקה/.test(text) && /בדיק|תבניות|טסט/.test(text)) {
+    const T = await import('./twosign.mjs');
+    try { const c = (await store.get('2sign')) || {}; if (!c.cbKey) { c.cbKey = crypto.randomUUID().replace(/-/g, '').slice(0, 20); await store.put('2sign', c); }
+      const r = await T.findTemplates(store, (/תבניות\s+(.+)/.exec(text) || [])[1] || 'סודיות');
+      const list = String(r.txt || '').slice(0, 1500);
+      return waSend(env, OWNER, `✅ התחברתי לחתימה ירוקה.\nחיפוש תבנית "סודיות": ${r.status}\n${list}\n\nכתובת ה־CALLBACK לאחר חיתום (להדביק בהגדרות API):\nhttps://scoreboard.haimarko-live.workers.dev/api/2sign-cb?k=${c.cbKey}`); }
+    catch (e) { return waSend(env, OWNER, '❌ חתימה ירוקה: ' + e.message); }
+  }
+  if (/תבנית\s*(ה)?סודיות\s*(\d+)/.test(text)) { const id = /תבנית\s*(ה)?סודיות\s*(\d+)/.exec(text)[2]; const c = (await store.get('2sign')) || {}; c.ndaTemplateId = id; await store.put('2sign', c); return waSend(env, OWNER, `✅ תבנית הסכם הסודיות: ${id}`); }
   { // 2sign (חתימה ירוקה) API secret from Haim – stored in Johnny's storage only
     const m = /(?:2sign|חתימה ירוקה)[^\n]*?(?:מפתח|secret|key)[^\w-]*([\w\-+/=]{16,})/i.exec(text);
     if (m) { const cur = (await store.get('2sign')) || {}; await store.put('2sign', { ...cur, clientId: cur.clientId || '14f54e8a-1054-43bb-a9a7-856da60932c6', secret: m[1], at: Date.now() });
@@ -458,6 +484,15 @@ export class Store extends DurableObject {
     const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'meeting-review', chat, list }); await st.put('bambi:jobs', jobs.slice(-200));
     return list.length;
   }
+  async twosignCb(k, form) { // 2Sign callback after signing
+    const st = this.ctx.storage, c = (await st.get('2sign')) || {}; if (!c.cbKey || k !== c.cbKey) return { ok: false };
+    const guid = form.taskGuid || form.TaskGuid; if (!guid) return { ok: false };
+    const T = await import('./twosign.mjs'); await st.put('2sign:lastCb', { at: Date.now(), form }); return { ok: await T.onSigned(st, guid) };
+  }
+  async twosignTick() { // fallback: check open NDAs
+    const st = this.ctx.storage, T = await import('./twosign.mjs');
+    for (const [k, t] of await st.list({ prefix: 'nda:' })) if (t && !t.done && Date.now() - t.at < 30 * 864e5) { try { await T.onSigned(st, k.slice(4)); } catch (e) {} }
+  }
   async sweepOnce() { const st = this.ctx.storage; if (ilNow().date !== '2026-12-14' || await st.get('oneoff:sweep')) return; await st.put('oneoff:sweep', 1);
     const c = (await this.all())['config/main'] || {}; if (!c.mgrPhone) return;
     const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'owners-sweep', chat: waChat(c.mgrPhone) }); await st.put('bambi:jobs', jobs.slice(-200)); }
@@ -513,7 +548,7 @@ export class Store extends DurableObject {
   }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { await this.reviewTick(); } catch (e) { await this.ctx.storage.put('review:lastErr', String(e && e.stack || e).slice(0, 400)); } try { const I = await import('./invites.mjs'), { isAgent } = await import('./johnny.mjs'); await I.agentAfterMeeting({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), isAgent }); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { await this.twosignTick(); } catch (e) {} try { await this.reviewTick(); } catch (e) { await this.ctx.storage.put('review:lastErr', String(e && e.stack || e).slice(0, 400)); } try { const I = await import('./invites.mjs'), { isAgent } = await import('./johnny.mjs'); await I.agentAfterMeeting({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), isAgent }); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };
@@ -738,6 +773,7 @@ export default {
       const r = await db.ingest(b);
       return json(r.body, r.status);
     }
+    if (p === '/api/2sign-cb') { const form = Object.fromEntries(new URLSearchParams(await req.text().catch(() => ''))); const r = await db.twosignCb(url.searchParams.get('k') || '', form); return new Response('OK', { status: r.ok === false && !form.taskGuid ? 400 : 200 }); }
     if (p === '/api/board-image') { // robot uploads the 20:00 board screenshot
       if (!env.ROBOT_TOKEN || req.headers.get('x-robot') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
       const date = url.searchParams.get('date') || '';
