@@ -194,9 +194,21 @@ export async function assist({ env, docs, store, send, body, owner }) {
   const CONF = /(אישר|אישרו|אישרה|מאושר|מאושרת|מאושרים|מאושרות|וידאתי|אימתתי|הגעה מאושרת|כולם מגיעים|מגיעים מחר)/;
   if (!c && CONF.test(text) && !/להזיז|לבטל|ביטל|לא מגיע|לא יגיע|לשנות/.test(text)) { await store.put('assist:conf:' + chat, Date.now()); await say(await cheer(store, chat, G('', 'f') === 'f')); return true; }
   if (!c && /^\s*(לשניהם|לכולם|כולם|שניהם|גם|כן)\s*[.!]?\s*$/.test(text) && Date.now() - ((await store.get('assist:conf:' + chat)) || 0) < 30 * 60e3) { await say('מעולה 👌🏆'); return true; }
+  // The coordinator answers about the client Johnny just wrote to her about (e.g. "📩 מוריס כתב…") – no need to repeat the name.
+  const fph = String(chat).replace(/@c\.us$/, '').replace(/^972/, '0'), focus = await store.get('focus:' + fph);
+  let fm = null;
+  if (focus && Date.now() - focus.at < 3 * 36e5) { const x = (docs['days/' + focus.date]?.cal || []).find(m => m.taskId === focus.taskId); if (x && !x.canc && x.rep === rep.id) fm = { ...x, date: focus.date }; }
+  if (fm && !c && /תזיז|להזיז|יזיז|תעביר|להעביר|תדחה|לדחות|ידחה|תשנה|לשנות|תעדכן|לעדכן|יעדכן|במבי|משתדל|ישתדל|לא יכול|לא יוכל|לא מגיע/.test(text) && !/לבטל|תבטל|ביטל|לא מעוניין/.test(text)) {
+    const d = parseDay(text, today), t = parseTime(text);
+    if (d && t && d >= today) { await save({ meeting: fm, action: 'day', step: 'notes', newDate: d, newTime: t }); await say(`👍 להזיז את ${fm.client} ל${heDay(d)} בשעה ${t}.\nמה לרשום בהערות? (אם אין – ${G('כתוב', 'כתבי')} "בלי")`); return true; }
+    await save({ meeting: fm, action: 'day', step: 'newDay' });
+    await say(`מדובר ב${fm.client} (${heDay(fm.date)} בשעה ${fm.time}) 👍\nלמתי להזיז? ${G('כתוב', 'כתבי')} יום ושעה (למשל: יום רביעי 11:00)\nאם הלקוח עוד לא יודע – ${G('כתוב', 'כתבי')} "לא ידוע" ואשאיר את הפגישה כמו שהיא עד שיעדכן.`);
+    return true;
+  }
   if ((!c || c.step === 'details') && !n && env?.ANTHROPIC_API_KEY) {
     const u = await understand(env, text, { today, role: 'מתאם פגישות', name: rep.name });
     if (u && !u.error) {
+      if (fm && !u.client && !u.phone && !u.phone_tail && ['move_time', 'move_day', 'cancel'].includes(u.intent)) u.client = fm.client;
       const r = await brainRoute({ u, docs, store, say, rep, G, today, ck, save, chat, text });
       if (r) return true;
     }
@@ -246,6 +258,7 @@ export async function assist({ env, docs, store, send, body, owner }) {
     return true;
   }
   if (c.step === 'newDay') {
+    if (/לא ידוע|לא יודע|לא יודעת|יעדכן|תעדכן|עוד לא|אין עדיין/.test(text) && !parseTime(text)) { await store.delete(ck); await say(`בסדר 👍 השארתי את הפגישה של ${c.meeting?.client || 'הלקוח'} כמו שהיא. כשהוא יעדכן – ${G('כתוב', 'כתבי')} לי "תזיז את ${c.meeting?.client || ''} ל…" ואטפל.`); return true; }
     const d = parseDay(text, today), nums = text.match(/\d{1,2}(?::\d{2})?/g) || [], t = parseTime(text) || (nums.length ? parseTime('בשעה ' + nums[nums.length - 1]) : null);
     if (!d || !t || d < today) { await say(`${G('תכתוב', 'תכתבי')} יום ושעה, למשל: יום שני 10:00`); return true; }
     await save({ ...c, step: 'notes', newDate: d, newTime: t });

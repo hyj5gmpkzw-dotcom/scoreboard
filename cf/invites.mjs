@@ -15,9 +15,10 @@ const repFirst = r => String(r?.name || '').split(' ')[0];
 const isFem = r => /^(ימית|מאי|מיכל)$/.test(repFirst(r)) || !!r?.female;
 
 // Everyone involved: the coordinator + agents attached to the meeting.
+let st0 = null; export const setFocusStore = st => { st0 = st; };
 export async function toParties(docs, inv, send, msg) {
   const ids = [...new Set([inv.repId, ...(inv.agents || [])])];
-  for (const id of ids) { const ph = docs['reps/' + id]?.phone; if (ph) await send(ph, msg); }
+  for (const id of ids) { const ph = docs['reps/' + id]?.phone; if (ph) { await send(ph, msg); try { if (st0) await st0.put('focus:' + mobile(ph), { taskId: inv.taskId, client: inv.client, date: inv.date, time: inv.time, at: Date.now() }); } catch (e) {} } }
 }
 const OFFICE = `במשרדינו שנמצאים ב:
 מגדל H חג'ג' - My Tower
@@ -94,7 +95,7 @@ export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
 }
 
 // Every cron tick: 19:00 reminder for tomorrow + "client didn't answer" to the coordinator; same-day: 2h before.
-export async function inviteTicks({ docs, st, send }) {
+export async function inviteTicks({ docs, st, send }) { st0 = st;
   const mode = (await st.get('inv:mode')) || 'test'; if (mode !== 'live') return;
   const { date: today, time } = ilNowLocal(), tomorrow = addD(today, 1);
   const reps = Object.fromEntries(Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => [k.slice(5), r]));
@@ -130,7 +131,7 @@ export async function inviteTicks({ docs, st, send }) {
 // A WhatsApp from a client who got an invite. Returns true when handled.
 const CONFIRM = /^(\s*[\p{Extended_Pictographic}❤️‍]+\s*)+$|אגיע|נגיע|מגיע|מגיעה|טוב|בסדר|מאשר|מאשרת|סגור|אוקי|אוקיי|ok|תודה|נתראה|מעולה|👍|❤/iu;
 const CANCEL = /לבטל|ביטול|לא אגיע|לא נגיע|לא מגיע|לא יכול|לא יכולה|לא אוכל|לא תיאמו|לא קבעתי|לא ביקשתי|להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|לא מתאים|לא רלוונטי|לא מעוניין|לא מעוניינת/;
-export async function clientReply({ docs, st, send, chat, text, md, waGroup }) {
+export async function clientReply({ docs, st, send, chat, text, md, waGroup }) { st0 = st;
   const ph = mobile(String(chat).replace(/@c\.us$/, '')); if (!ph) return false;
   const tid = await st.get('inv:chat:' + ph); if (!tid) return false;
   const inv = await st.get('inv:' + tid); if (!inv || inv.mode !== 'live' || inv.date < ilNowLocal().date) return false;
@@ -211,7 +212,7 @@ export async function emailInvite(st, inv, rep) {
   return r;
 }
 // Called from the cron: e-mails waiting to be invited + answers to e-mail invites.
-export async function emailTicks({ docs, st, send, waGroup }) {
+export async function emailTicks({ docs, st, send, waGroup }) { st0 = st;
   const mode = (await st.get('inv:mode')) || 'test'; if (mode !== 'live' || !(await st.get('gas'))) return;
   const list = await st.list({ prefix: 'inv:' }), today = ilNowLocal().date, pend = [];
   for (const [k, inv] of list) {
