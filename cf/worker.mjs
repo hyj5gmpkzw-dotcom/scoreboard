@@ -377,7 +377,14 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (res?.reply) { for (let i = 0; i < res.reply.length; i += 3800) await waSend(env, OWNER, res.reply.slice(i, i + 3800)); return; }
   if (/לוח|מצב|סטטוס|תוצאות|מי מוביל/.test(q)) { a = boardText(docs, date, time); await store.put('owner:lastBoard', Date.now()); }
   else if (/מנותק/.test(q)) { const b = boardText(docs, date, time).split('\n').filter(l => l.includes('מנותק')); a = b.length ? '🔴 מנותקים עכשיו:\n' + b.join('\n') : 'אף אחד לא מנותק כרגע 👍'; }
-  else a = 'היי חיים 👋 אפשר לבקש ממני:\n• "לוח" – מצב הצוות עכשיו\n• "מנותקים" – מי מנותק\n• "יומן מחר" / "יומן יום ראשון" / "יומן 14/12" – פגישות ביום\n• "תשלח למתאמים לוודא הגעה ליום ראשון"\n• "סיכום יומי" / "תשלח סיכום יומי לכל המתאמים"\n• "סיכום שבועי" / "תשלח סיכום שבועי לכל המתאמים"\n\nכל שליחה למתאמים – רק אחרי שתאשר *כן*.';
+  else {
+    if (env.ANTHROPIC_API_KEY && /\?|כמה|מי |מה |איך|מתי|למה|איזה/.test(text)) { const { dataSnapshot } = await import('./johnny.mjs'); const x = await answer(env, text, dataSnapshot(docs, date)); if (x) return waSend(env, OWNER, x); }
+    a = ['📋 *מה אני יודע לעשות*', '',
+      '*📊 נתונים*', '▫️ *לוח* – מצב הצוות עכשיו', '▫️ *מנותקים* – מי לא עובד כרגע', '▫️ *כמה לידים היום* – לידים לכל מתאם', '▫️ *יומן מחר* / *יומן 15.12* – הפגישות של יום', '▫️ *השוואה* – ג׳וני 2 מול ג׳וני הישן', '',
+      '*📤 שליחה למתאמים*  _(יוצא רק אחרי שתאשר "כן")_', '▫️ *תשלח למתאמים לוודא הגעה למחר*', '▫️ *תשלח סיכום יומי*', '▫️ *תשלח סיכום שבועי*', '',
+      '*⚙️ הגדרות*', '▫️ *חוקים* / *חוק חדש: …*', '▫️ *הפעל זימונים* / *עצור זימונים*', '',
+      '💬 אפשר גם לשאול חופשי, למשל:', '_"מי הכי טוב החודש בהגעות?"_'].join('\n');
+  }
   await waSend(env, OWNER, a);
 }
 
