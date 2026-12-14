@@ -27,10 +27,11 @@ const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) 
 async function waSend(env, to, message, quotedMessageId) {
   if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
   const chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };
+  if (OUTCAP.has(chatId) && typeof message === 'string' && J2.FAIL.test(message)) { OUTCAP.get(chatId).held.push(message); return { ok: true, id: 'held' }; }
   const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
   const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendMessage/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(quotedMessageId ? { chatId, message, quotedMessageId } : { chatId, message }) });
   const j = await r.json().catch(() => ({}));
-  if (r.ok && j.idMessage && typeof message === 'string' && chatId.endsWith('@c.us')) { try { await J2.logMsg(chatId, 'j', message); if (OUTCAP.has(chatId)) OUTCAP.get(chatId).push(message); } catch (e) {} }
+  if (r.ok && j.idMessage && typeof message === 'string' && chatId.endsWith('@c.us')) { try { await J2.logMsg(chatId, 'j', message); if (OUTCAP.has(chatId)) OUTCAP.get(chatId).out.push(message); } catch (e) {} }
   return r.ok && j.idMessage ? { ok: true, id: j.idMessage } : { ok: false, error: j.message || ('HTTP ' + r.status) };
 }
 const greenBase = env => `${(env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '')}/waInstance${env.GREEN_ID}`;
@@ -401,11 +402,26 @@ export class Store extends DurableObject {
     const q = md.quotedMessage ? String(md.quotedMessage.textMessage || md.quotedMessage.extendedTextMessage?.text || md.quotedMessage.caption || md.quotedMessage.text || '') : '';
     const rep2 = b?.typeWebhook === 'incomingMessageReceived' && chat.endsWith('@c.us') && chat !== OWNER && txt ? Object.entries(docs0).filter(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat).map(([k, r]) => ({ ...r, id: k.slice(5) }))[0] : null;
     if (b?.typeWebhook === 'incomingMessageReceived' && chat.endsWith('@c.us') && txt) { try { await J2.logMsg(chat, 'u', txt, q); } catch (e) {} }
-    if (rep2) OUTCAP.set(chat, []);
+    if (rep2) OUTCAP.set(chat, { out: [], held: [] });
     try { return await waIncoming(this.env, docs0, b, s, (c, a, w) => this.approve(c, a, w)); }
     catch (e) { await s.put('wa:lastErr', { at: new Date().toISOString(), err: String(e && e.stack || e).slice(0, 800) }); throw e; }
     finally {
-      if (rep2) { const out = OUTCAP.get(chat) || []; OUTCAP.delete(chat); try { await J2.shadow(this.env, docs0, rep2, chat, txt, q, ilNow(), out); } catch (e) { await s.put('j2:lastErr', String(e && e.stack || e).slice(0, 400)); } }
+      if (rep2) {
+        const cap = OUTCAP.get(chat) || { out: [], held: [] }; OUTCAP.delete(chat);
+        let e = null; try { e = await J2.shadow(this.env, docs0, rep2, chat, txt, q, ilNow(), [...cap.out, ...cap.held]); } catch (er) { await s.put('j2:lastErr', String(er && er.stack || er).slice(0, 400)); }
+        // hybrid: old Johnny failed (held "לא הבנתי") or stayed silent -> Johnny 2 answers
+        let used = false;
+        if (cap.held.length || !cap.out.length) {
+          try {
+            const t = await J2.takeOver(e, docs0, rep2, ilNow().date);
+            if (t && (cap.held.length || !['none'].includes(e.action))) {
+              if (t.conv) await s.put('assist:conv:' + chat, { ...t.conv, at: Date.now() });
+              await waSend(this.env, chat, t.reply); await J2.markUsed(e); used = true;
+            }
+          } catch (er) { await s.put('j2:lastErr', String(er && er.stack || er).slice(0, 400)); }
+        }
+        if (!used) for (const m of cap.held) await waSend(this.env, chat, m);
+      }
     }
   }
   async setKV(p) { if (!/^(gas|2sign|inv:mode|(urgent|dispute|statsAsk):\d+@c\.us)$/.test(p.key || '')) return { ok: false }; await this.ctx.storage.put(p.key, p.value); return { ok: true }; }

@@ -111,9 +111,29 @@ export async function shadow(env, docs, rep, chat, text, quoted, now, oldReplies
   const d = await decide(env, docs, rep, chat, text, quoted, now);
   if (!d) return;
   const e = { at: Date.now(), name: rep.name, chat, text: short(text, 300), quoted: quoted ? short(quoted, 120) : '', old: oldReplies.map(x => short(x, 250)), action: d.action, args: d.args, reply: short(d.reply, 400), conf: d.confidence, why: short(d.why, 160), err: d.error, model: d.model, tok: d.usage ? (d.usage.input_tokens || 0) + (d.usage.cache_read_input_tokens || 0) + (d.usage.output_tokens || 0) : 0 };
-  const log = (await ST.get('j2:shadow')) || []; log.push(e); await ST.put('j2:shadow', log.slice(-60));
+  const log = (await ST.get('j2:shadow')) || []; log.push(e); await ST.put('j2:shadow', log.slice(-60)); e._log = log;
   // "you didn't understand" -> error log for the weekly review
   if (/לא הבנת|לא נכון|טעית|לא זה|מה אתה רוצה|לא ביקשתי/.test(text)) { const er = (await ST.get('j2:errors')) || []; er.push(e); await ST.put('j2:errors', er.slice(-100)); }
+  return e;
+}
+export async function markUsed(e) { const log = (await ST.get('j2:shadow')) || []; const x = log.find(y => y.at === e.at && y.chat === e.chat); if (x) { x.used = 1; await ST.put('j2:shadow', log); } }
+
+// Hybrid: old Johnny failed ("לא הבנתי" / silence) -> Johnny 2 answers; Bambi actions go into the old checked flow (notes -> 1/2 confirm).
+export const FAIL = /לא הבנתי|לא מצאתי ביומן|תוכל(י)? לכתוב את שם הלקוח|^\s*😊\s*$|(שלח|שלחי) לי שם לקוח/;
+export async function takeOver(e, docs, rep, today) {
+  if (!e || e.err || !e.reply || (e.conf ?? 1) < 0.6) return null;
+  const a = e.args || {}, nextWork = () => { let t = addD(today, 1); while (dow(t) > 4) t = addD(t, 1); return t; };
+  const find = id => { for (let d = addD(today, -3); d <= addD(today, 21); d = addD(d, 1)) { const m = (docs['days/' + d]?.cal || []).find(x => x.taskId === String(id)); if (m) return { ...m, date: d }; } return null; };
+  if (e.action === 'move_meeting' || e.action === 'cancel_meeting') {
+    const m = find(a.taskId); if (!m || m.canc || m.rep !== rep.id) return null; // only his own meetings
+    if (e.action === 'cancel_meeting') return { reply: `${e.reply}\nמה לרשום בהערות? (אם אין – "בלי")`, conv: { meeting: m, action: 'cancel', step: 'notes', taskDate: nextWork(), taskTime: '10:00' } };
+    const nd = /^\d{4}-\d{2}-\d{2}$/.test(a.new_date || '') ? a.new_date : '', nt = /^\d{1,2}:\d{2}$/.test(a.new_time || '') ? a.new_time.padStart(5, '0') : '';
+    if (nt && (!nd || nd === m.date)) return { reply: `${e.reply}\nמה לרשום בהערות? (אם אין – "בלי")`, conv: { meeting: m, action: 'time', step: 'notes', newDate: m.date, newTime: nt } };
+    if (nd && nt && nd >= today) return { reply: `${e.reply}\nמה לרשום בהערות? (אם אין – "בלי")`, conv: { meeting: m, action: 'day', step: 'notes', newDate: nd, newTime: nt } };
+    return { reply: e.reply, conv: { meeting: m, action: 'day', step: 'newDay' } };
+  }
+  if (['ask', 'none', 'escalate', 'client_status'].includes(e.action)) return { reply: e.reply };
+  return null;
 }
 
 export async function compareText(n = 8) {
@@ -123,6 +143,6 @@ export async function compareText(n = 8) {
   return ['🧪 *ג׳וני 2 – מצב צל* (רק אתה רואה, לא נשלח לאף אחד)', ...log.map(e => [
     '────────', `🕐 ${hhmm(e.at)} · *${e.name.split(' ')[0]}*: "${e.text}"${e.quoted ? `\n↩️ ענה/תה ל: "${e.quoted}"` : ''}`,
     `🤖 ג׳וני היום: ${e.old.length ? e.old.map(x => `"${x}"`).join(' / ') : '(לא ענה)'}`,
-    e.err ? `⚠️ ג׳וני 2: שגיאה ${e.err}` : `🧠 ג׳וני 2: ${e.reply ? `"${e.reply}"` : '(בלי תשובה)'}\n   ⚙️ ${e.action}${e.args && Object.keys(e.args).length ? ' ' + short(JSON.stringify(e.args), 120) : ''}`].join('\n')),
+    e.err ? `⚠️ ג׳וני 2: שגיאה ${e.err}` : `🧠 ג׳וני 2${e.used ? ' (נשלח ✅)' : ''}: ${e.reply ? `"${e.reply}"` : '(בלי תשובה)'}\n   ⚙️ ${e.action}${e.args && Object.keys(e.args).length ? ' ' + short(JSON.stringify(e.args), 120) : ''}`].join('\n')),
     '', 'עוד: "השוואה 20" · חוקים: "חוק חדש: …" / "חוקים"'].join('\n');
 }
