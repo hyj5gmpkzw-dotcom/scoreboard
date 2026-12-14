@@ -456,3 +456,12 @@ export function anomalies(docs, today) {
   if (past.length >= 5 && tot(today) >= 4) { const avg = past.reduce((a, b) => a + b, 0) / past.length, now = canc(today) / tot(today); if (now >= Math.max(0.35, avg * 1.6)) L.push(`• ביטולים היום: ${canc(today)} מתוך ${tot(today)} פגישות (${Math.round(now * 100)}%). בדרך כלל ${Math.round(avg * 100)}%`); }
   return L.length ? `⚠️ *חריגות עד 13:00*\n${L.join('\n')}` : null;
 }
+
+// Leads each coordinator received today (Bambi "לידים" per rep), vs the same weekday last week.
+export function leadsByRep(docs, d) {
+  const v = x => +(x && typeof x === 'object' ? x.v : x) || 0, p = addD(d, -7);
+  const rows = activeReps(docs).filter(r => !isAgent(r)).map(r => ({ n: first(r.name), t: v(docs['days/' + d]?.entries?.[r.id]?.leads), w: v(docs['days/' + p]?.entries?.[r.id]?.leads) })).filter(x => x.t || x.w).sort((a, b) => b.t - a.t);
+  const T = rows.reduce((a, x) => a + x.t, 0), W = rows.reduce((a, x) => a + x.w, 0), wd = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][dow(p)];
+  if (!rows.length) return `🆕 *לידים שקיבל כל מתאם – ${+d.slice(8)}.${+d.slice(5, 7)}*\nעוד אין נתון על לידים להיום.`;
+  return [`🆕 *לידים שקיבל כל מתאם – ${+d.slice(8)}.${+d.slice(5, 7)}*`, `סה"כ: *${T}* (יום ${wd} שעבר: ${W})`, '', ...rows.map(x => `• ${x.n}: ${x.t}${x.w ? ` (${x.w})` : ''}`)].join('\n');
+}

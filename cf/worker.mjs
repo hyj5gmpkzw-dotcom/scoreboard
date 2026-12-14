@@ -84,6 +84,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
     const ok = /(?:מפתח|key)\s*(?:תמלול|openai)?\s*[:\-]\s*(sk-[\w\-]{20,})/i.exec(text);
     if (ok && /תמלול|openai/i.test(text)) { await store.put('openai', { key: ok[1], at: Date.now() }); return waSend(env, OWNER, '🔐 שמרתי את מפתח התמלול (רק בזיכרון המאובטח שלי).\nמעכשיו אפשר לשלוח לי הודעות קוליות 🎙️\nכדאי למחוק עכשיו את ההודעה עם המפתח מהצ\'אט 🙏'); }
     const rc = await J2.ruleCmd(text); if (rc) return waSend(env, OWNER, rc);
+    if (/כמה לידים|לידים (היום|לכל מתאם|לפי מתאם|שקיבל)|דוח לידים/.test(text) && !/חדשים|כתר/.test(text)) { const { leadsByRep } = await import('./johnny.mjs'); return waSend(env, OWNER, leadsByRep(docs, ilNow().date)); }
     const cm = /^\s*(?:השוואה|צל|ג['׳]?וני 2)\s*(\d+)?\s*$/.exec(text); if (cm) { const t = await J2.compareText(Math.min(30, +(cm[1] || 8))); for (let i = 0; i < t.length; i += 3800) await waSend(env, OWNER, t.slice(i, i + 3800)); return; }
   }
   if (!chat.endsWith('@g.us') && chat !== OWNER) { // a client answering his meeting invite
