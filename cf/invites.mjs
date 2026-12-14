@@ -131,6 +131,8 @@ export async function inviteTicks({ docs, st, send }) { st0 = st;
 // A WhatsApp from a client who got an invite. Returns true when handled.
 const CONFIRM = /^(\s*[\p{Extended_Pictographic}❤️‍]+\s*)+$|אגיע|נגיע|מגיע|מגיעה|טוב|בסדר|מאשר|מאשרת|סגור|אוקי|אוקיי|ok|תודה|נתראה|מעולה|👍|❤/iu;
 const CANCEL = /לבטל|ביטול|מבטל|מבטלת|אבטל|נבטל|לא אגיע|לא נגיע|לא מגיע|לא יכול|לא יכולה|לא אוכל|לא תיאמו|לא קבעתי|לא ביקשתי|להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|לא מתאים|לא רלוונטי|לא מעוניין|לא מעוניינת/;
+const MOVE = /להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|מאוחר|מוקדם|במקום|אפשר ב|לקבוע ל|שבוע הבא|ביום (ראשון|שני|שלישי|רביעי|חמישי)|\d{1,2}[:.]\d{2}|בשעה/;
+const HEDGE = /יש מצב|אולי|ייתכן|יתכן|לא בטוח|אדע|אעדכן/;
 export async function clientReply({ env, docs, st, send, chat, text, md, waGroup }) { st0 = st;
   const ph = mobile(String(chat).replace(/@c\.us$/, '')); if (!ph) return false;
   const tid = await st.get('inv:chat:' + ph); if (!tid) return false;
@@ -149,6 +151,21 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     await toParties(docs, inv, send, `🏠 ${who} (${when}) שלח/ה כתובת: "${inv.addr}"\nבתיק רשום: ${inv.loc || '—'}\n${inv.loc ? 'תבדקו שזה תואם 🙏' : 'אין כתובת בתיק – כדאי לעדכן 🙏'}`);
     if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}, בבית הלקוח) אישר/ה הגעה ושלח/ה כתובת – אין צורך לוודא שוב 😇`);
     await send(ph, 'תודה! 🙏 רשמתי את הכתובת. נתראה 😇'); return true;
+  }
+  if (CANCEL.test(t) && !MOVE.test(t) && !HEDGE.test(t)) { // only cancels (no other day/time asked) -> Bambi: meeting X, re-book call tomorrow 10:30, status "לתאם מחדש" (Haim 15.12)
+    const cal = (docs['days/' + inv.date]?.cal || []).find(m => m.taskId === inv.taskId);
+    if (cal && !cal.canc) {
+      inv.change = t.slice(0, 300); inv.done = true; await st.put('inv:' + tid, inv);
+      await send(ph, 'קיבלתי 🙏 ביטלתי את הפגישה, ומהחברה יחזרו אליך לתאם מועד אחר 😇');
+      let td = addD(ilNowLocal().date, 1); while (dow(td) > 4) td = addD(td, 1);
+      const q = t.slice(0, 200).replace(/\s+/g, ' '), jobs = (await st.get('bambi:jobs')) || [];
+      jobs.push({ id: Date.now().toString(36) + 'cx', status: 'pending', at: new Date().toISOString(), rep: inv.repId, repName: rep.name || '', chat: rep.phone ? '972' + mobile(rep.phone).slice(1) + '@c.us' : '', action: 'cancel',
+        meeting: { ...cal, date: inv.date }, taskDate: td, taskTime: '10:30', notes: `הלקוח ביטל בווטסאפ: "${q}"`, taskNote: `ביטל פגישה – "${q}" – לתאם אותו מחדש`, by: 'ג׳וני (הלקוח ביטל בווטסאפ)' });
+      await st.put('bambi:jobs', jobs.slice(-200));
+      const msg = `❌ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) ביטל/ה בווטסאפ: "${q}"\nמסמן בבמבי בוטל ופותח ל${repFirst(rep)} שיחה לתיאום מחדש ב${fmtDay(td)} 10:30 📞`;
+      await toParties(docs, inv, send, msg); if (waGroup) await send(waGroup, msg);
+      return true;
+    }
   }
   if (CANCEL.test(t)) {
     inv.change = t.slice(0, 300); await st.put('inv:' + tid, inv);

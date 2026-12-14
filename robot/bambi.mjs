@@ -1020,7 +1020,7 @@ async function runQueue(page, ctx) {
       continue;
     }
     if (!owner) res = { ok: false, error: 'unknown Bambi user for ' + j.repName };
-    else res = await runJob(page, ctx, { id: 'q-' + j.id, action: j.action, owner, client: m.client, date: m.date, time: m.time, newDate: j.newDate, newTime: j.newTime, taskDate: j.taskDate, taskTime: j.taskTime || '10:00', notes: j.notes, by: 'ג׳וני לבקשת ' + clean(j.repName).split(' ')[0] });
+    else res = await runJob(page, ctx, { id: 'q-' + j.id, action: j.action, owner, client: m.client, date: m.date, time: m.time, newDate: j.newDate, newTime: j.newTime, taskDate: j.taskDate, taskTime: j.taskTime || '10:00', notes: j.notes, taskNote: j.taskNote || '', by: j.by || ('ג׳וני לבקשת ' + clean(j.repName).split(' ')[0]) });
     if (res.ok && j.action === 'day' && !(res.verifyNew || []).some(x => x.time === j.newTime && x.status !== 'canceled')) { res.ok = false; res.error = 'new meeting not found after save'; }
     if (res.ok && !(res.verifyOld || []).length) { /* nothing to compare */ }
     await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ id: j.id, ok: !!res.ok, error: res.error || '' }) }).catch(e => log('job report failed', e.message));
@@ -1257,7 +1257,7 @@ async function runJob(page, ctx, file) {
       await n.selectOption('select[name=CRM_TaskOwnerUserID]', res.before.CRM_TaskOwnerUserID).catch(() => {});
       await n.fill('input[name=CRM_Subject]', isDay ? (res.before.CRM_Subject || 'פגישה') : 'לתאם מחדש');
       if (isDay && res.before.CRM_Location) await n.fill('[name=CRM_Location]', res.before.CRM_Location).catch(() => {});
-      await addNote(n, (isDay ? `פגישה שהועברה מ-${mt.date.split('-').reverse().join('.')} ${mt.time}` : 'לתאם מחדש') + ` (${stamp})${job.notes ? ' – ' + job.notes : ''}`);
+      await addNote(n, job.taskNote && !isDay ? `${job.taskNote} (${stamp})` : (isDay ? `פגישה שהועברה מ-${mt.date.split('-').reverse().join('.')} ${mt.time}` : 'לתאם מחדש') + ` (${stamp})${job.notes ? ' – ' + job.notes : ''}`);
       res.created = await formVals(n);
       if (job.dry) await n.screenshot({ path: shot('2-new.png'), fullPage: true }); else { await pressOK(n, shot('2-new')); res.steps.push('created new'); }
     }
