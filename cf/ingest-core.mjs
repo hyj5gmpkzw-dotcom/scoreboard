@@ -127,7 +127,7 @@ export function applyIngest(db, b) {
   day.robotUnmatched = [...unmatched];
   day.date = b.date; day.updatedAt = Date.now(); day.updatedTime = b.time; day.robotAt = b.time;
   db.docs[key] = day;
-  if (b.leadsList && b.leadsList.date && Array.isArray(b.leadsList.rows)) db.docs['leadslist/' + b.leadsList.date] = { at: asOf, rows: b.leadsList.rows.slice(0, 400) };
+  if (b.leadsList && b.leadsList.date && Array.isArray(b.leadsList.rows)) { db.docs['leadslist/' + b.leadsList.date] = { at: asOf, rows: b.leadsList.rows.slice(0, 400) }; extra.push('leadslist/' + b.leadsList.date); }
   if (b.newLeads && typeof b.newLeads === 'object') { db.docs['newleads/prev'] = db.docs['newleads/latest'] || null; db.docs['newleads/latest'] = { at: asOf, total: +b.newLeads.total || 0, listed: +b.newLeads.listed || 0, bySource: (b.newLeads.bySource || []).slice(0, 40), byUser: (b.newLeads.byUser || []).slice(0, 40), off: (b.newLeads.off || []).slice(0, 100), cids: (b.newLeads.cids || []).slice(0, 500), fixed: (b.newLeads.fixed || []).slice(0, 100) }; extra.push('newleads/latest', 'newleads/prev'); }
   for (const c of Array.isArray(b.campaigns) ? b.campaigns : []) { // Bambi "יחסי המרה" report, per month
     if (!/^\d{4}-\d{2}$/.test(c.month || '') || !Array.isArray(c.rows)) continue;
