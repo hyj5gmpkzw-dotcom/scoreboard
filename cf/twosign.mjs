@@ -5,9 +5,14 @@ const API = 'https://api.2sign.co.il/api';
 async function token(st) {
   const c = await st.get('2sign'); if (!c?.clientId || !c?.secret) throw new Error('חתימה ירוקה לא מחוברת');
   const t = await st.get('2sign:tok'); if (t && Date.now() - t.at < 40 * 60e3) return t.v;
-  const r = await fetch(`${API}/Account/LoginApi`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret }) });
-  const txt = await r.text(); let v = null; try { v = JSON.parse(txt).access_token; } catch {}
-  if (!v) throw new Error('login failed ' + r.status + ' ' + txt.slice(0, 120));
+  const tries = [{ GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret, RememberMe: false }, { GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret }, { clientSecret: c.secret, RememberMe: false }];
+  let v = null; const errs = [];
+  for (const b of tries) {
+    const r = await fetch(`${API}/Account/LoginApi`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(b) });
+    const txt = await r.text(); try { const j = JSON.parse(txt); v = j.access_token || j.ResponseObject?.access_token || (typeof j === 'string' && j.length > 40 ? j : null); } catch { if (/^[\w-]+\.[\w-]+\.[\w-]+$/.test(txt.trim().replace(/"/g, ''))) v = txt.trim().replace(/"/g, ''); }
+    if (v) break; errs.push(r.status + ' ' + txt.slice(0, 90));
+  }
+  if (!v) throw new Error('login failed: ' + errs.join(' | '));
   await st.put('2sign:tok', { v, at: Date.now() }); return v;
 }
 async function call(st, method, path, body) {
