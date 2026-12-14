@@ -1,0 +1,138 @@
+// Client invitations: after every new office meeting a coordinator sets in Bambi, Johnny WhatsApps the client,
+// tells the coordinator, reminds the client at 19:00 the evening before, and handles the client's answers
+// (confirm -> company group "אישר הגעה", cancel / move -> coordinator + group, nothing -> coordinator is told).
+// Mode (store 'inv:mode'): 'test' (default: everything goes to Haim only), 'live', 'off'.
+
+const DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
+const dow = d => new Date(d + 'T12:00:00Z').getUTCDay();
+const addD = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+const fmtDay = d => `${DAYS[dow(d)]} ${d.slice(8, 10)}.${d.slice(5, 7)}`;
+const firstName = s => { const w = String(s || '').replace(/&#0?39;/g, "'").trim().split(/\s+/)[0] || ''; return /^(טלפון|לקוח|ליד)$/.test(w) || /\d/.test(w) ? '' : w; };
+const fmtPhone = p => { const d = String(p || '').replace(/\D/g, '').replace(/^972/, '0'); return d.length === 10 ? `${d.slice(0, 3)}-${d.slice(3, 6)}-${d.slice(6)}` : d; };
+const mobile = p => { const d = String(p || '').replace(/\D/g, '').replace(/^972/, '0'); return /^05\d{8}$/.test(d) ? d : ''; };
+const hm = t => { const [h, m] = String(t || '0:0').split(':').map(Number); return h * 60 + m; };
+const repFirst = r => String(r?.name || '').split(' ')[0];
+const isFem = r => /^(ימית|מאי|מיכל)$/.test(repFirst(r)) || !!r?.female;
+
+const OFFICE = `במשרדינו שנמצאים ב:
+מגדל H חג'ג' - My Tower
+קומה 9
+ח.מ דרך ארץ
+
+יש לנו הסדר עם פנגו בחניון הצמוד לבניין, תביאו איתכם את הפתק.
+
+לינק לוויז:
+נסיעה עם Waze אל חניון בר כוכבא 2, בר כוכבא 2, בני ברק: https://waze.com/ul/hsv8y8`;
+
+export function inviteText(m, rep, today) {
+  const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
+  const L = [hi, '', 'נקבעה לך פגישה', `ביום ${fmtDay(m.date)} בשעה ${m.time}`, '', OFFICE, '', `הטלפון האישי של מתאם הפגישה שלך הוא: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`];
+  if (m.date !== today) L.push('☺️ אני אתזכר אותך ערב לפני הפגישה');
+  return L.join('\n');
+}
+export function reminderText(m, rep) {
+  return [m.first ? `היי ${m.first} 😇` : 'היי 😇', '', `תזכורת: מחר, יום ${fmtDay(m.date)}, בשעה ${m.time} נפגשים`, '', OFFICE, '', `הטלפון של מתאם הפגישה שלך: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`, '', 'נשמח שתאשר/י הגעה 👍'].join('\n');
+}
+
+// Office meeting? (home: address in the meeting's location / "בבית", zoom: "זום")
+const notOffice = m => !!String(m.loc || '').trim() || /בבית|בית הלקוח|זום|zoom/i.test(`${m.desc || ''} ${m.type || ''}`);
+
+// Called after every robot ingest and from the cron. Sends invites for meetings that appeared since the last scan.
+export async function scanNewMeetings({ docs, st, send, owner }) {
+  const mode = (await st.get('inv:mode')) || 'test'; if (mode === 'off') return;
+  const now = ilNowLocal(), today = now.date, seen = (await st.get('inv:seen')) || {}, boot = !(await st.get('inv:boot'));
+  const reps = Object.fromEntries(Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => [k.slice(5), { ...r, id: k.slice(5) }]));
+  const cfg = docs['config/main'] || {}, mgrs = [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone].map(mobile).filter(Boolean);
+  let changed = false;
+  for (let d = today; d <= addD(today, 30); d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
+    if (!m.taskId || seen[m.taskId]) continue;
+    seen[m.taskId] = today; changed = true;
+    if (boot || m.canc || m.arr === 1) continue; // first run: only remember what is already there
+    if (d === today && hm(m.time) <= hm(now.time) + 60) continue; // too late to invite
+    const rep = reps[m.rep], ph = mobile(m.phone);
+    if (!rep || !ph || notOffice(m) || mgrs.includes(ph)) continue;
+    const inv = { taskId: m.taskId, phone: ph, client: m.client, first: firstName(m.client), date: d, time: m.time, repId: rep.id, sentAt: Date.now(), mode };
+    const text = inviteText(inv, rep, today);
+    if (mode === 'live') {
+      const r = await send(ph, text); if (!r?.ok) continue;
+      await st.put('inv:' + m.taskId, inv); await st.put('inv:chat:' + ph, m.taskId);
+      if (rep.phone) await send(rep.phone, `✅ שלחתי ל${m.client} זימון בוואטסאפ לפגישה ב${fmtDay(d)} בשעה ${m.time}.`);
+    } else {
+      await st.put('inv:' + m.taskId, inv);
+      await send(owner, `🧪 *זימון לדוגמה* (טסט – לא נשלח ללקוח)\nלקוח: ${m.client} ${fmtPhone(ph)} · מתאם: ${repFirst(rep)}\n────────\n${text}\n────────\nלהפעלה אמיתית כתוב: *הפעל זימונים*`);
+    }
+  }
+  if (changed) { for (const [k, v] of Object.entries(seen)) if (v < addD(today, -45)) delete seen[k]; await st.put('inv:seen', seen); }
+  if (boot) await st.put('inv:boot', Date.now());
+}
+
+// Every cron tick: 19:00 reminder for tomorrow + "client didn't answer" to the coordinator; same-day: 2h before.
+export async function inviteTicks({ docs, st, send }) {
+  const mode = (await st.get('inv:mode')) || 'test'; if (mode !== 'live') return;
+  const { date: today, time } = ilNowLocal(), tomorrow = addD(today, 1);
+  const reps = Object.fromEntries(Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => [k.slice(5), r]));
+  const list = await st.list({ prefix: 'inv:' });
+  for (const [k, inv] of list) {
+    if (!/^inv:\d+$/.test(k) || !inv || inv.mode !== 'live' || inv.done) continue;
+    const cal = (docs['days/' + inv.date]?.cal || []).find(m => m.taskId === inv.taskId);
+    if (inv.date < today || cal?.canc) { inv.done = true; await st.put(k, inv); continue; }
+    const rep = reps[inv.repId] || {};
+    if (inv.date === tomorrow && time >= '19:00' && !inv.reminded) {
+      inv.reminded = Date.now(); await send(inv.phone, reminderText(inv, rep));
+      if (!inv.conf && rep.phone) await send(rep.phone, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
+      await st.put(k, inv);
+    }
+    if (inv.date === today && !inv.conf && !inv.sameDayAlert && hm(inv.time) - hm(time) <= 120 && hm(inv.time) > hm(time) && rep.phone && !inv.reminded) {
+      inv.sameDayAlert = Date.now(); await send(rep.phone, `⏳ ${inv.client} (היום ${inv.time}) לא אישר/ה הגעה לזימון. כדאי לוודא 🙏`); await st.put(k, inv);
+    }
+  }
+}
+
+// A WhatsApp from a client who got an invite. Returns true when handled.
+const CONFIRM = /^(\s*[\p{Extended_Pictographic}❤️‍]+\s*)+$|אגיע|נגיע|מגיע|מגיעה|טוב|בסדר|מאשר|מאשרת|סגור|אוקי|אוקיי|ok|תודה|נתראה|מעולה|👍|❤/iu;
+const CANCEL = /לבטל|ביטול|לא אגיע|לא נגיע|לא מגיע|לא יכול|לא יכולה|לא אוכל|לא תיאמו|לא קבעתי|לא ביקשתי|להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|לא מתאים|לא רלוונטי|לא מעוניין|לא מעוניינת/;
+export async function clientReply({ docs, st, send, chat, text, md, waGroup }) {
+  const ph = mobile(String(chat).replace(/@c\.us$/, '')); if (!ph) return false;
+  const tid = await st.get('inv:chat:' + ph); if (!tid) return false;
+  const inv = await st.get('inv:' + tid); if (!inv || inv.mode !== 'live' || inv.date < ilNowLocal().date) return false;
+  const rep = docs['reps/' + inv.repId] || {}, who = `${inv.client}`, when = `ליום ${fmtDay(inv.date)} בשעה ${inv.time}`;
+  const t = String(text || '').trim(), email = (t.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [])[0];
+  if (email) {
+    inv.email = email; await st.put('inv:' + tid, inv);
+    const q = (await st.get('inv:emailq')) || []; q.push({ taskId: tid, email, at: Date.now() }); await st.put('inv:emailq', q.slice(-100));
+    await send(ph, 'תודה! 🙏 אוציא לך זימון מסודר למייל.'); return true;
+  }
+  const isReaction = md?.typeMessage === 'reactionMessage';
+  if (CANCEL.test(t)) {
+    inv.change = t.slice(0, 300); await st.put('inv:' + tid, inv);
+    await send(ph, 'קיבלתי 🙏 אני מעדכן את המתאם, ומהחברה יחזרו אליך לתיאום מחדש 😇');
+    const msg = `🔄 *חמ דרך ארץ עדכונים:* התיאום של ${repFirst(rep)} בשם ${who} ${when} ביקש: "${t.slice(0, 300)}"`;
+    if (rep.phone) await send(rep.phone, msg); if (waGroup) await send(waGroup, msg);
+    return true;
+  }
+  if (isReaction || CONFIRM.test(t)) {
+    const first = !inv.conf; inv.conf = Date.now(); await st.put('inv:' + tid, inv);
+    if (first) {
+      await markConfirmed(st, inv);
+      if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) אישר/ה הגעה בוואטסאפ – אין צורך לוודא שוב 😇`);
+      if (!inv.email && !inv.askedEmail) { inv.askedEmail = Date.now(); await st.put('inv:' + tid, inv); await send(ph, 'מעולה, נתראה! 😇\nאני רואה שלא הוצאתי לך זימון במייל 🤓\nאשמח אם תשלח/י לי לפה את המייל שלך ואוציא לנו זימון מסודר'); }
+      else if (!isReaction) await send(ph, 'מעולה, נתראה! 😇');
+    }
+    return true;
+  }
+  // anything else -> the coordinator
+  if (rep.phone) await send(rep.phone, `📩 ${who} (${when}) כתב/ה לג׳וני: "${t.slice(0, 400)}"\n${isFem(rep) ? 'תחזרי' : 'תחזור'} אליו/ה בבקשה 🙏`);
+  await send(ph, 'תודה! 🙏 העברתי למתאם הפגישה שלך והוא יחזור אליך.');
+  return true;
+}
+
+async function markConfirmed(st, inv) {
+  const k = 'doc:days/' + inv.date, day = await st.get(k); if (!day?.cal) return;
+  const m = day.cal.find(x => x.taskId === inv.taskId); if (!m) return;
+  m.conf = 1; await st.put(k, day);
+}
+
+function ilNowLocal() {
+  const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()).map(x => [x.type, x.value]));
+  return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour === '24' ? '00' : p.hour}:${p.minute}` };
+}

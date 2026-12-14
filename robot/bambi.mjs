@@ -402,6 +402,7 @@ async function readCalRange(page) {
       const after = blk.slice(Math.max(0, blk.indexOf('[SubProductID]')));
       const p = ilParts(startSec), c = ins ? ilParts(ins) : null;
       items.push({ date: p.date, time: p.time, coord: clean(owner), client: clean(g(blk, /\[ClientName\] => ([^\[\n]+?)\s*\[/) || ''), phone: (after.match(/0\d{8,9}/) || [''])[0],
+        loc: clean(g(blk, /\[Location\] => ([^\[\n]*)/) || ''), desc: clean(g(blk, /\[(?:Message|Description|Subject|Remark)\] => ([^\[\n]*)/) || '').slice(0, 120),
         users: [...new Set([...blk.matchAll(/\[UserName\] => ([^\[\n]+?)\s*(?:\[|\))/g)].map(x => clean(x[1])).filter(Boolean))], // owner + attached users (agents)
         status: g(blk, /\[Status\] => (\w+)/) || '', created: c ? c.date : '', createdBy: g(blk, /\[CreateUserID\] => (\d+)/) || '', taskId: (/^\s*(\d+)/.exec(blk) || [])[1] || '', clientId: g(blk, /\[ClientID\] => (\d+)/) || '' });
     }
