@@ -31,18 +31,31 @@ const OFFICE = `במשרדינו שנמצאים ב:
 
 const kindOf = m => /זום|zoom/i.test(`${m.desc || ''} ${m.type || ''} ${m.loc || ''}`) ? 'zoom' : (String(m.loc || '').trim() || /בבית/.test(m.desc || '')) ? 'home' : 'office';
 const ZOOM_NOLINK = 'את הקישור לזום נשלח לך לפני הפגישה 💻';
+const fullDay = d => `${DAYS[dow(d)]} | ${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
+const coordLine = rep => `📞 \n${isFem(rep) ? 'מתאמת' : 'מתאם'} הפגישה | ${repFirst(rep)}: ${fmtPhone(rep?.phone)}`;
+const PLACE = {
+  office: ['📍 מיקום:', "מגדל H חג׳ג׳ – My Tower, קומה 9", 'משרדי ח.מ דרך ארץ', '', '🅿️ ', 'יש לנו הסדר עם פנגו בחניון הצמוד לבניין. ', 'נא לשמור ולהביא את פתק החניה.', '', '🚗 ', 'ניווט ב-Waze לחניון בר כוכבא 2, בני ברק', 'https://waze.com/ul/hsv8y8'],
+};
+// Haim's template (14.12)
 export function inviteText(m, rep, today) {
-  const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇', tail = [`הטלפון האישי של מתאם הפגישה שלך הוא: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`, ...(m.date !== today ? ['☺️ אני אתזכר אותך ערב לפני הפגישה'] : [])];
-  if (m.kind === 'home') return [hi, '', 'נקבעה לך פגישה בביתך', `ביום ${fmtDay(m.date)} בשעה ${m.time}`, 'נציג מטעם ח.מ דרך ארץ יגיע אליך.', '', 'רק כדי לוודא שהכל מדויק – מה הכתובת המלאה שלך? (עיר, רחוב, מספר בית וקומה) 🏠', '', ...tail].join('\n');
-  if (m.kind === 'zoom') return [hi, '', 'נקבעה לך פגישת זום עם ח.מ דרך ארץ', `ביום ${fmtDay(m.date)} בשעה ${m.time}`, '', m.zoom || ZOOM_NOLINK, '', ...tail].join('\n');
-  const L = [hi, '', 'נקבעה לך פגישה', `ביום ${fmtDay(m.date)} בשעה ${m.time}`, '', OFFICE, '', `הטלפון האישי של מתאם הפגישה שלך הוא: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`];
-  if (m.date !== today) L.push('☺️ אני אתזכר אותך ערב לפני הפגישה');
+  const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
+  const head = m.kind === 'zoom' ? '*פגישת הזום שלך נקבעה לגבי הקרקע למגורים*' : m.kind === 'home' ? '*הפגישה שלך בביתך נקבעה לגבי הקרקע למגורים*' : '*הפגישה שלך נקבעה לגבי הקרקע למגורים*';
+  const L = [hi, '📅 ', head, `ליום ${fullDay(m.date)}`, `🕰️ *בשעה ${m.time}*`, ''];
+  if (m.kind === 'home') L.push('🏠 ', 'נציג מטעם ח.מ דרך ארץ יגיע אליך.', 'רק כדי לוודא שהכל מדויק – מה הכתובת המלאה שלך? (עיר, רחוב, מספר בית וקומה)');
+  else if (m.kind === 'zoom') L.push('💻 ', m.zoom || ZOOM_NOLINK);
+  else L.push(...PLACE.office);
+  L.push('', coordLine(rep));
+  if (m.date !== today) L.push('', '🔔 ', 'נשלח לך תזכורת בערב שלפני הפגישה');
   return L.join('\n');
 }
 export function reminderText(m, rep) {
-  if (m.kind === 'home') return [m.first ? `היי ${m.first} 😇` : 'היי 😇', '', `תזכורת: מחר, יום ${fmtDay(m.date)}, בשעה ${m.time} נציג מטעם ח.מ דרך ארץ מגיע אליך הביתה 🏠`, '', `הטלפון של מתאם הפגישה שלך: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`, '', 'נשמח שתאשר/י 👍'].join('\n');
-  if (m.kind === 'zoom') return [m.first ? `היי ${m.first} 😇` : 'היי 😇', '', `תזכורת: מחר, יום ${fmtDay(m.date)}, בשעה ${m.time} פגישת הזום שלנו 💻`, '', m.zoom || ZOOM_NOLINK, '', `הטלפון של מתאם הפגישה שלך: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`, '', 'נשמח שתאשר/י 👍'].join('\n');
-  return [m.first ? `היי ${m.first} 😇` : 'היי 😇', '', `תזכורת: מחר, יום ${fmtDay(m.date)}, בשעה ${m.time} נפגשים`, '', OFFICE, '', `הטלפון של מתאם הפגישה שלך: ${repFirst(rep)} ${fmtPhone(rep?.phone)}`, '', 'נשמח שתאשר/י הגעה 👍'].join('\n');
+  const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
+  const L = [hi, '🔔 ', '*תזכורת: מחר נפגשים לגבי הקרקע למגורים*', `ליום ${fullDay(m.date)}`, `🕰️ *בשעה ${m.time}*`, ''];
+  if (m.kind === 'home') L.push('🏠 ', 'נציג מטעם ח.מ דרך ארץ יגיע אליך הביתה.');
+  else if (m.kind === 'zoom') L.push('💻 ', m.zoom || ZOOM_NOLINK);
+  else L.push(...PLACE.office);
+  L.push('', coordLine(rep), '', 'נשמח שתאשר/י הגעה 👍');
+  return L.join('\n');
 }
 
 // Office meeting? (home: address in the meeting's location / "בבית", zoom: "זום")
