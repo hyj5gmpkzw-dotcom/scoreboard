@@ -5,7 +5,7 @@ const API = 'https://api.2sign.co.il/api';
 async function token(st) {
   const c = await st.get('2sign'); if (!c?.password && (!c?.clientId || !c?.secret)) throw new Error('חתימה ירוקה לא מחוברת');
   const t = await st.get('2sign:tok'); if (t && Date.now() - t.at < 40 * 60e3) return t.v;
-  const tries = [...(c.password ? [{ Email: c.email || 'Haimarko.live@gmail.com', Password: c.password, RememberMe: false }] : []), { GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret, RememberMe: false }, { GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret }, { clientSecret: c.secret, RememberMe: false }];
+  const tries = [...(c.password ? [{ Email: c.email || 'Haimarko.live@gmail.com', Password: String(c.password).replace(/^[("'“\[]+|[)"'”\]]+$/g, ''), RememberMe: false }] : []), { GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret, RememberMe: false }, { GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret }, { clientSecret: c.secret, RememberMe: false }];
   let v = null; const errs = [];
   for (const b of tries) {
     const r = await fetch(`${API}/Account/LoginApi`, { method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(b) });
