@@ -800,7 +800,7 @@ export class Store extends DurableObject {
   async calImage(date, bytes, to) { // tomorrow's meetings picture: group (once per day) or a sample to Haim
     const docs = await this.all(), c = docs['config/main'] || {}, key = 'sched:cal-image:' + date;
     const n = (docs['days/' + date]?.cal || []).filter(m => !m.canc).length, wd = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][new Date(date + 'T12:00:00Z').getUTCDay()];
-    const cap = `📅 *הפגישות של מחר – יום ${wd} ${+date.slice(8)}.${+date.slice(5, 7)}*\n${n ? `${n} פגישות ביומן. כל מתאם – לוודא הגעה לפגישות שלו הערב 🙏` : 'אין עדיין פגישות ביומן למחר – יאללה למלא! 💪'}`;
+    const cap = `📅 *הפגישות של ${date === ilNow().date ? 'היום' : 'מחר'} – יום ${wd} ${+date.slice(8)}.${+date.slice(5, 7)}*\n${n ? `${n} פגישות ביומן. כל מתאם – לוודא הגעה לפגישות שלו הערב 🙏` : 'אין עדיין פגישות ביומן למחר – יאללה למלא! 💪'}`;
     if (to === 'haim') return waSendFile(this.env, c.mgrPhone, bytes, `פגישות-מחר-${date}.png`, '🧪 דוגמה (רק אצלך):\n' + cap);
     if (await this.ctx.storage.get(key)) return { ok: true, already: true };
     if (!c.waGroup) return { ok: false, error: 'no group set' };
