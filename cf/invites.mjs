@@ -109,6 +109,10 @@ export async function inviteTicks({ docs, st, send }) {
       if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
       await st.put(k, inv);
     }
+    if (!inv.conf && !inv.nudged && !inv.noWa && cal && !cal.canc && cal.arr !== 1 && workMins(inv.sentAt, Date.now()) >= 180 && dow(today) <= 4 && time >= '08:00' && time < '19:00' && (inv.date > today || hm(inv.time) > hm(time))) {
+      inv.nudged = Date.now(); await st.put(k, inv);
+      if (rep.phone) await send(rep.phone, `${inv.client} לא הגיב/ה לזימון שלי בוואטסאפ או במייל (פגישה ${fmtDay(inv.date)} ${inv.time}).\nמציע לך להתקשר לוודא ${isFem({ name: inv.client }) ? '' : ''}שראה/תה את ההודעה ששלחו מהחברה, ושיסמן/תסמן שם שמגיע/ה או לייק 👍`);
+    }
     if (inv.date === today && !inv.conf && !inv.sameDayAlert && hm(inv.time) - hm(time) <= 120 && hm(inv.time) > hm(time)) { // 2h before – every meeting, also those that got the evening alert
       inv.sameDayAlert = Date.now(); await toParties(docs, inv, send, `⏳ ${inv.client} (היום ${inv.time}) לא אישר/ה הגעה לזימון. כדאי לוודא 🙏`); await st.put(k, inv);
     }
@@ -166,6 +170,13 @@ async function markConfirmed(st, inv) {
   m.conf = 1; await st.put(k, day);
 }
 
+// minutes of working time (Sun–Thu 08:00–19:00, Israel) between two timestamps
+function workMins(from, to) {
+  const P = ts => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(ts)).map(x => [x.type, x.value])); return { d: `${p.year}-${p.month}-${p.day}`, m: (+p.hour % 24) * 60 + +p.minute }; };
+  const a = P(from), b = P(to); let n = 0;
+  for (let d = a.d; d <= b.d; d = addD(d, 1)) { if (dow(d) > 4) continue; const s0 = Math.max(480, d === a.d ? a.m : 0), e0 = Math.min(1140, d === b.d ? b.m : 1440); if (e0 > s0) n += e0 - s0; }
+  return n;
+}
 function ilNowLocal() {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()).map(x => [x.type, x.value]));
   return { date: `${p.year}-${p.month}-${p.day}`, time: `${p.hour === '24' ? '00' : p.hour}:${p.minute}` };
