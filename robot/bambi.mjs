@@ -1002,6 +1002,22 @@ async function runJob(page, ctx, file) {
         await c.f.evaluate(([cid, uid]) => SetMenuClientSalespersor(cid, uid), [cid, job.uid]); await c.p.waitForTimeout(4000); await c.p.close();
         c = await clientPage(ctx, cid); res.out.push({ cid, before, after: c.owners.map(o => o.id + ' ' + clean(o.name)), net, dialogs: DIALOGS.splice(0) }); await c.p.close(); }
       res.ok = true; save(); return res; }
+    if (job.action === 'add-participant') { // add agents as "משתתפים נוספים" (CRM_Users[]) on meetings
+      res.out = [];
+      for (const x of job.list) {
+        const r = { ...x };
+        try {
+          let t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + x.taskId);
+          r.before = await t.evaluate(() => [...(document.querySelector('select[name="CRM_Users[]"]')?.selectedOptions || [])].map(o => o.value));
+          r.set = await t.evaluate(uid => { const s = document.querySelector('select[name="CRM_Users[]"]'); if (!s) return 'no select'; const o = [...s.options].find(o => o.value === uid); if (!o) return 'no option'; o.selected = true; s.dispatchEvent(new Event('change', { bubbles: true })); if (window.jQuery) { try { jQuery(s).trigger('change').trigger('chosen:updated'); } catch (e) {} } return 'ok'; }, String(x.uid));
+          await pressOK(t, path.join(path.dirname(STATE), 'jobs-out', job.id + '-' + x.taskId));
+          t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + x.taskId);
+          r.after = await t.evaluate(() => [...(document.querySelector('select[name="CRM_Users[]"]')?.selectedOptions || [])].map(o => o.value)); await t.close();
+          r.ok = r.after.includes(String(x.uid));
+        } catch (e) { r.ok = false; r.error = e.message; }
+        res.out.push(r); save();
+      }
+      res.ok = true; save(); return res; }
     if (job.action === 'probe-taskform') { // dump every field of a task form (read only)
       const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + job.taskId);
       res.fields = await t.evaluate(() => [...document.querySelectorAll('input,select,textarea')].map(e => ({ n: e.name, id: e.id, t: e.type, v: e.type === 'checkbox' || e.type === 'radio' ? (e.checked ? 'ON ' : 'off ') + e.value : String(e.value).slice(0, 60), lbl: (e.closest('tr')?.innerText || e.parentElement?.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 80), opts: e.tagName === 'SELECT' ? [...e.options].slice(0, 40).map(o => o.value + '=' + o.text.trim()).join('|').slice(0, 900) : undefined })));
