@@ -199,8 +199,14 @@ export async function nightlyReview(env, docs) {
 export async function phoneLookup(e, docs, rep, chat, now, st) {
   if (e?.action !== 'client_phone') return null;
   const a = e.args || {};
-  for (let d = addD(now.date, -30); d <= addD(now.date, 30); d = addD(d, 1)) { const m = (docs['days/' + d]?.cal || []).find(x => (a.taskId && x.taskId === String(a.taskId)) || (a.name && x.client === a.name));
-    if (m && m.phone && (m.rep === rep.id || (m.users || []).includes(rep.id))) return { reply: `📞 *${m.client}*\n${String(m.phone).replace(/^(\d{3})/, '$1-')}` }; }
+  const norm = x => String(x || '').replace(/[יו'"׳״\-]/g, '').trim();
+  const like = (q, n) => { const w = norm(q).split(/\s+/).filter(x => x.length > 1); const N = norm(n); return w.length > 0 && w.every(x => N.includes(x)); };
+  // his files: meetings he set or attended (60 days back / 30 ahead) + files Johnny listed to him as his (urgent / agents lists)
+  const cands = [];
+  for (let d = addD(now.date, -60); d <= addD(now.date, 30); d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) if (m.rep === rep.id || (m.users || []).includes(rep.id)) cands.push(m);
+  const u = await st.get('urgent:' + chat); for (const x of u?.items || []) { for (const [k, dd] of Object.entries(docs)) if (k.startsWith('days/')) { const m = (dd.cal || []).find(y => String(y.clientId) === String(x.clientId)); if (m) { cands.push(m); break; } } }
+  const hit = cands.find(m => a.taskId && m.taskId === String(a.taskId)) || cands.find(m => a.name && like(a.name, m.client));
+  if (hit?.phone) return { reply: `📞 *${hit.client}*\n${String(hit.phone).replace(/^(\d{3})(?=\d)/, '$1-')}` };
   if (!a.name) return null;
   const jobs = (await st.get('bambi:jobs')) || [];
   jobs.push({ id: Date.now().toString(36) + 'ph', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', chat, q: a.name, fileName: a.name, repName: rep.name, repId: rep.id });
