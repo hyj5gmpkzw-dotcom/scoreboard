@@ -1125,7 +1125,7 @@ export default {
       if (b.history) { const docs = await db.all(), r0 = docs['reps/' + b.history.rep], chatId = b.history.chat || (r0 && waChat(r0.phone)); const r = await fetch(`${greenBase(env)}/getChatHistory/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, count: b.history.count || 100 }) }); return json({ chatId, name: r0?.name, msgs: await r.json().catch(() => null) }); }
       if (b.say && b.say.rep && b.say.text) { const r0 = (await db.read())['reps/' + b.say.rep]; if (!r0?.phone) return json({ ok: false, error: 'no rep' }, 400); return json(await waSend(env, r0.phone, String(b.say.text).slice(0, 3000))); }
       if (typeof b.signBase === 'string' && /^https:\/\/[a-z0-9.-]+$/.test(b.signBase)) { await db.setSignBase(b.signBase); return json({ ok: true }); }
-      if (b.job && ['calshot', 'cancel', 'move-task'].includes(b.job.action)) { await db.queueJob(b.job); return json({ ok: true }); }
+      if (b.job && ['calshot', 'cancel', 'move-task', 'client-file'].includes(b.job.action)) { await db.queueJob(b.job); return json({ ok: true }); }
       if (b.job && b.job.action === 'agent-tasks') { await db.queueJob(b.job); return json({ ok: true }); }
       if (b.cron) return json(await db.cron());
       if (b.schedLog) return json(await db.schedLog());
