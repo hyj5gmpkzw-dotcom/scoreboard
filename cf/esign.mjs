@@ -78,7 +78,7 @@ const page = (title, body) => `<!doctype html><html lang="he" dir="rtl"><head><m
 
 export async function createSign(st, o) {
   const token = rnd(22), k = rnd(20);
-  const rec = { token, k, phone: String(o.phone || '').replace(/\D/g, ''), name: (o.name || '').trim(), gush: o.gush || '', chelka: o.chelka || '', repId: o.repId || '', repName: o.repName || '', chat: o.chat || '', at: Date.now(), status: 'sent', version: VERSION };
+  const rec = { token, k, phone: String(o.phone || '').replace(/\D/g, ''), name: (o.name || '').trim(), gush: o.gush || '', chelka: o.chelka || '', repId: o.repId || '', repName: o.repName || '', chat: o.chat || '', target: o.target || null, mode: o.mode || 'bambi', at: Date.now(), status: 'sent', version: VERSION };
   await st.put('sg:' + token, rec); await st.put('sg:phone:' + rec.phone, token);
   return rec;
 }

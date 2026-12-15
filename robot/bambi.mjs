@@ -722,6 +722,12 @@ const bambiId = (name) => { const n = clean(name); const k = Object.keys(BAMBI_I
 
 // ---- Assign: "I set a meeting in ToChat – put the lead on me and open it" (job.action 'assign')
 const dg = x => String(x || '').replace(/\D/g, '');
+async function searchName(page, q) { // free-text client search by name (all words must appear)
+  const data = new URLSearchParams({ action: 'GetSearchFields', 'filter[filters][0][value]': q, 'filter[filters][0][operator]': 'contains', 'filter[filters][0][field]': 'Name', 'filter[filters][0][ignoreCase]': 'true', 'filter[logic]': 'and' }).toString();
+  const r = await page.request.post(BASE + '/MBeat/Ajax/Search/', { headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8', 'x-requested-with': 'XMLHttpRequest' }, data });
+  const arr = await r.json().catch(() => []), w = clean(q).split(' ').filter(x => x.length > 1);
+  return (Array.isArray(arr) ? arr : []).filter(x => x.ID && w.every(t => clean(x.Name || '').includes(t)));
+}
 async function searchClient(page, phone) {
   const data = new URLSearchParams({ action: 'GetSearchFields', 'filter[filters][0][value]': phone, 'filter[filters][0][operator]': 'contains', 'filter[filters][0][field]': 'Name', 'filter[filters][0][ignoreCase]': 'true', 'filter[logic]': 'and' }).toString();
   const r = await page.request.post(BASE + '/MBeat/Ajax/Search/', { headers: { 'content-type': 'application/x-www-form-urlencoded; charset=UTF-8', 'x-requested-with': 'XMLHttpRequest' }, data });
@@ -827,8 +833,8 @@ async function setDocDesc(ctx, cid, fileId, desc) {
 // ---- Docs: upload files sent to Johnny on WhatsApp into the client file (מסמכי מתעניין -> הוספת מסמך)
 async function docsJob(page, ctx, j) {
   const res = { id: j.id };
-  let hits = await searchClient(page, j.phone);
-  if (j.client) { const w = clean(j.client).split(' ').filter(x => x.length > 1), hn = hits.filter(h => w.every(x => clean(h.Name).includes(x))); if (hn.length) hits = hn; }
+  let hits = j.clientId ? [{ ID: j.clientId, Name: j.clientName || j.client || '' }] : await searchClient(page, j.phone);
+  if (j.client && !j.clientId) { const w = clean(j.client).split(' ').filter(x => x.length > 1), hn = hits.filter(h => w.every(x => clean(h.Name).includes(x))); if (hn.length) hits = hn; }
   if (!hits.length) return { ...res, ok: false, notFound: true, error: 'client not found' };
   if (hits.length > 1 && String(j.phone).replace(/\D/g, '').length < 9) return { ...res, ok: false, error: `נמצאו ${hits.length} לקוחות עם הספרות האלה – צריך שם או טלפון מלא` };
   const cid = hits[0].ID; res.client = clean(hits[0].Name);
@@ -916,6 +922,22 @@ async function runQueue(page, ctx) {
     }
     if (j.action === 'boardshot') {
       try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
+    if (j.action === 'client-check') { // is this phone / name in Bambi? (before sending an NDA)
+      try {
+        let hits = /\d{7,}/.test(dg(j.q)) ? await searchClient(page, j.q) : await searchName(page, j.q);
+        res = { ok: true, hits: hits.slice(0, 8).map(h => ({ id: String(h.ID), name: clean(h.Name || ''), phone: dg(h.MatchMobile || h.MatchPhone || h.Phone || '') })) };
+      } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
+    if (j.action === 'pdf-wa') { // print a page to PDF and send it to a WhatsApp chat (signed NDA to the agent)
+      try {
+        const b = await chromium.launch({ headless: true, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
+        let pdf; try { const pp = await b.newPage(); await pp.goto(j.pdfFrom, { waitUntil: 'networkidle' }); await pp.waitForTimeout(1500); pdf = await pp.pdf({ format: 'A4', printBackground: true, margin: { top: '12mm', bottom: '12mm', left: '12mm', right: '12mm' } }); } finally { await b.close(); }
+        const r = await fetch(site + '/api/board-image?kind=file&date=' + date + '&to=' + encodeURIComponent(j.chat) + '&name=' + encodeURIComponent(j.name || 'doc.pdf') + '&cap=' + encodeURIComponent(j.caption || ''), { method: 'POST', headers: { 'content-type': 'application/pdf', 'x-robot': process.env.ROBOT_TOKEN }, body: pdf });
+        res = { ok: r.ok };
+      } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
     if (j.action === 'move-task') { // change the date/time of an open task in a client file (matched by text)

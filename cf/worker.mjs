@@ -70,6 +70,43 @@ function calText(docs, date) {
   const nm = id => docs['reps/' + id]?.name || '';
   return ['📅 פגישות היום', ...L.map(m => `${m.time} ${m.client} (${nm(m.rep) || m.coordRaw}) – ${m.canc ? '❌ בוטל' : m.arr === 1 ? '✅ הגיע' : '⏳ לוודא הגעה'}`)].join('\n');
 }
+// Send our NDA signing link. o.target = Bambi client to file into; o.mode 'wa' = deliver the signed copy to the sender on WhatsApp.
+async function ndaSend(env, store, o) {
+  const E = await import('./esign.mjs'), rec = await E.createSign(store, o);
+  const link = `${(await store.get('sign:base')) || 'https://scoreboard.haimarko-live.workers.dev'}/s/${rec.token}`, nm = o.name || '';
+  const r = await waSend(env, o.phone, `היי${nm ? ' ' + nm.split(' ')[0] : ''} 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\n${link}\n\n⏳ הקישור בתוקף לשעה.\nתודה! 🙏`);
+  await store.delete('ndap:' + o.chat);
+  if (!r.ok) return waSend(env, o.chat, '❌ לא הצלחתי לשלוח ללקוח בווטסאפ: ' + (r.error || ''));
+  const where = o.mode === 'wa' ? 'ההסכם החתום + צילום התעודה יישלחו אליך לכאן בווטסאפ' : `אעלה לתיק בבמבי${o.target?.name ? ' של ' + o.target.name : ''} את ההסכם החתום + צילום התעודה`;
+  return waSend(env, o.chat, `✍️ שלחתי ל${nm || o.phone} הסכם סודיות לחתימה בווטסאפ${o.gush ? ` (גוש ${o.gush}${o.chelka ? ' חלקה ' + o.chelka : ''})` : ''}.\nהקישור בתוקף לשעה. כשיחתום – ${where} ✅`);
+}
+const NDA_OPTIONS = p => `לא מצאתי בבמבי לקוח עם המספר ${p} 🤔 מה עושים?\n\n1️⃣ אבדוק את המספר ואשלח לך שוב\n2️⃣ זה קרוב / שותף של לקוח שכן קיים בבמבי (אבא, אח, חבר, שותף…) – תתייק אצלו\n3️⃣ תשלח את ההסכם, ואת ההסכם החתום + תעודת הזהות תשלח לי לכאן בווטסאפ\n\nתענה במספר 1 / 2 / 3`;
+async function ndaChoice(env, store, chat, text) {
+  const p = await store.get('ndap:' + chat); if (!p || Date.now() - p.at > 864e5 || /^checking/.test(p.step)) return false;
+  const n = (String(text).trim().match(/^[1-9]/) || [])[0];
+  if (p.step === 'choose') {
+    if (n === '1') { await store.delete('ndap:' + chat); await waSend(env, chat, '👍 תבדוק את המספר ותשלח לי שוב את הפקודה (תשלח הסכם סודיות ל…)'); return true; }
+    if (n === '2') { await store.put('ndap:' + chat, { ...p, step: 'relate', at: Date.now() }); await waSend(env, chat, 'מה השם המלא או הטלפון של הלקוח שקיים בבמבי (שאליו לתייק את ההסכם)?'); return true; }
+    if (n === '3') { await ndaSend(env, store, { ...p, mode: 'wa' }); return true; }
+    await waSend(env, chat, 'תענה במספר: 1 / 2 / 3 🙏'); return true;
+  }
+  if (p.step === 'relate') {
+    if (/^(ביטול|בטל|עזוב)/.test(text)) { await store.delete('ndap:' + chat); await waSend(env, chat, '👍 ביטלתי.'); return true; }
+    const q = String(text).trim().slice(0, 40), jobs = (await store.get('bambi:jobs')) || [];
+    jobs.push({ id: Date.now().toString(36) + 'cr', status: 'pending', at: new Date().toISOString(), action: 'client-check', q, chat, purpose: 'relate' }); await store.put('bambi:jobs', jobs.slice(-200));
+    await store.put('ndap:' + chat, { ...p, step: 'checking-rel', at: Date.now() }); await waSend(env, chat, `🔎 מחפש בבמבי את "${q}"…`); return true;
+  }
+  if (p.step === 'pick') {
+    const c = (p.cands || [])[+n - 1]; if (!c) { await waSend(env, chat, `תענה במספר מהרשימה (1–${(p.cands || []).length}) 🙏`); return true; }
+    await store.put('ndap:' + chat, { ...p, step: 'confirm', cand: c, at: Date.now() }); await waSend(env, chat, `להעלות את ההסכם לתיק של *${c.name}*${c.phone ? ' (' + c.phone + ')' : ''}?\n1. כן\n2. לא`); return true;
+  }
+  if (p.step === 'confirm') {
+    if (n === '1') { await ndaSend(env, store, { ...p, target: { clientId: p.cand.id, name: p.cand.name } }); return true; }
+    if (n === '2') { await store.put('ndap:' + chat, { ...p, step: 'choose', at: Date.now() }); await waSend(env, chat, NDA_OPTIONS(p.phone)); return true; }
+    await waSend(env, chat, 'תענה במספר: 1 = כן, 2 = לא'); return true;
+  }
+  return false;
+}
 async function waIncoming(env, docs, body, store, approveFn) {
   if (body?.typeWebhook !== 'incomingMessageReceived') return;
   const chat = body.senderData?.chatId || '', md = body.messageData || {};
@@ -102,6 +139,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
     }
     if (!staff.has(chat)) { const { clientReply } = await import('./invites.mjs'); if (await clientReply({ env, docs, st: store, send: (to, t) => waSend(env, to, t), chat, text: text || md.extendedTextMessageData?.text || '', md, waGroup: cfg.waGroup })) return; }
   }
+  if (chat.endsWith('@c.us') && text && !/סוד(י)?ות/.test(text) && await ndaChoice(env, store, chat, text)) return;
   if (text && /סוד(י)?ות/.test(text)) text = text.replace(/\+?972[\s-]*/g, '0').replace(/\b0(0\d)/g, '$1');
   const ndaCmd = chat.endsWith('@c.us') && text && /סוד(י)?ות/.test(text) && /שלח|תשלח|לשלוח/.test(text) && /0\d[\d\s-]{7,}/.test(text);
   if (ndaCmd) await store.delete('docs:conv:' + chat); // the NDA command wins over a pending documents conversation
@@ -143,11 +181,15 @@ async function waIncoming(env, docs, body, store, approveFn) {
       if (!/חתימה ירוקה|2sign/i.test(text)) { // default: our own signing page
         const gush = (text.match(/גוש\s*:?\s*(\d+)/) || [])[1] || '', chelka = (text.match(/חלקה\s*:?\s*(\d+)/) || [])[1] || '';
         const nm = name.replace(/גוש\s*:?\s*\d+|חלקה\s*:?\s*\d+/g, ' ').replace(/\s+/g, ' ').trim();
-        const E = await import('./esign.mjs'), rec = await E.createSign(store, { phone, name: nm, gush, chelka, repId: repE ? repE[0].slice(5) : 'owner', repName: repE ? repE[1].name : 'חיים', chat });
-        const link = `${(await store.get('sign:base')) || 'https://scoreboard.haimarko-live.workers.dev'}/s/${rec.token}`;
-        const r = await waSend(env, phone, `היי${nm ? ' ' + nm.split(' ')[0] : ''} 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\n${link}\n\n⏳ הקישור בתוקף לשעה.\nתודה! 🙏`);
-        if (!r.ok) return waSend(env, chat, '❌ לא הצלחתי לשלוח ללקוח בווטסאפ: ' + (r.error || ''));
-        return waSend(env, chat, `✍️ שלחתי ל${nm || phone} הסכם סודיות לחתימה בווטסאפ${gush ? ` (גוש ${gush}${chelka ? ' חלקה ' + chelka : ''})` : ''}.\nהקישור בתוקף לשעה. כשיחתום – אעלה לתיק בבמבי את ההסכם החתום + צילום התעודה ואעדכן אותך ✅`);
+        const o = { phone, name: nm, gush, chelka, repId: repE ? repE[0].slice(5) : 'owner', repName: repE ? repE[1].name : 'חיים', chat };
+        // is the client in Bambi? fast: a meeting in our calendar with this phone; else ask the robot (Haim 15.12)
+        const tail = phone.slice(-9); let hit = null;
+        for (const [k, d] of Object.entries(docs)) { if (!k.startsWith('days/')) continue; for (const m of d.cal || []) if (m.clientId && String(m.phone || '').replace(/\D/g, '').endsWith(tail)) { hit = { clientId: m.clientId, name: m.client }; break; } if (hit) break; }
+        if (hit) return ndaSend(env, store, { ...o, target: hit });
+        const jid = Date.now().toString(36) + 'cc', jobs = (await store.get('bambi:jobs')) || [];
+        jobs.push({ id: jid, status: 'pending', at: new Date().toISOString(), action: 'client-check', q: phone, chat, purpose: 'first' }); await store.put('bambi:jobs', jobs.slice(-200));
+        await store.put('ndap:' + chat, { ...o, step: 'checking', at: Date.now() });
+        return waSend(env, chat, `🔎 בודק בבמבי שהלקוח ${nm || phone} קיים לפני שליחת ההסכם… (עד כמה דקות)`);
       }
       const T = await import('./twosign.mjs');
       try {
@@ -610,10 +652,15 @@ export class Store extends DurableObject {
     const rec = r.rec, docs = await this.all(), c = docs['config/main'] || {}, who = rec.signers.map(s => s.name).join(' ו');
     const pub = `${(await st.get('sign:base')) || origin}/s/${rec.token}`, base = `${origin}/s/${rec.token}`, files = [{ pdfFrom: `${base}/doc?k=${rec.k}`, name: 'nda-signed.pdf', mime: 'application/pdf', desc: 'הסכם סודיות חתום' }, ...rec.signers.map((s, i) => ({ url: `${base}/id${i + 1}.jpg?k=${rec.k}`, name: `id${i + 1}.jpg`, mime: 'image/jpeg', desc: 'צילום תעודה מזהה' + (rec.signers.length > 1 ? ' – ' + s.name : '') }))];
     const jobs = (await st.get('bambi:jobs')) || [];
-    jobs.push({ id: Date.now().toString(36) + 'sg', status: 'pending', at: new Date().toISOString(), action: 'docs', rep: rec.repId || 'owner', repName: rec.repName || 'חיים', chat: rec.chat, phone: rec.phone, client: rec.signers[0].name, files, what: 'להעלות לתיק הלקוח: הסכם סודיות חתום + צילום תעודה מזהה', meeting: { client: rec.signers[0].name, ph5: '', date: '', time: '' } });
+    if (rec.mode === 'wa') { // option 3: no Bambi – the signed PDF + ID photos go to the sender on WhatsApp
+      jobs.push({ id: Date.now().toString(36) + 'pw', status: 'pending', at: new Date().toISOString(), action: 'pdf-wa', pdfFrom: `${base}/doc?k=${rec.k}`, chat: rec.chat, name: `הסכם-סודיות-${rec.signers[0].name.replace(/\s+/g, '-')}.pdf`, caption: `📄 הסכם סודיות חתום – ${who}` });
+      for (const [i, s2] of rec.signers.entries()) { const d = await st.get(`sgimg:${rec.token}:${i + 1}`); if (d && rec.chat) await waSendFile(this.env, rec.chat, Uint8Array.from(atob(d.split(',')[1]), ch => ch.charCodeAt(0)), `תעודה-${i + 1}.jpg`, `🪪 תעודה מזהה – ${s2.name}`).catch(() => {}); }
+    } else
+    jobs.push({ id: Date.now().toString(36) + 'sg', status: 'pending', at: new Date().toISOString(), action: 'docs', ...(rec.target?.clientId ? { clientId: rec.target.clientId, clientName: rec.target.name } : {}),
+ rep: rec.repId || 'owner', repName: rec.repName || 'חיים', chat: rec.chat, phone: rec.phone, client: rec.signers[0].name, files, what: 'להעלות לתיק הלקוח: הסכם סודיות חתום + צילום תעודה מזהה', meeting: { client: rec.signers[0].name, ph5: '', date: '', time: '' } });
     await st.put('bambi:jobs', jobs.slice(-200));
     await waSend(this.env, rec.phone, `תודה ${rec.signers[0].name.split(' ')[0]}! ✅ הסכם הסודיות נחתם בהצלחה.\nלעותק החתום:\n${pub}/doc?k=${rec.k}`).catch(() => {});
-    const msg = `✍️ *${who}* חתם/ה על הסכם הסודיות ✅ (${rec.signers.length > 1 ? 'שני חותמים, ' : ''}עם צילום תעודה מזהה)\n📄 ${base}/doc?k=${rec.k}\nמעלה עכשיו לתיק בבמבי ואעדכן.`;
+    const msg = `✍️ *${who}* חתם/ה על הסכם הסודיות ✅ (${rec.signers.length > 1 ? 'שני חותמים, ' : ''}עם צילום תעודה מזהה)\n📄 ${pub}/doc?k=${rec.k}\n${rec.mode === 'wa' ? 'שולח את ההסכם החתום + התעודה בווטסאפ.' : `מעלה עכשיו לתיק בבמבי${rec.target?.name ? ' של ' + rec.target.name : ''} ואעדכן.`}`;
     const to = new Set([rec.chat, c.mgrPhone && waChat(c.mgrPhone)].filter(Boolean)); for (const x of to) await waSend(this.env, x, msg).catch(() => {});
     return { ok: true };
   }
@@ -776,6 +823,18 @@ export class Store extends DurableObject {
         ...(noPhone.length ? [`(בלי טלפון במערכת: ${noPhone.join(', ')})`] : []), ...Object.entries(per).flatMap(([n, it]) => ['', `*${n.split(' ')[0]}:*`, ...it.map(i => `• ${i.client} (${i.date.slice(8, 10)}.${i.date.slice(5, 7)}) – ${i.issues.join('; ')}`)])].join('\n');
       for (const ph of [c.mgrPhone, c.partnerPhone].filter(Boolean)) for (let i = 0; i < t.length; i += 3800) await send(ph, t.slice(i, i + 3800));
       return { ok: true };
+    }
+    if (j.action === 'client-check') {
+      const st = this.ctx.storage, p = await st.get('ndap:' + j.chat); if (!p) return { ok: true };
+      const hits = r.hits || [];
+      if (j.purpose === 'first') {
+        if (r.ok && hits.length) { await ndaSend(this.env, st, { ...p, target: { clientId: hits[0].id, name: hits[0].name } }); return { ok: true }; }
+        await st.put('ndap:' + j.chat, { ...p, step: 'choose', at: Date.now() }); await waSend(this.env, j.chat, NDA_OPTIONS(p.phone)); return { ok: true };
+      }
+      if (!hits.length) { await st.put('ndap:' + j.chat, { ...p, step: 'relate', at: Date.now() }); await waSend(this.env, j.chat, 'לא מצאתי לקוח כזה בבמבי 🤔 תנסה שם מלא או טלפון אחר (או "ביטול")'); return { ok: true }; }
+      if (hits.length === 1) { await st.put('ndap:' + j.chat, { ...p, step: 'confirm', cand: hits[0], at: Date.now() }); await waSend(this.env, j.chat, `להעלות את ההסכם לתיק של *${hits[0].name}*${hits[0].phone ? ' (' + hits[0].phone + ')' : ''}?\n1. כן\n2. לא`); return { ok: true }; }
+      await st.put('ndap:' + j.chat, { ...p, step: 'pick', cands: hits.slice(0, 6), at: Date.now() });
+      await waSend(this.env, j.chat, `מצאתי כמה לקוחות – לאיזה מהם לתייק?\n${hits.slice(0, 6).map((h, i) => `${i + 1}. ${h.name}${h.phone ? ' (' + h.phone + ')' : ''}`).join('\n')}`); return { ok: true };
     }
     if (j.action === 'move-task') { const c = (await this.all())['config/main'] || {}; if (c.mgrPhone) await waSend(this.env, c.mgrPhone, r.ok ? `✅ ${j.label || 'המשימה'} הועברה ל־${j.taskDate.split('-').reverse().slice(0, 2).join('.')} ${j.taskTime}` : `❌ לא הצלחתי להזיז את המשימה: ${r.error || ''}`); return { ok: true }; }
     if (j.action === 'agent-tasks') {
@@ -984,6 +1043,7 @@ export default {
       if (!env.ROBOT_TOKEN || req.headers.get('x-robot') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
       const date = url.searchParams.get('date') || '';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'date' }, 400);
+      if (url.searchParams.get('kind') === 'file') { const r = await waSendFile(env, url.searchParams.get('to') || '', new Uint8Array(await req.arrayBuffer()), url.searchParams.get('name') || 'doc.pdf', url.searchParams.get('cap') || ''); return json(r, r.ok ? 200 : 400); }
       const r = url.searchParams.get('kind') === 'cal' ? await db.calImage(date, new Uint8Array(await req.arrayBuffer()), url.searchParams.get('to') || '') : await db.boardImage(date, new Uint8Array(await req.arrayBuffer()), url.searchParams.get('adhoc') === '1');
       return json(r, r.ok ? 200 : 400);
     }
