@@ -27,7 +27,8 @@ export async function filesFor(store, docs, chat) {
 }
 const dayOf = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
 async function st0rep(store, chat, docs) { // agents only (coordinators' messages are about moving/cancelling – the assist flow)
-  const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && ('972' + String(r.phone).replace(/\D/g, '').replace(/^0/, '') + '@c.us') === chat); if (!e) return '';
+  const wc = p => { let d = String(p || '').replace(/\D/g, ''); if (d.startsWith('0')) d = '972' + d.slice(1); return d + '@c.us'; };
+  const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && wc(r.phone) === chat); if (!e) return '';
   const { isAgent } = await import('./johnny.mjs'); return isAgent(e[1]) ? e[0].slice(5) : ''; }
 
 export async function understandFiles(env, list, text, quoted, today, last) {
@@ -92,11 +93,13 @@ export async function agentViaJ2({ env, docs, store, chat, text, quoted, rep, to
   }
   if (d.action !== 'file_update') return undone.length ? `👌 ביטלתי את העדכון על *${undone.join(', ')}*\n\nעל איזה לקוח הסיכום? תכתוב לי את השם 🙏` : null;
   for (const x of d.args?.items || []) {
-    const f = list.find(y => String(y.taskId) === String(x.taskId)); if (!f || !['followup', 'not_interested'].includes(x.kind)) continue;
+    let f = list.find(y => String(y.taskId) === String(x.taskId));
+    if (!f) for (const [k, dd] of Object.entries(docs)) { if (!k.startsWith('days/')) continue; const m = (dd.cal || []).find(y => y.taskId === String(x.taskId) && (y.rep === rep.id || (y.users || []).includes(rep.id))); if (m?.clientId) { f = { client: m.client, clientId: m.clientId, taskId: m.taskId, date: k.slice(5) }; break; } }
+    if (!f || !['followup', 'not_interested'].includes(x.kind)) continue;
     let dd = /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date > today ? x.date : addD(today, 1); dd = work(dd);
     items.push({ ...f, action: x.kind, note: String(x.note || text).slice(0, 400), taskDate: dd, taskTime: /^\d{1,2}:\d{2}$/.test(x.time || '') ? x.time.padStart(5, '0') : '12:00' });
   }
-  if (!items.length) return undone.length ? `👌 ביטלתי את העדכון על *${undone.join(', ')}*` : null;
+  if (!items.length) return undone.length ? `👌 ביטלתי את העדכון על *${undone.join(', ')}*` : `🤔 לא מצאתי אצלך את הפגישה הזו\nעל איזה לקוח מדובר? תכתוב לי את השם המלא 🙏`; // never let an old flow claim 'רשמתי' without doing it
   const r = await applyItems({ store, chat, rep, items, last, text });
   return undone.length ? r.replace('👍 עודכן בבמבי', `👍 עודכן בבמבי\n\n✖️ *${undone.join(', ')}* – ביטלתי את העדכון שנרשם בטעות`) : r;
 }
