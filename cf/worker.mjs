@@ -178,6 +178,14 @@ async function waIncoming(env, docs, body, store, approveFn) {
       }
     }
   }
+  if (chat.endsWith('@c.us') && text && /חתמ|חתם|נחתם/.test(text) && text.length < 40) { // "signed" -> check the pending NDAs of this chat now
+    const T = await import('./twosign.mjs'), open = [];
+    for (const [k, t] of await store.list({ prefix: 'nda:' })) if (t && !t.done && t.chat === chat && Date.now() - t.at < 7 * 864e5) open.push([k.slice(4), t]);
+    if (open.length) {
+      const ok = []; for (const [g, t] of open) { try { if (await T.onSigned(store, g)) ok.push(t.name || t.phone); } catch (e) {} }
+      return waSend(env, chat, ok.length ? `✅ ראיתי את החתימה (${ok.join(', ')}). מוריד את ההסכם החתום ומעלה לתיק בבמבי – אעדכן כשזה בפנים 📎` : 'עוד לא רואה חתימה במערכת של חתימה ירוקה 🤔 אבדוק שוב בעוד כמה דקות ואעדכן.');
+    }
+  }
   if (chat !== OWNER && chat.endsWith('@c.us') && text) { // Shmulik answers "want reminders here?" (15.12)
     const of = await store.get('shm:offer:' + chat);
     if (of && Date.now() - of.at < 3 * 864e5 && /^\s*(כן|בטח|אשמח|יאללה|ברור|אוקי|בסדר|תזכיר|👍)/.test(text)) {
