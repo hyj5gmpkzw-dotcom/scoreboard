@@ -35,7 +35,8 @@ export async function ruleCmd(text) {
 const ACTIONS = `move_meeting {taskId,new_date,new_time,notes} – להזיז פגישה קיימת של השולח
 cancel_meeting {taskId,notes} – לבטל פגישה של השולח
 open_meeting {phone,date,time,notes} – פתיחת פגישה חדשה שתיאם בטוצ'אט (שיוך הליד אליו)
-file_update {items:[{taskId,kind:"followup"|"not_interested",note,date,time}]} – סוכן מעדכן על לקוח/ות שנפגש איתם: סיכום, מתי לחזור, ביקש הצעה, לא מעוניין. גם הודעת המשך בלי שם ("יום ראשון לחזור אליו") = עדכון על הלקוח שדובר עליו ממש לפני. date YYYY-MM-DD רק אם נאמר יום/תאריך ("כמה ימים"=+3, "שבוע"=+7), אחרת "". note = סיכום קצר ומקצועי של מה שכתב (בלי להמציא).
+file_update {items:[{taskId,kind:"followup"|"not_interested",note,date,time}],undo:[taskId…]} – סוכן מעדכן על לקוח/ות שנפגש איתם: סיכום, מתי לחזור, ביקש הצעה, לא מעוניין. גם הודעת המשך בלי שם ("יום ראשון לחזור אליו") = עדכון על הלקוח שדובר עליו ממש לפני. date YYYY-MM-DD רק אם נאמר יום/תאריך ("כמה ימים"=+3, "שבוע"=+7), אחרת "". note = סיכום קצר ומקצועי של מה שכתב (בלי להמציא).
+undo_update {taskId} – הסוכן אומר שעדכון/סיכום שג'וני רשם על לקוח היה בטעות ("זה לא על X", "תבטל את הסיכום על X") – מבטל את משימת המעקב שנפתחה ל-X. אם באותה הודעה הוא אומר על מי זה כן – החזר file_update על הלקוח הנכון עם הסיכום מההודעה הקודמת, וב-args גם undo:[taskId של הלקוח הטועה].
 absence_reason {reason} – מתאם מסביר למה הפסיק לעבוד
 my_stats {period:today|week|month} – שואל על הנתונים שלו
 client_status {taskId} – שואל על אישור הגעה / מצב לקוח
@@ -54,6 +55,7 @@ function sysPrompt(rulesList) {
 - אם ג'וני הזכיר לקוח לאחרונה והאדם לא נקב בשם – זה הלקוח הזה. אל תשאל "מי הלקוח" כשזה ברור מההקשר.
 - שאלה עליו עצמו ("כמה תיאמתי?") = my_stats, לא דיווח.
 - כשחסר פרט חיוני אחד – ask עם שאלה אחת ממוקדת שכוללת את מה שכבר ידוע ("למתי להזיז את מוריס (מחר 13:00)?"). לעולם לא "לא הבנתי".
+- כשג'וני שלח לסוכן תזכורת על פגישה עם לקוח מסוים ("מקווה שהפגישה עם X הלכה טוב") וזמן קצר אחרי הסוכן שולח סיכום בלי שם – הסיכום על X.
 - taskId רק מתוך רשימת הפגישות שלמטה ורק פגישה של השולח. אם הלקוח לא אצלו – escalate.
 
 סגנון: עברית, קצר וחם, חבר לצוות.\nעיצוב (חובה, האנשים פשוטים): שורות קצרות – רעיון אחד בכל שורה. אימוג'י מתאים בתחילת שורות חשובות (📅 🕐 👤 ✅ ⚠️ 📌 📞). *הדגשה* לשמות ולמספרים. שורה ריקה בין חלקים. בלי פסקאות ארוכות ובלי מילים גבוהות. פנייה בלשון נקבה לימית, מאי, מיכל.
@@ -86,7 +88,9 @@ async function callModel(env, model, system, user) {
   });
   if (!r.ok) return { error: 'http ' + r.status + ' ' + (await r.text()).slice(0, 150) };
   const j = await r.json(), t = (j.content || []).map(x => x.text || '').join(''), m = /\{[\s\S]*\}/.exec(t);
-  try { return { ...JSON.parse(m[0]), usage: j.usage, model }; } catch { return { error: 'bad json', raw: t.slice(0, 200) }; }
+  const fix = x => { let o = '', q = false, e = false; for (const c of x) { if (q) { if (e) { e = false; o += c; continue; } if (c === '\\') { e = true; o += c; continue; } if (c === '"') q = false; o += c === '\n' ? '\\n' : c === '\r' ? '' : c === '\t' ? ' ' : c; } else { if (c === '"') q = true; o += c; } } return o; };
+  for (const x of m ? [m[0], fix(m[0]), fix(m[0]).replace(/,\s*([}\]])/g, '$1')] : []) { try { return { ...JSON.parse(x), usage: j.usage, model }; } catch {} }
+  return { error: 'bad json', raw: t.slice(0, 300) };
 }
 
 const SIMPLE = /^\s*([\p{Extended_Pictographic}\s❤️]+|תודה( רבה)?|סבבה|אוקי+|בסדר|כן|לא|מעולה|👍|קיבלתי|סגור|ok)\s*[.!]*\s*$/iu;

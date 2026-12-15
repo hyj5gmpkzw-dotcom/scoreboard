@@ -70,20 +70,34 @@ export async function agentFiles({ env, docs, store, chat, text, quoted, rep, to
 export async function agentViaJ2({ env, docs, store, chat, text, quoted, rep, today, now }) {
   const J2 = await import('./johnny2.mjs');
   const { isAgent } = await import('./johnny.mjs'); if (!isAgent(rep)) return null;
-  const d = await J2.decide(env, docs, { ...rep, agent: true }, chat, text, quoted, now);
+  let d = await J2.decide(env, docs, { ...rep, agent: true }, chat, text, quoted, now);
+  if (!d || d.error) d = await J2.decide(env, docs, { ...rep, agent: true }, chat, text, quoted, now); // one retry
   const lg = (await store.get('j2:agent')) || []; lg.push({ at: Date.now(), rep: rep.name, text: text.slice(0, 200), d: d && { a: d.action, args: d.args, r: d.reply, c: d.confidence, e: d.error } }); await store.put('j2:agent', lg.slice(-60));
   if (!d || d.error || (d.confidence ?? 1) < 0.6) return null;
-  if (d.action === 'ask' && d.reply) return d.reply;
-  if (d.action !== 'file_update') return null;
+  if (['ask', 'none', 'escalate'].includes(d.action) && d.reply) return d.reply;
   const list = await filesFor(store, docs, chat), items = [];
+  let last = await store.get('af:last:' + chat); if (last && Date.now() - last.at > 6 * 36e5) last = null;
+  const undo = [...(d.action === 'undo_update' ? [d.args?.taskId] : []), ...(d.args?.undo || [])].filter(Boolean);
+  const undone = [];
+  if (undo.length) { // close the follow-up task Johnny opened by mistake (+ forget it)
+    const jobs = (await store.get('bambi:jobs')) || [];
+    for (const tid of undo) { const f = list.find(y => String(y.taskId) === String(tid)); if (!f) continue;
+      const prev = last?.items.find(y => y.clientId === f.clientId);
+      const pj = prev && jobs.find(j => j.id === prev.job && j.status === 'pending'); if (pj) pj.items = pj.items.filter(i => i.clientId !== f.clientId);
+      else jobs.push({ id: Date.now().toString(36) + 'un' + f.clientId, status: 'pending', at: new Date().toISOString(), action: 'agent-tasks', chat, agentName: rep.name, agentId: rep.id,
+        items: [{ client: f.client, clientId: f.clientId, meetTaskId: f.taskId, note: `בוטל – ${rep.name} כתב שהעדכון הקודם נרשם בטעות על הלקוח הזה`, closeOnly: true, closeDue: prev?.taskDate ? [prev.taskDate] : [] }] });
+      if (last) last.items = last.items.filter(y => y.clientId !== f.clientId); undone.push(f.client); }
+    await store.put('bambi:jobs', jobs); if (last) await store.put('af:last:' + chat, last);
+  }
+  if (d.action !== 'file_update') return undone.length ? `👌 ביטלתי את העדכון על *${undone.join(', ')}*\n\nעל איזה לקוח הסיכום? תכתוב לי את השם 🙏` : null;
   for (const x of d.args?.items || []) {
     const f = list.find(y => String(y.taskId) === String(x.taskId)); if (!f || !['followup', 'not_interested'].includes(x.kind)) continue;
     let dd = /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date > today ? x.date : addD(today, 1); dd = work(dd);
     items.push({ ...f, action: x.kind, note: String(x.note || text).slice(0, 400), taskDate: dd, taskTime: /^\d{1,2}:\d{2}$/.test(x.time || '') ? x.time.padStart(5, '0') : '12:00' });
   }
-  if (!items.length) return null;
-  let last = await store.get('af:last:' + chat); if (last && Date.now() - last.at > 6 * 36e5) last = null;
-  return applyItems({ store, chat, rep, items, last, text });
+  if (!items.length) return undone.length ? `👌 ביטלתי את העדכון על *${undone.join(', ')}*` : null;
+  const r = await applyItems({ store, chat, rep, items, last, text });
+  return undone.length ? r.replace('👍 עודכן בבמבי', `👍 עודכן בבמבי\n\n✖️ *${undone.join(', ')}* – ביטלתי את העדכון שנרשם בטעות`) : r;
 }
 
 async function applyItems({ store, chat, rep, items, last, text }) {
