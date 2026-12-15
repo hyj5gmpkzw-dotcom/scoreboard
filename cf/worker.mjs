@@ -80,7 +80,7 @@ async function ndaSend(env, store, o) {
   const where = o.mode === 'wa' ? 'ההסכם החתום + צילום התעודה יישלחו אליך לכאן בווטסאפ' : `אעלה לתיק בבמבי${o.target?.name ? ' של ' + o.target.name : ''} את ההסכם החתום + צילום התעודה`;
   return waSend(env, o.chat, `✍️ שלחתי ל${nm || o.phone} הסכם סודיות לחתימה בווטסאפ${o.gush ? ` (גוש ${o.gush}${o.chelka ? ' חלקה ' + o.chelka : ''})` : ''}.\nהקישור בתוקף לשעה. כשיחתום – ${where} ✅`);
 }
-const NDA_OPTIONS = p => `לא מצאתי בבמבי לקוח עם המספר ${p} 🤔 מה עושים?\n\n1️⃣ אבדוק את המספר ואשלח לך שוב\n2️⃣ זה קרוב / שותף של לקוח שכן קיים בבמבי (אבא, אח, חבר, שותף…) – תתייק אצלו\n3️⃣ תשלח את ההסכם, ואת ההסכם החתום + תעודת הזהות תשלח לי לכאן בווטסאפ\n\nתענה במספר 1 / 2 / 3`;
+const NDA_OPTIONS = p => { const d = String(p).replace(/\D/g, ''), f = d.length === 10 ? d.slice(0, 3) + '-' + d.slice(3) : d; return `לא מצאתי בבמבי לקוח עם המספר ${f} 🤔\nמה לעשות?\n\n1️⃣ *טעות במספר* – תבדוק ותשלח לי שוב\n\n2️⃣ *לתייק אצל לקוח אחר* – זה קרוב או שותף של לקוח שכבר קיים בבמבי (אבא, אח, חבר…). אשאל אותך מי, ואתייק אצלו\n\n3️⃣ *לשלוח בלי במבי* – אשלח ללקוח את ההסכם, ואחרי שיחתום אשלח לך לכאן את ההסכם החתום ואת צילום תעודת הזהות\n\nתענה רק במספר: 1, 2 או 3`; };
 async function ndaChoice(env, store, chat, text) {
   const p = await store.get('ndap:' + chat); if (!p || Date.now() - p.at > 864e5 || /^checking/.test(p.step)) return false;
   const n = (String(text).trim().match(/^[1-9]/) || [])[0];
