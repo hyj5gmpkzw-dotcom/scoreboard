@@ -126,6 +126,15 @@ async function waIncoming(env, docs, body, store, approveFn) {
     if (okUser) {
       const phone = text.match(/0\d[\d\s-]{7,}/)[0].replace(/\D/g, ''), email = (text.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [])[0] || '';
       const name = text.replace(/0\d[\d\s-]{7,}/, ' ').replace(email, ' ').replace(/תשלח|שלח|לשלוח|הסכם\s*(ה)?סודיות|ל(?=\s)|ללקוח|לקוח|בבקשה|את|ה?שם|טלפון|:|,/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+      if (!/חתימה ירוקה|2sign/i.test(text)) { // default: our own signing page
+        const gush = (text.match(/גוש\s*:?\s*(\d+)/) || [])[1] || '', chelka = (text.match(/חלקה\s*:?\s*(\d+)/) || [])[1] || '';
+        const nm = name.replace(/גוש\s*:?\s*\d+|חלקה\s*:?\s*\d+/g, ' ').replace(/\s+/g, ' ').trim();
+        const E = await import('./esign.mjs'), rec = await E.createSign(store, { phone, name: nm, gush, chelka, repId: repE ? repE[0].slice(5) : 'owner', repName: repE ? repE[1].name : 'חיים', chat });
+        const link = `https://scoreboard.haimarko-live.workers.dev/s/${rec.token}`;
+        const r = await waSend(env, phone, `היי${nm ? ' ' + nm.split(' ')[0] : ''} 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\n${link}\n\nתודה! 🙏`);
+        if (!r.ok) return waSend(env, chat, '❌ לא הצלחתי לשלוח ללקוח בווטסאפ: ' + (r.error || ''));
+        return waSend(env, chat, `✍️ שלחתי ל${nm || phone} הסכם סודיות לחתימה בווטסאפ${gush ? ` (גוש ${gush}${chelka ? ' חלקה ' + chelka : ''})` : ''}.\nכשיחתום – אעלה לתיק בבמבי את ההסכם החתום + צילום התעודה ואעדכן אותך ✅`);
+      }
       const T = await import('./twosign.mjs');
       try {
         const r = await T.sendNda(store, { phone, name, email, requester: repE ? repE[1].name : 'חיים' });
@@ -578,6 +587,21 @@ export class Store extends DurableObject {
   async twosignTest() { const st = this.ctx.storage; await st.delete('2sign:tok'); const c = (await st.get('2sign')) || {}; const out = [];
     for (const b of [{ GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret, RememberMe: false }, { GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret }]) { const r = await fetch('https://api.2sign.co.il/api/Account/LoginApi', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); out.push(r.status + ' ' + (await r.text()).slice(0, 400)); }
     return { secretTail: String(c.secret || '').slice(-4), out }; }
+  async signGet(t) { return this.ctx.storage.get('sg:' + t); }
+  async signImg(t, n) { return this.ctx.storage.get(`sgimg:${t}:${n}`); }
+  async signSubmit(t, b, meta, origin) {
+    const st = this.ctx.storage, E = await import('./esign.mjs'), r = await E.submitSign(st, t, b, meta);
+    if (!r.ok || r.already) return { ok: r.ok, error: r.error };
+    const rec = r.rec, docs = await this.all(), c = docs['config/main'] || {}, who = rec.signers.map(s => s.name).join(' ו');
+    const base = `${origin}/s/${rec.token}`, files = [{ pdfFrom: `${base}/doc?k=${rec.k}`, name: 'nda-signed.pdf', mime: 'application/pdf', desc: 'הסכם סודיות חתום' }, ...rec.signers.map((s, i) => ({ url: `${base}/id${i + 1}.jpg?k=${rec.k}`, name: `id${i + 1}.jpg`, mime: 'image/jpeg', desc: 'צילום תעודה מזהה' + (rec.signers.length > 1 ? ' – ' + s.name : '') }))];
+    const jobs = (await st.get('bambi:jobs')) || [];
+    jobs.push({ id: Date.now().toString(36) + 'sg', status: 'pending', at: new Date().toISOString(), action: 'docs', rep: rec.repId || 'owner', repName: rec.repName || 'חיים', chat: rec.chat, phone: rec.phone, client: rec.signers[0].name, files, what: 'להעלות לתיק הלקוח: הסכם סודיות חתום + צילום תעודה מזהה', meeting: { client: rec.signers[0].name, ph5: '', date: '', time: '' } });
+    await st.put('bambi:jobs', jobs.slice(-200));
+    await waSend(this.env, rec.phone, `תודה ${rec.signers[0].name.split(' ')[0]}! ✅ הסכם הסודיות נחתם בהצלחה.\nלעותק החתום:\n${base}/doc?k=${rec.k}`).catch(() => {});
+    const msg = `✍️ *${who}* חתם/ה על הסכם הסודיות ✅ (${rec.signers.length > 1 ? 'שני חותמים, ' : ''}עם צילום תעודה מזהה)\n📄 ${base}/doc?k=${rec.k}\nמעלה עכשיו לתיק בבמבי ואעדכן.`;
+    const to = new Set([rec.chat, c.mgrPhone && waChat(c.mgrPhone)].filter(Boolean)); for (const x of to) await waSend(this.env, x, msg).catch(() => {});
+    return { ok: true };
+  }
   async twosignCb(k, form) { // 2Sign callback after signing
     const st = this.ctx.storage, c = (await st.get('2sign')) || {}; if (!c.cbKey || k !== c.cbKey) return { ok: false };
     const guid = form.taskGuid || form.TaskGuid; if (!guid) return { ok: false };
@@ -926,6 +950,19 @@ export default {
       const b = await req.json().catch(() => null);
       const r = await db.ingest(b);
       return json(r.body, r.status);
+    }
+    { const m = /^\/s\/([a-z0-9]{22})(?:\/(doc|id([12])\.jpg))?$/.exec(p); // our own NDA signing (15.12)
+      if (m && req.method === 'GET') {
+        const E = await import('./esign.mjs'), rec = await db.signGet(m[1]), H = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-robots-tag': 'noindex' };
+        if (!m[2]) return new Response(E.signPageHtml(rec, url.origin), { headers: H });
+        if (!rec || rec.status !== 'signed' || url.searchParams.get('k') !== rec.k) return new Response('not found', { status: 404 });
+        if (m[2] === 'doc') return new Response(E.signedDocHtml(rec), { headers: H });
+        const d = await db.signImg(m[1], m[3]); if (!d) return new Response('not found', { status: 404 });
+        return new Response(Uint8Array.from(atob(d.split(',')[1]), c => c.charCodeAt(0)), { headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' } });
+      }
+    }
+    { const m = /^\/api\/sign\/([a-z0-9]{22})$/.exec(p);
+      if (m && req.method === 'POST') { const b = await req.json().catch(() => null); const r = await db.signSubmit(m[1], b, { ip: req.headers.get('cf-connecting-ip') || '', ua: req.headers.get('user-agent') || '', country: req.cf?.country || '' }, url.origin); return json(r, r.ok ? 200 : 400); }
     }
     if (p === '/api/2sign-cb') { const form = Object.fromEntries(new URLSearchParams(await req.text().catch(() => ''))); const r = await db.twosignCb(url.searchParams.get('k') || '', form); return new Response('OK', { status: r.ok === false && !form.taskGuid ? 400 : 200 }); }
     if (p === '/api/board-image') { // robot uploads the 20:00 board screenshot

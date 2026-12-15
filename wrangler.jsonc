@@ -3,7 +3,7 @@
   "name": "scoreboard",
   "main": "cf/worker.mjs",
   "compatibility_date": "2025-09-01",
-  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/tv"] },
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": ["/api/*", "/tv", "/s/*"] },
   "durable_objects": { "bindings": [{ "name": "DB", "class_name": "Store" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Store"] }],
   "keep_vars": true,

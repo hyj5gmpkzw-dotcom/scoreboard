@@ -838,9 +838,16 @@ async function docsJob(page, ctx, j) {
   const before = await docsText(), idsBefore = new Set((await docIds(ctx, cid)).map(r => r.id));
   res.up = [];
   for (const [i, f] of j.files.entries()) {
-    const r = await fetch(f.url); if (!r.ok) { res.up.push({ i, ok: false, error: 'download ' + r.status }); continue; }
     const ext = (/\.(\w{2,5})$/.exec(f.name || '') || [])[1] || (/(jpe?g|png|pdf|webp|heic)/.exec(f.mime || '') || [])[1] || 'jpg';
-    const fp = path.join(dir, `${i + 1}-${f.desc.replace(/\s+/g, '_')}.${ext}`); fs.writeFileSync(fp, Buffer.from(await r.arrayBuffer()));
+    const fp = path.join(dir, `${i + 1}-${f.desc.replace(/\s+/g, '_')}.${ext}`);
+    if (f.pdfFrom) { // our signed agreement page -> PDF
+      const b = await chromium.launch({ headless: true, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
+      try { const pp = await b.newPage(); await pp.goto(f.pdfFrom, { waitUntil: 'networkidle' }); await pp.waitForTimeout(1500);
+        await pp.pdf({ path: fp, format: 'A4', printBackground: true, margin: { top: '12mm', bottom: '12mm', left: '12mm', right: '12mm' } }); } finally { await b.close(); }
+    } else {
+      const r = await fetch(f.url); if (!r.ok) { res.up.push({ i, ok: false, error: 'download ' + r.status }); continue; }
+      fs.writeFileSync(fp, Buffer.from(await r.arrayBuffer()));
+    }
     res.up.push({ i, file: path.basename(fp), ...(await bmbyUpload(page, cid, fp, f.desc)) });
   }
   // verify in the documents list
