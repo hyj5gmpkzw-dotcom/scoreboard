@@ -394,8 +394,9 @@ async function waIncoming(env, docs, body, store, approveFn) {
       return waSend(env, OWNER, '🔐 שמרתי את המפתח של חתימה ירוקה (לא בקוד ולא בשום מקום אחר).\nכדאי למחוק עכשיו את ההודעה עם המפתח מהצ\'אט 🙏'); }
   }
   if (/(תבדוק|בדיקת|בדוק).*(תיקים|תיקי)/.test(text)) {
-    { const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'meeting-review', chat: OWNER, list: (await import('./review.mjs')).reviewList(docs, ilNow().date) }); await store.put('bambi:jobs', jobs.slice(-200)); }
-    return waSend(env, OWNER, 'עובר על כל תיקי הפגישות שהתקיימו ב־14 הימים האחרונים ⏳ (כ־10 דקות). כל סוכן עם תיק לא מסודר יקבל בקשה דחופה, ואתה ובן תקבלו סיכום.');
+    const toAgents = /לסוכנים|תשלח|ותשלח/.test(text), { date } = ilNow(), from = new Date(Date.parse(date + 'T12:00:00Z') - 14 * 864e5).toISOString().slice(0, 10); // report only, unless Haim says "…ותשלח לסוכנים" (15.12)
+    { const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'meeting-review', chat: OWNER, ...(toAgents ? {} : { report: 1, from, to: date }), list: (await import('./review.mjs')).reviewList(docs, date) }); await store.put('bambi:jobs', jobs.slice(-200)); }
+    return waSend(env, OWNER, toAgents ? 'עובר על כל תיקי הפגישות של 14 הימים האחרונים ⏳ כל סוכן עם תיק לא מסודר יקבל בקשה דחופה, ואתה ובן תקבלו סיכום.' : 'עובר על כל תיקי הפגישות של 14 הימים האחרונים ⏳ הדוח יגיע *רק אליך* (בלי הודעות לסוכנים). לשליחה לסוכנים: "תבדוק תיקים ותשלח לסוכנים".');
   }
   if (/זימון/.test(text) && /בדיק|טסט|נסה/.test(text) && /[\w.+-]+@[\w-]+\.[\w.]+/.test(text)) {
     const { gasCall } = await import('./invites.mjs'), email = text.match(/[\w.+-]+@[\w-]+\.[\w.]+/)[0];

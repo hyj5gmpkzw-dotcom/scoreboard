@@ -37,7 +37,9 @@ export function analyze(docs, results, today) {
     const summary = after.some(r => r.text.replace(/[^\u0590-\u05FFa-z]/gi, '').length >= 25 && !/^לתעד בבקשה/.test(r.text));
     const open = rows.filter(r => r.open);
     const overdue = open.filter(r => r.due && r.due < today), empty = open.filter(r => r.text.replace(/[^\u0590-\u05FFa-z]/gi, '').length < 4);
+    const good = open.filter(r => (!r.due || r.due >= today) && r.text.replace(/[^\u0590-\u05FFa-z]/gi, '').length >= 4); // a real follow-up ahead = the file is in order (Haim 15.12)
     const issues = [];
+    if (good.length) { all.push({ taskId: x.taskId || '', client: x.client, date: x.date, time: x.time, who: (x.users || []).filter(u => u !== x.rep).map(u => docs['reps/' + u]?.name).find(Boolean) || docs['reps/' + x.rep]?.name || '', status: x.status || '', issues: [], summary: true, next: good.map(r => r.due).filter(Boolean).sort()[0] || '' }); continue; }
     if (!summary) issues.push('אין סיכום פגישה בתיק');
     if (!open.length) issues.push('אין משימת המשך');
     else if (overdue.length) issues.push(`משימת ההמשך פתוחה ותאריכה עבר (${overdue.map(r => dm(r.due)).join(', ')})`);
