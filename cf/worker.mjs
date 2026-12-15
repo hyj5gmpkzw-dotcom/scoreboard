@@ -133,7 +133,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
         const gush = (text.match(/גוש\s*:?\s*(\d+)/) || [])[1] || '', chelka = (text.match(/חלקה\s*:?\s*(\d+)/) || [])[1] || '';
         const nm = name.replace(/גוש\s*:?\s*\d+|חלקה\s*:?\s*\d+/g, ' ').replace(/\s+/g, ' ').trim();
         const E = await import('./esign.mjs'), rec = await E.createSign(store, { phone, name: nm, gush, chelka, repId: repE ? repE[0].slice(5) : 'owner', repName: repE ? repE[1].name : 'חיים', chat });
-        const link = `https://scoreboard.haimarko-live.workers.dev/s/${rec.token}`;
+        const link = `${(await store.get('sign:base')) || 'https://scoreboard.haimarko-live.workers.dev'}/s/${rec.token}`;
         const r = await waSend(env, phone, `היי${nm ? ' ' + nm.split(' ')[0] : ''} 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\n${link}\n\nתודה! 🙏`);
         if (!r.ok) return waSend(env, chat, '❌ לא הצלחתי לשלוח ללקוח בווטסאפ: ' + (r.error || ''));
         return waSend(env, chat, `✍️ שלחתי ל${nm || phone} הסכם סודיות לחתימה בווטסאפ${gush ? ` (גוש ${gush}${chelka ? ' חלקה ' + chelka : ''})` : ''}.\nכשיחתום – אעלה לתיק בבמבי את ההסכם החתום + צילום התעודה ואעדכן אותך ✅`);
@@ -590,17 +590,18 @@ export class Store extends DurableObject {
   async twosignTest() { const st = this.ctx.storage; await st.delete('2sign:tok'); const c = (await st.get('2sign')) || {}; const out = [];
     for (const b of [{ GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret, RememberMe: false }, { GrantType: 'client', ClientId: c.clientId, ClientSecret: c.secret }]) { const r = await fetch('https://api.2sign.co.il/api/Account/LoginApi', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) }); out.push(r.status + ' ' + (await r.text()).slice(0, 400)); }
     return { secretTail: String(c.secret || '').slice(-4), out }; }
+  async setSignBase(b) { await this.ctx.storage.put('sign:base', b); }
   async signGet(t) { return this.ctx.storage.get('sg:' + t); }
   async signImg(t, n) { return this.ctx.storage.get(`sgimg:${t}:${n}`); }
   async signSubmit(t, b, meta, origin) {
     const st = this.ctx.storage, E = await import('./esign.mjs'), r = await E.submitSign(st, t, b, meta);
     if (!r.ok || r.already) return { ok: r.ok, error: r.error };
     const rec = r.rec, docs = await this.all(), c = docs['config/main'] || {}, who = rec.signers.map(s => s.name).join(' ו');
-    const base = `${origin}/s/${rec.token}`, files = [{ pdfFrom: `${base}/doc?k=${rec.k}`, name: 'nda-signed.pdf', mime: 'application/pdf', desc: 'הסכם סודיות חתום' }, ...rec.signers.map((s, i) => ({ url: `${base}/id${i + 1}.jpg?k=${rec.k}`, name: `id${i + 1}.jpg`, mime: 'image/jpeg', desc: 'צילום תעודה מזהה' + (rec.signers.length > 1 ? ' – ' + s.name : '') }))];
+    const pub = `${(await st.get('sign:base')) || origin}/s/${rec.token}`, base = `${origin}/s/${rec.token}`, files = [{ pdfFrom: `${base}/doc?k=${rec.k}`, name: 'nda-signed.pdf', mime: 'application/pdf', desc: 'הסכם סודיות חתום' }, ...rec.signers.map((s, i) => ({ url: `${base}/id${i + 1}.jpg?k=${rec.k}`, name: `id${i + 1}.jpg`, mime: 'image/jpeg', desc: 'צילום תעודה מזהה' + (rec.signers.length > 1 ? ' – ' + s.name : '') }))];
     const jobs = (await st.get('bambi:jobs')) || [];
     jobs.push({ id: Date.now().toString(36) + 'sg', status: 'pending', at: new Date().toISOString(), action: 'docs', rep: rec.repId || 'owner', repName: rec.repName || 'חיים', chat: rec.chat, phone: rec.phone, client: rec.signers[0].name, files, what: 'להעלות לתיק הלקוח: הסכם סודיות חתום + צילום תעודה מזהה', meeting: { client: rec.signers[0].name, ph5: '', date: '', time: '' } });
     await st.put('bambi:jobs', jobs.slice(-200));
-    await waSend(this.env, rec.phone, `תודה ${rec.signers[0].name.split(' ')[0]}! ✅ הסכם הסודיות נחתם בהצלחה.\nלעותק החתום:\n${base}/doc?k=${rec.k}`).catch(() => {});
+    await waSend(this.env, rec.phone, `תודה ${rec.signers[0].name.split(' ')[0]}! ✅ הסכם הסודיות נחתם בהצלחה.\nלעותק החתום:\n${pub}/doc?k=${rec.k}`).catch(() => {});
     const msg = `✍️ *${who}* חתם/ה על הסכם הסודיות ✅ (${rec.signers.length > 1 ? 'שני חותמים, ' : ''}עם צילום תעודה מזהה)\n📄 ${base}/doc?k=${rec.k}\nמעלה עכשיו לתיק בבמבי ואעדכן.`;
     const to = new Set([rec.chat, c.mgrPhone && waChat(c.mgrPhone)].filter(Boolean)); for (const x of to) await waSend(this.env, x, msg).catch(() => {});
     return { ok: true };
@@ -996,6 +997,7 @@ export default {
       if (b.groups) { const r = await fetch(`${greenBase(env)}/getChats/${env.GREEN_TOKEN}`); const j = await r.json().catch(() => []); return json((Array.isArray(j) ? j : []).filter(c => String(c.id || '').endsWith('@g.us')).map(c => ({ id: c.id, name: c.name || c.subject || '' }))); }
       if (b.leadsFix && Array.isArray(b.leadsFix)) { const out = []; for (const x of b.leadsFix) { const by = {}; for (const r of x.rows || []) by[r.rep] = (by[r.rep] || 0) + 1; const all0 = await db.all(), ent = all0['days/' + x.date]?.entries || {}, old = Object.keys(ent).filter(id => ent[id]?.leads != null).map(id => all0['reps/' + id]?.name).filter(Boolean); const names = [...new Set([...(x.names || []), ...Object.keys(by), ...old])]; const r = await db.ingest({ date: x.date, time: '23:00', activity: names.map(n => ({ name: n, leads: by[n] || 0 })), leadsList: { date: x.date, rows: x.rows } }); out.push([x.date, r.status]); } return json(out); }
       if (b.history) { const docs = await db.all(), r0 = docs['reps/' + b.history.rep], chatId = b.history.chat || (r0 && waChat(r0.phone)); const r = await fetch(`${greenBase(env)}/getChatHistory/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, count: b.history.count || 100 }) }); return json({ chatId, name: r0?.name, msgs: await r.json().catch(() => null) }); }
+      if (typeof b.signBase === 'string' && /^https:\/\/[a-z0-9.-]+$/.test(b.signBase)) { await db.setSignBase(b.signBase); return json({ ok: true }); }
       if (b.job && ['calshot', 'cancel', 'move-task'].includes(b.job.action)) { await db.queueJob(b.job); return json({ ok: true }); }
       if (b.job && b.job.action === 'agent-tasks') { await db.queueJob(b.job); return json({ ok: true }); }
       if (b.cron) return json(await db.cron());

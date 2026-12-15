@@ -46,6 +46,7 @@ const CSS = `
 .top{background:linear-gradient(135deg,#0f3d3e,#127475 55%,#1d8a8a);color:#fff;padding:22px 18px 28px;text-align:center}.logo{display:inline-block;background:rgba(255,255,255,.15);border-radius:10px;padding:2px 7px;margin-left:6px}.plat{text-align:center;font-size:12px;color:var(--muted);line-height:1.7;margin:6px 10px 0}
 .brand{font-weight:800;font-size:22px;letter-spacing:.3px}.brand small{display:block;font-weight:400;font-size:13px;opacity:.9;margin-top:6px;line-height:1.5}
 .wrap{max-width:760px;margin:-14px auto 40px;padding:0 12px}
+.jump{display:block;text-align:center;background:linear-gradient(135deg,#16a34a,#15803d);color:#fff;text-decoration:none;font-weight:800;font-size:17px;padding:14px;border-radius:12px;margin-bottom:12px;box-shadow:0 4px 14px rgba(22,163,74,.35)}
 .card{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 4px 18px rgba(11,42,74,.07);padding:18px;margin-bottom:14px}
 .card h2{margin:0 0 10px;font-size:17px;color:var(--navy)}
 .doc{font-family:'Frank Ruhl Libre',Heebo,serif;font-size:15px;line-height:1.75;max-height:52vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:16px 18px;background:#fcfdff}
@@ -88,6 +89,7 @@ export function signPageHtml(rec, origin) {
   if (Date.now() - rec.at > 30 * 864e5) return page('פג תוקף', `<div class="card done"><div class="ic">⌛</div><h2 style="color:#b42318">תוקף הקישור פג</h2><p>אפשר לבקש קישור חדש מהמתאם/ת.</p></div>`);
   const today = ilDate(Date.now());
   return page('מערכת חתימה דיגיטלית – מסמך לחתימה', `
+<a class="jump" href="#f" onclick="document.getElementById('f').scrollIntoView({behavior:'smooth'});return false">✍️ לתחתית המסמך ולחתימה – לחצו כאן ⬇</a>
 <div class="card"><h2>מסמך לחתימה: הסכם סודיות</h2><div style="font-size:14px;color:var(--muted);margin-bottom:10px">נשלח אליך מאת: <b>${COMPANY}</b><br>יש לקרוא את ההסכם, למלא פרטים, לצרף צילום תעודה מזהה ולחתום באצבע. לוקח פחות מ־2 דקות.</div>
 <div class="doc" id="doc">${agreement({ date: today, phone: fmtPhone(rec.phone), gush: rec.gush, chelka: rec.chelka, s1: { name: rec.name } })}</div></div>
 <form class="card" id="f" autocomplete="on" onsubmit="return false">
