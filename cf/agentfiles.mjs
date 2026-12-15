@@ -30,7 +30,7 @@ async function st0rep(store, chat, docs) { // agents only (coordinators' message
   const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && ('972' + String(r.phone).replace(/\D/g, '').replace(/^0/, '') + '@c.us') === chat); if (!e) return '';
   const { isAgent } = await import('./johnny.mjs'); return isAgent(e[1]) ? e[0].slice(5) : ''; }
 
-export async function understandFiles(env, list, text, quoted, today) {
+export async function understandFiles(env, list, text, quoted, today, last) {
   if (!env.ANTHROPIC_API_KEY || !list.length || !text) return null;
   const sys = `סוכן נדל"ן ענה בווטסאפ על רשימת לקוחות שהיו אצלו בפגישה. הוא מבוגר וכותב קצר, עם שגיאות. הבן לאיזה לקוח מהרשימה מתייחסת כל שורה (לפי מספר או שם, גם שם חלקי/שגוי) ומה לעשות.
 היום: ${today} (יום ${DAYS[dow(today)]}).
@@ -42,7 +42,9 @@ note: סיכום קצר ומקצועי בעברית של מה שהסוכן כת�
 date: תאריך המשימה הבאה YYYY-MM-DD. אם נאמר יום/תאריך – אותו. "כמה ימים" = עוד 3 ימים. "שבוע" = עוד 7. "כמה שבועות" = עוד 21. אם לא נאמר – "" (ברירת מחדל בקוד).
 time: HH:MM רק אם נאמרה שעה, אחרת "".
 החזר JSON בלבד: {"items":[{"n":מספר בשורה ברשימה,"action":"...","note":"...","date":"","time":""}]}. רק לקוחות שהוא כתב עליהם משהו.`;
-  const user = `הרשימה:\n${list.map((x, i) => `${i + 1}. ${x.client} (פגישה ${dm(x.date)})`).join('\n')}\n${quoted ? `\nהוא ענה על ההודעה: "${String(quoted).slice(0, 300)}"` : ''}\nההודעה שלו: "${text}"`;
+  const li = last ? last.items.map(y => list.findIndex(x => x.clientId === y.clientId) + 1).filter(n => n > 0) : [];
+  const ctx = li.length ? `\nההקשר: לפני ${Math.max(1, Math.round((Date.now() - last.at) / 6e4))} דקות הוא כתב על ${li.map(n => `${n}. ${list[n - 1].client}`).join(', ')} ("${String(last.text || '').slice(0, 200)}"), וג'וני ענה שרשם משימה. אם ההודעה החדשה לא מזכירה לקוח אחר (למשל "יום ראשון לחזור אליו", "תשים לשבוע הבא", "בעצם הוא לא מעוניין") – היא המשך/תיקון לאותו לקוח: החזר אותו עם התאריך/הפעולה החדשים.` : '';
+  const user = `הרשימה:\n${list.map((x, i) => `${i + 1}. ${x.client} (פגישה ${dm(x.date)})`).join('\n')}\n${quoted ? `\nהוא ענה על ההודעה: "${String(quoted).slice(0, 300)}"` : ''}${ctx}\nההודעה שלו: "${text}"`;
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 900, system: sys, messages: [{ role: 'user', content: user }] }) });
@@ -59,12 +61,24 @@ time: HH:MM רק אם נאמרה שעה, אחרת "".
 export async function agentFiles({ env, docs, store, chat, text, quoted, rep, today }) {
   if (!text || text.length < 4) return null;
   const list = await filesFor(store, docs, chat); if (!list.length) return null;
-  const items = await understandFiles(env, list, text, quoted, today); if (!items || !items.length) return null;
-  const jobs = (await store.get('bambi:jobs')) || [], id = Date.now().toString(36) + 'af';
-  jobs.push({ id, status: 'pending', at: new Date().toISOString(), action: 'agent-tasks', chat, agentName: rep.name, agentId: rep.id,
-    items: items.map(x => ({ client: x.client, clientId: x.clientId, meetTaskId: x.taskId, note: x.note, taskDate: x.taskDate, taskTime: x.taskTime, notInterested: x.action === 'not_interested' })) });
+  let last = await store.get('af:last:' + chat); if (last && Date.now() - last.at > 6 * 36e5) last = null;
+  const items = await understandFiles(env, list, text, quoted, today, last); if (!items || !items.length) return null;
+  const jobs = (await store.get('bambi:jobs')) || [], id = Date.now().toString(36) + 'af', fresh = [], L = [];
+  for (const x of items) {
+    const prev = last && last.items.find(y => y.clientId === x.clientId);
+    if (prev) { // a follow-up/correction to what he just wrote about this client -> change that task, don't open another (Haim 15.12, Roni case)
+      const pj = jobs.find(j => j.id === prev.job && j.status === 'pending'), pi = pj && pj.items.find(i => i.clientId === x.clientId);
+      if (pi) { pi.taskDate = x.taskDate; pi.taskTime = x.taskTime; pi.notInterested = x.action === 'not_interested'; pi.note = `${pi.note} | ${x.note}`.slice(0, 500); }
+      else if (x.action === 'not_interested') fresh.push(x);
+      else jobs.push({ id: id + 'm' + x.clientId, status: 'pending', at: new Date().toISOString(), action: 'move-task', clientId: x.clientId, match: 'מעקב אחרי פגישה', taskDate: x.taskDate, taskTime: x.taskTime, label: `משימת המעקב של ${x.client} (${rep.name})` });
+      L.push(x.action === 'not_interested' ? `✖️ *${x.client}* – לא מעוניין` : `🔄 *${x.client}* – העברתי את המשימה ל${DAYS[dow(x.taskDate)]} ${dm(x.taskDate)} ${x.taskTime}`);
+    } else { fresh.push(x); L.push(x.action === 'not_interested' ? `✖️ *${x.client}* – לא מעוניין` : `📌 *${x.client}* – משימה ל${DAYS[dow(x.taskDate)]} ${dm(x.taskDate)} ${x.taskTime}`); }
+  }
+  if (fresh.length) jobs.push({ id, status: 'pending', at: new Date().toISOString(), action: 'agent-tasks', chat, agentName: rep.name, agentId: rep.id,
+    items: fresh.map(x => ({ client: x.client, clientId: x.clientId, meetTaskId: x.taskId, note: x.note, taskDate: x.taskDate, taskTime: x.taskTime, notInterested: x.action === 'not_interested' })) });
   await store.put('bambi:jobs', jobs.slice(-200));
+  const keep = (last ? last.items.filter(y => !items.some(x => x.clientId === y.clientId)) : []);
+  await store.put('af:last:' + chat, { at: Date.now(), text: text.slice(0, 300), items: [...keep, ...items.map(x => ({ client: x.client, clientId: x.clientId, job: (!fresh.includes(x) && last?.items.find(y => y.clientId === x.clientId)?.job) || id }))] });
   const log = (await store.get('af:log')) || []; log.push({ at: Date.now(), rep: rep.name, text: text.slice(0, 300), items: items.map(x => [x.client, x.action, x.taskDate]) }); await store.put('af:log', log.slice(-100));
-  const L = items.map(x => x.action === 'not_interested' ? `• ${x.client} – לא מעוניין ✖️` : `• ${x.client} – משימה ל${DAYS[dow(x.taskDate)]} ${dm(x.taskDate)} ${x.taskTime}`);
-  return `👍 רשמתי בבמבי:\n${L.join('\n')}\n(משימות ישנות נסגרות)`;
+  return `👍 עודכן בבמבי\n\n${L.join('\n')}`;
 }
