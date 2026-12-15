@@ -1297,7 +1297,10 @@ async function runJob(page, ctx, file) {
       for (const bd of (job.bodies || [job.body])) { const r = await fetch(site + job.path, { method: 'POST', headers: { 'content-type': 'application/json', 'x-auth': tok }, body: JSON.stringify(bd) }); res.out.push({ req: bd, status: r.status, body: await r.text() }); } res.ok = true; delete job.code; save(); return res; }
     if (job.action === 'wa') { await waJob(job, res); delete job.code; save(); log('wa job', res.ok); return; }
     if (job.action === 'verify') { job._day = []; const r = await findMeeting(page, job); res.candidates = r.all; res.day = job._day; res.ok = true; save(); return; }
-    job._day = []; const { hit, all } = await findMeeting(page, job); res.candidates = all; res.day = job._day; delete job._day;
+    let hit, all = [];
+    const km = job.meeting || {};
+    if (km.taskId) hit = [{ taskId: String(km.taskId), clientId: String(km.clientId || ''), client: km.client || job.client || '', date: km.date || job.date, time: km.time || job.time, status: '', type: 'Appointment' }]; // we already know the exact meeting (15.12 – an English name failed the search)
+    else { job._day = []; ({ hit, all } = await findMeeting(page, job)); res.candidates = all; res.day = job._day; delete job._day; }
     if (hit.length !== 1) throw new Error(`found ${hit.length} matching meetings`);
     const mt = res.meeting = hit[0];
     const stamp = `${job.by || 'ג׳וני'} ${date} ${time}`;
