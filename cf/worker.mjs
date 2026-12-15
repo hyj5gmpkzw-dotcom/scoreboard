@@ -159,7 +159,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
   if (chat !== OWNER && text && !chat.endsWith('@g.us')) { // a rep answering "why did you stop working?"
     const ask = await store.get('offask:' + chat);
-    const notAnswer = /\?|כמה|איך|מתי|למה אתה|אתה שולח|לשלוח|זימון|תיאומים|פגישות|פגישה|סיכום|לקוח|במבי|משימה|להזיז|לבטל|לקבוע|תקבע|תזיז|תבטל/.test(text) || text.length > 120;
+    const notAnswer = ndaCmd || /0\d[\d\s-]{7,}/.test(text) || /סודיות|הסכם|מסמך|תעודת|ת"ז|תשלח|תישלח|שלח לי|תעביר|תבדוק|תפתח|לפתוח|\?|כמה|איך|מתי|למה אתה|אתה שולח|לשלוח|זימון|תיאומים|פגישות|פגישה|סיכום|לקוח|במבי|משימה|להזיז|לבטל|לקבוע|תקבע|תזיז|תבטל/.test(text) || text.length > 120;
     if (ask && Date.now() - ask.at < 3 * 3600e3 && !notAnswer) {
       await store.delete('offask:' + chat);
       const cfg = docs['config/main'] || {};
@@ -1134,6 +1134,7 @@ export default {
       if (b.jobPatch) return json(await db.jobPatch(b.jobPatch));
       if (b.setConv && /^\d+@c\.us$/.test(b.setConv.chat || '')) return json(await db.setConv(b.setConv));
       if (b.buttons && b.buttons.to) { const x = b.buttons; const r = await fetch(`${greenBase(env)}/sendInteractiveButtonsReply/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId: waChat(x.to), ...(x.header ? { header: x.header } : {}), body: x.body, ...(x.footer ? { footer: x.footer } : {}), buttons: x.buttons }) }); return json({ status: r.status, r: await r.text() }); }
+      if (b.replay && /^\d+@c\.us$/.test(b.replay.chat || '') && b.replay.text) { await db.waIn({ typeWebhook: 'incomingMessageReceived', idMessage: 'replay' + Date.now(), senderData: { chatId: b.replay.chat, sender: b.replay.chat }, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: b.replay.text } } }); return json({ ok: true }); }
       if (b.setKV) return json(await db.setKV(b.setKV));
       if (b.getKV) return json(await db.getKV(b.getKV));
       if (b.gasTest) return json(await db.gasTest(b.gasTest));
