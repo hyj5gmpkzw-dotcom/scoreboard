@@ -35,7 +35,7 @@ export async function ruleCmd(text) {
 const ACTIONS = `move_meeting {taskId,new_date,new_time,notes} – להזיז פגישה קיימת של השולח
 cancel_meeting {taskId,notes} – לבטל פגישה של השולח
 open_meeting {phone,date,time,notes} – פתיחת פגישה חדשה שתיאם בטוצ'אט (שיוך הליד אליו)
-meeting_summary {taskId,summary,followup_date,followup_time} – סוכן נותן סיכום פגישה / יעד המשך
+file_update {items:[{taskId,kind:"followup"|"not_interested",note,date,time}]} – סוכן מעדכן על לקוח/ות שנפגש איתם: סיכום, מתי לחזור, ביקש הצעה, לא מעוניין. גם הודעת המשך בלי שם ("יום ראשון לחזור אליו") = עדכון על הלקוח שדובר עליו ממש לפני. date YYYY-MM-DD רק אם נאמר יום/תאריך ("כמה ימים"=+3, "שבוע"=+7), אחרת "". note = סיכום קצר ומקצועי של מה שכתב (בלי להמציא).
 absence_reason {reason} – מתאם מסביר למה הפסיק לעבוד
 my_stats {period:today|week|month} – שואל על הנתונים שלו
 client_status {taskId} – שואל על אישור הגעה / מצב לקוח
@@ -68,7 +68,7 @@ ${ACTIONS}
 
 function context(docs, rep, today, time) {
   const mine = [], recent = [];
-  for (let d = addD(today, -3); d <= addD(today, 14); d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
+  for (let d = addD(today, rep.agent || /סוכן/.test(rep.role || '') ? -14 : -3); d <= addD(today, 14); d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
     const isMine = m.rep === rep.id || (m.users || []).includes(rep.id); if (!isMine) continue;
     const st = m.canc ? 'בוטל' : m.arr === 1 ? 'הגיע' : m.arr === 0 ? 'לא הגיע' : d < today ? 'לא סומן' : 'פתוחה';
     (d >= today ? mine : recent).push(`${m.taskId} | ${DAYS[dow(d)]} ${dm(d)} ${m.time} | ${m.client} …${String(m.phone || '').slice(-4)} | ${st}${m.rep !== rep.id ? ' (משתתף)' : ''}`);
@@ -76,13 +76,13 @@ function context(docs, rep, today, time) {
   return `היום: יום ${DAYS[dow(today)]} ${today}, השעה ${time}.
 השולח: ${rep.name} (${rep.role || (rep.agent ? 'סוכן' : 'מתאם')}).
 הפגישות שלו מהיום ו־14 יום קדימה:\n${mine.slice(0, 40).join('\n') || '—'}
-פגישות שלו מ־3 הימים האחרונים:\n${recent.slice(0, 20).join('\n') || '—'}`;
+פגישות שלו שכבר עברו (אחרונים):\n${recent.slice(0, 40).join('\n') || '—'}`;
 }
 
 async function callModel(env, model, system, user) {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model, max_tokens: 500, system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: user }] })
+    body: JSON.stringify({ model, max_tokens: 800, system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: user }] })
   });
   if (!r.ok) return { error: 'http ' + r.status + ' ' + (await r.text()).slice(0, 150) };
   const j = await r.json(), t = (j.content || []).map(x => x.text || '').join(''), m = /\{[\s\S]*\}/.exec(t);

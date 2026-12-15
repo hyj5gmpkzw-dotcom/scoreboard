@@ -63,6 +63,30 @@ export async function agentFiles({ env, docs, store, chat, text, quoted, rep, to
   const list = await filesFor(store, docs, chat); if (!list.length) return null;
   let last = await store.get('af:last:' + chat); if (last && Date.now() - last.at > 6 * 36e5) last = null;
   const items = await understandFiles(env, list, text, quoted, today, last); if (!items || !items.length) return null;
+  return applyItems({ store, chat, rep, items, last, text });
+}
+
+// Johnny 2 first (sees the last 15 messages): file updates are executed here; a focused question is sent as is. null -> old flow.
+export async function agentViaJ2({ env, docs, store, chat, text, quoted, rep, today, now }) {
+  const J2 = await import('./johnny2.mjs');
+  const { isAgent } = await import('./johnny.mjs'); if (!isAgent(rep)) return null;
+  const d = await J2.decide(env, docs, { ...rep, agent: true }, chat, text, quoted, now);
+  const lg = (await store.get('j2:agent')) || []; lg.push({ at: Date.now(), rep: rep.name, text: text.slice(0, 200), d: d && { a: d.action, args: d.args, r: d.reply, c: d.confidence, e: d.error } }); await store.put('j2:agent', lg.slice(-60));
+  if (!d || d.error || (d.confidence ?? 1) < 0.6) return null;
+  if (d.action === 'ask' && d.reply) return d.reply;
+  if (d.action !== 'file_update') return null;
+  const list = await filesFor(store, docs, chat), items = [];
+  for (const x of d.args?.items || []) {
+    const f = list.find(y => String(y.taskId) === String(x.taskId)); if (!f || !['followup', 'not_interested'].includes(x.kind)) continue;
+    let dd = /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date > today ? x.date : addD(today, 1); dd = work(dd);
+    items.push({ ...f, action: x.kind, note: String(x.note || text).slice(0, 400), taskDate: dd, taskTime: /^\d{1,2}:\d{2}$/.test(x.time || '') ? x.time.padStart(5, '0') : '12:00' });
+  }
+  if (!items.length) return null;
+  let last = await store.get('af:last:' + chat); if (last && Date.now() - last.at > 6 * 36e5) last = null;
+  return applyItems({ store, chat, rep, items, last, text });
+}
+
+async function applyItems({ store, chat, rep, items, last, text }) {
   const jobs = (await store.get('bambi:jobs')) || [], id = Date.now().toString(36) + 'af', fresh = [], L = [];
   for (const x of items) {
     const prev = last && last.items.find(y => y.clientId === x.clientId);

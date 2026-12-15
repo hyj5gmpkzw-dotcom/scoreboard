@@ -264,7 +264,9 @@ async function waIncoming(env, docs, body, store, approveFn) {
   }
   if (chat !== OWNER && chat.endsWith('@c.us') && text && !/\?\s*$/.test(text)) { // agent's short answers about his files -> Bambi work, no questions asked (15.12)
     const rp = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat).map(([k, r]) => ({ ...r, id: k.slice(5) }))[0];
-    if (rp) { try { const { agentFiles } = await import('./agentfiles.mjs'); const q = String(md.quotedMessage?.textMessage || md.quotedMessage?.extendedTextMessage?.text || '');
+    if (rp) { try { const { agentFiles, agentViaJ2 } = await import('./agentfiles.mjs'); const q = String(md.quotedMessage?.textMessage || md.quotedMessage?.extendedTextMessage?.text || '');
+      let j2 = null; try { j2 = await agentViaJ2({ env, docs, store, chat, text, quoted: q, rep: rp, today: ilNow().date, now: ilNow() }); } catch (e) { await store.put('af:j2err', String(e && e.stack || e).slice(0, 300)); }
+      if (j2) return waSend(env, chat, j2);
       const a = await agentFiles({ env, docs, store, chat, text, quoted: q, rep: rp, today: ilNow().date }); if (a) return waSend(env, chat, a); } catch (e) { await store.put('af:err', String(e && e.stack || e).slice(0, 300)); } }
   }
   if (chat !== OWNER && chat.endsWith('@c.us') && text && /סיימתי|סידרתי|עדכנתי|טיפלתי|בוצע|טופל/.test(text)) { // agent done with the urgent files (14.12)
