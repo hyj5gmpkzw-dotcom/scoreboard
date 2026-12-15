@@ -43,7 +43,7 @@ reply: רק ל-greeting/other: תשובה קצרה, חמה ואנושית בעב
 // Answer a question about the team's numbers from a data snapshot (numbers come from the system, not invented).
 export async function answer(env, question, snapshot) {
   if (!env.ANTHROPIC_API_KEY) return null;
-  const sys = `אתה ג'וני, העוזר של חיים מרקו (מנכ"ל דרך ארץ). ענה בעברית, קצר וברור לווצאפ (עד 8 שורות), רק לפי הנתונים ב-JSON. אם הנתון לא קיים – אמור שאין לך אותו. בלי להמציא. מספרים עגולים. אפשר אימוג'י אחד-שניים.`;
+  const sys = `אתה ג'וני, העוזר של חיים מרקו (מנכ"ל דרך ארץ). ענה בעברית, קצר וברור לווצאפ (עד 8 שורות), רק לפי הנתונים ב-JSON. אם הנתון לא קיים – אמור שאין לך אותו. בלי להמציא. מספרים עגולים.\nעיצוב (חובה, האנשים פשוטים): שורות קצרות – רעיון אחד בכל שורה. אימוג'י מתאים בתחילת שורות חשובות (📅 🕐 👤 ✅ ⚠️ 📌 📞). *הדגשה* לשמות ולמספרים. שורה ריקה בין חלקים. בלי פסקאות ארוכות ובלי מילים גבוהות.`;
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
       body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 900, system: sys, messages: [{ role: 'user', content: `נתונים:\n${JSON.stringify(snapshot)}\n\nשאלה: ${question}` }] }) });

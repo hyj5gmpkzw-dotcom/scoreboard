@@ -335,7 +335,7 @@ export async function verifySend({ docs, st, send, date }) {
 // Client FAQ – only logistics from the invite itself. Anything about the deal / price / land -> forward to the coordinator.
 async function clientFaq(env, inv, rep, q) {
   const place = inv.kind === 'zoom' ? `פגישת זום. קישור: ${inv.zoom || 'יישלח לפני הפגישה'}` : inv.kind === 'home' ? `נציג מגיע לבית הלקוח${inv.addr ? ' (' + inv.addr + ')' : ''}` : "משרדי ח.מ דרך ארץ, מגדל H חג'ג' – My Tower, קומה 9, בני ברק. חניה: חניון בר כוכבא 2 (צמוד לבניין), הסדר עם פנגו – להביא את פתק החניה. Waze: https://waze.com/ul/hsv8y8";
-  const sys = `אתה ג'וני, עוזר וירטואלי של ח.מ דרך ארץ. לקוח שנקבעה לו פגישה כתב הודעה. ענה *רק* על שאלות לוגיסטיות לפי הפרטים כאן, בעברית, קצר וחם (עד 3 שורות, אימוג'י אחד).
+  const sys = `אתה ג'וני, עוזר וירטואלי של ח.מ דרך ארץ. לקוח שנקבעה לו פגישה כתב הודעה. ענה *רק* על שאלות לוגיסטיות לפי הפרטים כאן, בעברית, קצר וחם (עד 4 שורות קצרות, כל רעיון בשורה, אימוג'י בתחילת שורה).
 פרטי הפגישה: ${fullDay(inv.date)} בשעה ${inv.time}. מקום: ${place}. ${isFem(rep) ? 'מתאמת' : 'מתאם'} הפגישה: ${repFirst(rep)} ${fmtPhone(rep.phone)}. הפגישה בדרך כלל כשעה. מותר ורצוי להגיע עם בן/בת זוג או שותף.
 אם ההודעה היא שאלה על ההשקעה / מחיר / הקרקע / תשואה / חוזה / משהו שלא מופיע כאן, או שזו לא שאלה בכלל – forward=true.
 החזר JSON בלבד: {"forward":true/false,"answer":"..."}`;

@@ -25,6 +25,7 @@ const mgrTargets = (docs, list) => { const g = (docs['config/main'] || {}).mgrGr
 const MGR_INTRO = 'היי 👋 מעכשיו לא אטריד אתכם בפרטי בנושא העדרויות.\nאודיע כאן על כל יציאה מהמערכת וחזרה לעבודה (בימים א׳–ה׳, 08:30–18:30),\nוב־18:30 אעדכן סיכום: כמה זמן נעדר כל עובד בסה״כ.\n– ג׳וני 🤖';
 const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) return to; let d = to.replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '972' + d.slice(1); return d.length >= 11 ? d + '@c.us' : ''; };
 async function waSend(env, to, message, quotedMessageId) {
+  if (typeof message === 'string' && !message.includes('\n') && message.length > 110 && !/https?:/.test(message)) message = message.replace(/([.!?…])\s+(?=\S)/g, '$1\n').replace(/\s+–\s+/g, '\n– '); // Haim 15.12: no walls of text
   if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
   const chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };
   if (OUTCAP.has(chatId) && typeof message === 'string' && J2.FAIL.test(message)) { OUTCAP.get(chatId).held.push(message); return { ok: true, id: 'held' }; }
@@ -988,7 +989,7 @@ export class Store extends DurableObject {
       if ((cfg.noAlert || ['יבגני', 'אייל', 'בן ראובני', 'עידו', 'חיים מרקו']).some(n => n.includes(' ') ? String(rep.name || '').includes(n) : first === n) || rep.noAlert) continue;
       day.offAlert[id].sent = true; // not coordinators: Yevgeni (technical), Eyal, Ben Reuveni, Ido, Haim
       if (rep.phone) {
-        await waSend(env, rep.phone, `היי ${first}, ראיתי שהבמבי שלך כבוי מ־${lg.last} (כבר ${now - last} דקות) ו${fem ? 'את' : 'אתה'} גם לא ${fem ? 'מחוברת' : 'מחובר'} לטוצ'אט.\nלמה ${fem ? 'הפסקת' : 'הפסקת'} את העבודה? ${fem ? 'כתבי' : 'כתוב'} לי בקצרה 🙏\nואם זו טעות – ${fem ? 'התחברי' : 'התחבר'} מחדש לבמבי.`);
+        await waSend(env, rep.phone, [`היי ${first} 👋`, '', `🔴 הבמבי שלך כבוי מ־*${lg.last}* (כבר ${now - last} דק׳)`, `📵 ${fem ? 'את' : 'אתה'} גם לא ${fem ? 'מחוברת' : 'מחובר'} לטוצ'אט`, '', `❓ למה ${fem ? 'הפסקת' : 'הפסקת'}? ${fem ? 'כתבי' : 'כתוב'} לי בקצרה 🙏`, `🔁 אם זו טעות – ${fem ? 'התחברי' : 'תתחבר'} מחדש לבמבי`].join('\n'));
         await this.ctx.storage.put('offask:' + waChat(rep.phone), { id, name: rep.name, since: lg.last, at: Date.now() });
       }
       for (const ph of mgrList()) await waSend(env, ph, `⚠️ ${rep.name || 'מתאם'} הפסיק${fem ? 'ה' : ''} לעבוד: הבמבי כבוי מ־${lg.last} (כבר ${now - last} דק׳) וגם לא פעיל${fem ? 'ה' : ''} בטוצ'אט.\nשאלתי ${fem ? 'אותה' : 'אותו'} למה – אעביר לכם את התשובה.`);
