@@ -547,6 +547,7 @@ export class Store extends DurableObject {
     }
   }
   async queueJob(j) { const st = this.ctx.storage, jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'aj', status: 'pending', at: new Date().toISOString(), ...j }); await st.put('bambi:jobs', jobs.slice(-200)); }
+  async getKV(k) { if (!/^(j2:agent|af:log|af:err|af:j2err|j2:lastErr|(af:last|c2):\d+@c\.us)$/.test(k || '')) return { ok: false }; return { v: await this.ctx.storage.get(k) }; }
   async setKV(p) { if (!/^(gas|2sign|inv:mode|(urgent|dispute|statsAsk):\d+@c\.us)$/.test(p.key || '')) return { ok: false }; await this.ctx.storage.put(p.key, p.value); return { ok: true }; }
   async gasTest(email) { const { gasCall } = await import('./invites.mjs'); return gasCall(this.ctx.storage, { action: 'invite', email, start: new Date(Date.now() + 864e5).toISOString(), title: 'בדיקה – זימון מג׳וני (אפשר למחוק)', description: 'בדיקת חיבור המייל של ג׳וני.' }); }
   async setConv(p) { await this.ctx.storage.put('assist:conv:' + p.chat, { ...p.value, at: Date.now() }); return { ok: true }; }
@@ -1094,6 +1095,7 @@ export default {
       if (b.jobPatch) return json(await db.jobPatch(b.jobPatch));
       if (b.setConv && /^\d+@c\.us$/.test(b.setConv.chat || '')) return json(await db.setConv(b.setConv));
       if (b.setKV) return json(await db.setKV(b.setKV));
+      if (b.getKV) return json(await db.getKV(b.getKV));
       if (b.gasTest) return json(await db.gasTest(b.gasTest));
       if (b.twosignTest) return json(await db.twosignTest());
       if (b.green && /^(getStateInstance|getSettings|lastIncomingMessages|getWaSettings)$/.test(b.green)) { const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, ''); const r = await fetch(`${base}/waInstance${env.GREEN_ID}/${b.green}/${env.GREEN_TOKEN}${b.green === 'lastIncomingMessages' ? '?minutes=60' : ''}`); const t = await r.text(); return json({ status: r.status, body: t.slice(0, 6000) }); }
