@@ -55,6 +55,26 @@ async function bye(store, chat, name, fem) {
   let i = Math.floor(Math.random() * BYES.length); if (i === last) i = (i + 1) % BYES.length; await store.put(k, i);
   return BYES[i][fem ? 1 : 0].replace('{n}', name);
 }
+let CURQ = '';
+// A coordinator says a client confirmed -> mark THAT meeting as confirmed and say exactly what was marked (Haim 15.12: no empty cheers)
+async function confirmReply(store, docs, rep, text, today) {
+  const src = `${CURQ}\n${text}`, out = [];
+  for (let d = today; d <= addDays(today, 7); d = addDays(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
+    if (m.canc || !(m.rep === rep.id || (m.users || []).includes(rep.id))) continue;
+    const w = String(m.client || '').split(/\s+/).filter(x => x.length > 1);
+    const full = w.length && src.includes(w.join(' ')), firstHit = w.length && new RegExp(`(^|[^\\p{L}])${w[0]}([^\\p{L}]|$)`, 'u').test(src);
+    if (full || firstHit) out.push({ m, d, score: full ? 2 : 1 });
+  }
+  const best = out.filter(x => x.score === Math.max(...out.map(y => y.score)));
+  const uniq = [...new Map(best.map(x => [x.m.taskId, x])).values()];
+  if (uniq.length !== 1) return null;
+  const { m, d } = uniq[0], k = 'doc:days/' + d, day = await store.get(k), x = day?.cal?.find(y => y.taskId === m.taskId);
+  if (x) { x.conf = 1; await store.put(k, day); }
+  const inv = await store.get('inv:' + m.taskId); if (inv) { inv.conf = inv.conf || Date.now(); await store.put('inv:' + m.taskId, inv); }
+  const DN = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'], dd = new Date(d + 'T12:00:00Z');
+  return `✅ סימנתי שהגעה מאושרת\n\n👤 *${m.client}*\n📅 ${d === today ? 'היום' : d === addDays(today, 1) ? 'מחר' : 'יום ' + DN[dd.getUTCDay()]} ${+d.slice(8, 10)}.${+d.slice(5, 7)} בשעה ${m.time}`;
+}
+const addDays = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 async function cheer(store, chat, fem) {
   const k = 'assist:cheer:' + chat, last = (await store.get(k)) ?? -1;
   let i = Math.floor(Math.random() * CHEERS.length); if (i === last) i = (i + 1) % CHEERS.length;
@@ -100,6 +120,7 @@ export async function assist({ env, docs, store, send, body, owner }) {
   const sd = body.senderData || {}, chat = sd.chatId || '', md = body.messageData || {};
   const text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
   if (!text) return false;
+  CURQ = String(md.quotedMessage?.textMessage || md.quotedMessage?.extendedTextMessage?.text || md.extendedTextMessageData?.quotedMessage?.textMessage || '');
   const cfg = docs['config/main'] || {}, { date: today } = ilNow();
 
   // 1) company group: offer help to the coordinator who asked to move / cancel
@@ -191,8 +212,8 @@ export async function assist({ env, docs, store, send, body, owner }) {
   }
   if (!c && /(^|\s|\.)(ביי|ביייי+|להתראות|לילה טוב|ערב טוב|נתראה|bye|סיימתי להיום)(\s|[.!]|$)/i.test(text) && text.length < 40) { await say(await bye(store, chat, first(rep.name), G('', 'f') === 'f')); return true; }
   // coordinator reports that tomorrow's meetings were confirmed – nothing to do, just cheer
-  const CONF = /(אישר|אישרו|אישרה|מאושר|מאושרת|מאושרים|מאושרות|וידאתי|אימתתי|הגעה מאושרת|כולם מגיעים|מגיעים מחר)/;
-  if (!c && CONF.test(text) && !/להזיז|לבטל|ביטל|לא מגיע|לא יגיע|לשנות/.test(text)) { await store.put('assist:conf:' + chat, Date.now()); await say(await cheer(store, chat, G('', 'f') === 'f')); return true; }
+  const CONF = /((?<!לא )מגיע(ה|ים)? מחר|(?<!לא )יגיע|אישר|אישרו|אישרה|מאושר|מאושרת|מאושרים|מאושרות|וידאתי|אימתתי|הגעה מאושרת|כולם מגיעים|מגיעים מחר)/;
+  if (!c && CONF.test(text) && !/להזיז|לבטל|ביטל|לא מגיע|לא יגיע|לשנות/.test(text)) { await store.put('assist:conf:' + chat, Date.now()); const cr = await confirmReply(store, docs, rep, text, today); if (cr) { await say(cr); return true; } }
   if (!c && /^\s*(לשניהם|לכולם|כולם|שניהם|גם|כן)\s*[.!]?\s*$/.test(text) && Date.now() - ((await store.get('assist:conf:' + chat)) || 0) < 30 * 60e3) { await say('מעולה 👌🏆'); return true; }
   // The coordinator answers about the client Johnny just wrote to her about (e.g. "📩 מוריס כתב…") – no need to repeat the name.
   const fph = String(chat).replace(/@c\.us$/, '').replace(/^972/, '0'), focus = await store.get('focus:' + fph);
@@ -373,7 +394,7 @@ async function brainRoute({ u, docs, store, say, rep, G, today, ck, save, chat, 
     await say(`בשמחה 👍 ${G('שלח', 'שלחי')} לי עכשיו את ${(u.docs || []).length ? u.docs.map(k => k === 'id' ? 'תעודת הזהות' : 'הסכם הסודיות').join(' ואת ') : 'המסמכים'}${u.phone || u.phone_tail ? '' : `, ואת מספר הטלפון של הלקוח`}.`);
     return true;
   }
-  if (u.intent === 'confirmed') { await store.put('assist:conf:' + chat, Date.now()); await say(await cheer(store, chat, G('', 'f') === 'f')); return true; }
+  if (u.intent === 'confirmed') { await store.put('assist:conf:' + chat, Date.now()); const cr = await confirmReply(store, docs, rep, text, today); await say(cr || `👍 איזה לקוח אישר הגעה?\n${G('כתוב', 'כתבי')} לי את השם ואסמן בלוח`); return true; }
   if (!['move_time', 'move_day', 'cancel'].includes(u.intent)) {
     if (u.reply && (u.intent === 'greeting' || u.intent === 'other')) { const help = /מה אתה (יודע|יכול)|עזרה|איך אתה עוזר|help/.test(text); await say(u.reply + (help ? `\nאני יכול לעזור לך להזיז / לבטל פגישה שלך, לפתוח פגישה שתיאמת בטוצ'אט, או להעלות מסמכים ללקוח.` : '')); return true; }
     return false;
