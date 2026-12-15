@@ -79,7 +79,7 @@ const page = (title, body) => `<!doctype html><html lang="he" dir="rtl"><head><m
 export async function createSign(st, o) {
   const token = rnd(22), k = rnd(20);
   const rec = { token, k, phone: String(o.phone || '').replace(/\D/g, ''), name: (o.name || '').trim(), gush: o.gush || '', chelka: o.chelka || '', repId: o.repId || '', repName: o.repName || '', chat: o.chat || '', at: Date.now(), status: 'sent', version: VERSION };
-  await st.put('sg:' + token, rec);
+  await st.put('sg:' + token, rec); await st.put('sg:phone:' + rec.phone, token);
   return rec;
 }
 
@@ -183,4 +183,12 @@ ${(rec.signers || []).map((s, i) => `חותם/ת ${i + 1}: ${esc(s.name)}, ת״�
 <div class="ann"><div class="hdr"><div class="b">נספח – צילום תעודה מזהה</div><div class="s">${esc(s1?.name || '')}${s2 ? ' · ' + esc(s2.name) : ''}</div></div>
 ${(rec.signers || []).map((s, i) => `<div><b>${esc(s.name)}</b> · ת״ז ${esc(s.id)}<br><img src="/s/${rec.token}/id${i + 1}.jpg?k=${rec.k}" alt="תעודה מזהה"></div>`).join('')}</div>
 </div></body></html>`;
+}
+
+// A client writes that the signing link doesn't open / expired -> tell him the project manager will send a new one; tell the sender.
+export async function linkTrouble(st, chat, text) {
+  if (!/(קישור|לינק|הלינק|הקישור|דף|אתר)/.test(text) || !/(לא נפתח|לא עובד|לא נטען|לא מצליח|לא מצליחה|פג|תקוע|שגיאה|לא נכנס|לא עולה)/.test(text)) return null;
+  const phone = '0' + chat.replace(/@c\.us$/, '').replace(/^972/, ''), tok = await st.get('sg:phone:' + phone); if (!tok) return null;
+  const rec = await st.get('sg:' + tok); if (!rec || rec.status === 'signed' || Date.now() - rec.at > 7 * 864e5) return null;
+  return rec;
 }

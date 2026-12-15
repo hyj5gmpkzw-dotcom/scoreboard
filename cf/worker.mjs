@@ -89,6 +89,17 @@ async function waIncoming(env, docs, body, store, approveFn) {
   }
   if (!chat.endsWith('@g.us') && chat !== OWNER) { // a client answering his meeting invite
     const cfg = docs['config/main'] || {}, staff = new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone, ...Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([, r]) => r.phone)].filter(Boolean).map(waChat));
+    if (!staff.has(chat) && text) { // client: "the signing link doesn't open" -> project manager sends a new one (Haim 15.12)
+      const E = await import('./esign.mjs'), rec = await E.linkTrouble(store, chat, text);
+      if (rec) {
+        const fem = /^(ימית|מאי|מיכל)/.test(rec.repName || ''), pm = rec.repName && rec.repName !== 'חיים' ? rec.repName.split(' ')[0] : '';
+        await waSend(env, chat, `תודה שעדכנת 🙏 העברתי את הבקשה שלך ${pm ? `ל${pm}, ${fem ? 'מנהלת' : 'מנהל'} הפרויקט` : 'למנהל הפרויקט הרלוונטי'}.\n${pm ? (fem ? 'היא תשלח' : 'הוא ישלח') : 'הוא ישלח'} לך קישור חדש לחתימה בהקדם 😇`);
+        const c = docs['config/main'] || {}, cl = rec.signers?.[0]?.name || rec.name || rec.phone;
+        const msg = `⚠️ ${cl} (${rec.phone}) כתב/ה שהקישור לחתימה על הסכם הסודיות לא נפתח:\n"${text.slice(0, 200)}"\nלשליחת קישור חדש – לכתוב לג׳וני:\n*תשלח הסכם סודיות ל ${rec.phone}${rec.name ? ' ' + rec.name : ''}*`;
+        for (const x of new Set([rec.chat, c.mgrPhone && waChat(c.mgrPhone)].filter(Boolean))) await waSend(env, x, msg);
+        return;
+      }
+    }
     if (!staff.has(chat)) { const { clientReply } = await import('./invites.mjs'); if (await clientReply({ env, docs, st: store, send: (to, t) => waSend(env, to, t), chat, text: text || md.extendedTextMessageData?.text || '', md, waGroup: cfg.waGroup })) return; }
   }
   if (text && /סוד(י)?ות/.test(text)) text = text.replace(/\+?972[\s-]*/g, '0').replace(/\b0(0\d)/g, '$1');
