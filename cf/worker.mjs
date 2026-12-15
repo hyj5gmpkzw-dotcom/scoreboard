@@ -848,7 +848,7 @@ export class Store extends DurableObject {
   async bambiJobDone(r) {
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], j = jobs.find(x => x.id === r.id);
     if (!j || j.status === 'done' || j.status === 'failed') return { ok: false, error: 'unknown or finished job' };
-    for (const k of ['case', 'prevOwner', 'client', 'openTasks', 'notFound', 'spy', 'contract', 'status', 'newStatus', 'rows']) if (r[k] !== undefined) j[k] = r[k];
+    for (const k of ['case', 'prevOwner', 'client', 'openTasks', 'notFound', 'spy', 'contract', 'status', 'newStatus', 'rows', 'items']) if (r[k] !== undefined) j[k] = r[k];
     if (r.needApproval) { // send the client-file screenshot + question to Haim and Ido; their "1"/"2" decides
       j.status = 'approval'; await s.put('bambi:jobs', jobs);
       const cfg = (await this.all())['config/main'] || {};
