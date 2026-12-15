@@ -91,7 +91,9 @@ async function waIncoming(env, docs, body, store, approveFn) {
     const cfg = docs['config/main'] || {}, staff = new Set([cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone, ...Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([, r]) => r.phone)].filter(Boolean).map(waChat));
     if (!staff.has(chat)) { const { clientReply } = await import('./invites.mjs'); if (await clientReply({ env, docs, st: store, send: (to, t) => waSend(env, to, t), chat, text: text || md.extendedTextMessageData?.text || '', md, waGroup: cfg.waGroup })) return; }
   }
-  if (await docsFlow({ docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
+  const ndaCmd = chat.endsWith('@c.us') && text && /סודיות/.test(text) && /שלח|תשלח|לשלוח/.test(text) && /0\d[\d\s-]{7,}/.test(text);
+  if (ndaCmd) await store.delete('docs:conv:' + chat); // the NDA command wins over a pending documents conversation
+  if (!ndaCmd && await docsFlow({ docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
   if (chat !== OWNER && text && !chat.endsWith('@g.us')) { // a rep answering "why did you stop working?"
     const ask = await store.get('offask:' + chat);
@@ -119,13 +121,13 @@ async function waIncoming(env, docs, body, store, approveFn) {
       return;
     }
   }
-  if (chat.endsWith('@c.us') && text && /הסכם\s*(ה)?סודיות/.test(text) && /שלח|תשלח|לשלוח/.test(text) && /0\d[\d\s-]{7,}/.test(text)) {
+  if (ndaCmd) {
     const { isAgent } = await import('./johnny.mjs');
     const repE = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat);
     const okUser = chat === OWNER || (repE && (isAgent(repE[1]) || /^גולן/.test(repE[1].name || '')));
     if (okUser) {
       const phone = text.match(/0\d[\d\s-]{7,}/)[0].replace(/\D/g, ''), email = (text.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [])[0] || '';
-      const name = text.replace(/0\d[\d\s-]{7,}/, ' ').replace(email, ' ').replace(/תשלח|שלח|לשלוח|הסכם\s*(ה)?סודיות|ל(?=\s)|ללקוח|לקוח|בבקשה|את|ה?שם|טלפון|:|,/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
+      const name = text.replace(/0\d[\d\s-]{7,}/, ' ').replace(email, ' ').replace(/תשלח|שלח|לשלוח|הסכם\s*(ה)?סודיות|סודיות|ל(?=\s)|ללקוח|לקוח|בבקשה|את|ה?שם|טלפון|:|,/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 40);
       if (!/חתימה ירוקה|2sign/i.test(text)) { // default: our own signing page
         const gush = (text.match(/גוש\s*:?\s*(\d+)/) || [])[1] || '', chelka = (text.match(/חלקה\s*:?\s*(\d+)/) || [])[1] || '';
         const nm = name.replace(/גוש\s*:?\s*\d+|חלקה\s*:?\s*\d+/g, ' ').replace(/\s+/g, ' ').trim();
