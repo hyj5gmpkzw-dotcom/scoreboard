@@ -121,6 +121,9 @@ async function waIncoming(env, docs, body, store, approveFn) {
     const ok = /(?:מפתח|key)\s*(?:תמלול|openai)?\s*[:\-]\s*(sk-[\w\-]{20,})/i.exec(text);
     if (ok && /תמלול|openai/i.test(text)) { await store.put('openai', { key: ok[1], at: Date.now() }); return waSend(env, OWNER, '🔐 שמרתי את מפתח התמלול (רק בזיכרון המאובטח שלי).\nמעכשיו אפשר לשלוח לי הודעות קוליות 🎙️\nכדאי למחוק עכשיו את ההודעה עם המפתח מהצ\'אט 🙏'); }
     const rc = await J2.ruleCmd(text); if (rc) return waSend(env, OWNER, rc);
+    if (/^\s*(דוח|בדיקת|בדוק)\s*(ה)?תיקים|דוח מעקבים|דוח פגישות סוכנים/.test(text)) { const { date } = ilNow(), list = [], from = new Date(Date.parse(date + 'T12:00:00Z') - 14 * 864e5).toISOString().slice(0, 10);
+      for (let d = from; d <= date; d = new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10)) for (const m of docs['days/' + d]?.cal || []) if (m.arr === 1 && m.taskId && m.clientId) list.push({ date: d, time: m.time, client: m.client, taskId: m.taskId, clientId: m.clientId, rep: m.rep, users: m.users || [] });
+      const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'sr', status: 'pending', at: new Date().toISOString(), action: 'meeting-review', chat: OWNER, report: 1, from, to: date, list }); await store.put('bambi:jobs', jobs.slice(-200)); const n = list.length; return waSend(env, OWNER, `🔎 בודק ${n} תיקי פגישות שהתקיימו ב־14 הימים האחרונים – לכל אחד: סגור / יש משימת המשך / חסר ⏳\nהדוח יגיע אליך בלבד (בלי הודעות לסוכנים), בדרך כלל תוך 10–20 דקות.`); }
     if (/כמה לידים|לידים (היום|לכל מתאם|לפי מתאם|שקיבל)|דוח לידים/.test(text) && !/חדשים|כתר/.test(text)) { const { leadsByRep } = await import('./johnny.mjs'); return waSend(env, OWNER, leadsByRep(docs, ilNow().date)); }
     const cm = /^\s*(?:השוואה|צל|ג['׳]?וני 2)\s*(\d+)?\s*$/.exec(text); if (cm) { const t = await J2.compareText(Math.min(30, +(cm[1] || 8))); for (let i = 0; i < t.length; i += 3800) await waSend(env, OWNER, t.slice(i, i + 3800)); return; }
   }
@@ -367,7 +370,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (/עצור.*פגישות (ה)?סוכנים/.test(text)) { await store.delete('agm:ready'); return waSend(env, OWNER, '⏸️ עצרתי את רשימת הפגישות לסוכנים.'); }
   if (/פגישות (ה)?סוכנים|דוגמ.*סוכנים/.test(text)) { // preview of the 09:00 agents' lists, to Haim only
     const { isAgent, agentMeetings } = await import('./johnny.mjs'), out = [];
-    for (const [k, r] of Object.entries(docs)) if (k.startsWith('reps/') && r.active !== false && isAgent(r)) { const a = agentMeetings(docs, k.slice(5), date, (await store.get('agm:skip:' + k.slice(5))) || {}); out.push(a ? `👤 *${r.name}*\n${a.text}` : `👤 *${r.name}* – אין פגישות שסומנו V בשבועיים האחרונים`); }
+    for (const [k, r] of Object.entries(docs)) if (k.startsWith('reps/') && r.active !== false && isAgent(r)) { const a = agentMeetings(docs, k.slice(5), date, ({ ...((await store.get('rv:ok')) || {}), ...((await store.get('agm:skip:' + k.slice(5))) || {}) })); out.push(a ? `👤 *${r.name}*\n${a.text}` : `👤 *${r.name}* – אין פגישות שסומנו V בשבועיים האחרונים`); }
     for (const t of out) await waSend(env, OWNER, t);
     return;
   }
@@ -684,7 +687,7 @@ export class Store extends DurableObject {
     for (const [k, r] of Object.entries(docs)) {
       if (!k.startsWith('reps/') || !r.phone || r.active === false || !isAgent(r)) continue;
       const id = k.slice(5), key = `agm:${date}:${id}`; if (await st.get(key)) continue; await st.put(key, time);
-      const a = agentMeetings(docs, id, date, (await st.get('agm:skip:' + id)) || {}); if (!a) continue;
+      const a = agentMeetings(docs, id, date, { ...((await st.get('rv:ok')) || {}), ...((await st.get('agm:skip:' + id)) || {}) }); if (!a) continue;
       await waSend(this.env, r.phone, a.text); await st.put('agm:sent:' + waChat(r.phone), { at: Date.now(), repId: id, date, list: a.list });
     }
   }
@@ -702,6 +705,12 @@ export class Store extends DurableObject {
     const { date, time } = ilNow(), st = this.ctx.storage; if (new Date(date + 'T12:00:00Z').getUTCDay() > 4 || time < '13:00' || time > '14:00' || await st.get('anom:' + date)) return; await st.put('anom:' + date, 1);
     const docs = await this.all(), { anomalies } = await import('./johnny.mjs'), t = anomalies(docs, date), c = docs['config/main'] || {};
     if (t) for (const ph of [c.mgrPhone, c.idoPhone].filter(Boolean)) await waSend(this.env, ph, t);
+  }
+  async statusReport(chat, days = 14) { // Haim: "דוח תיקים" – every meeting file from the last N days: closed / follow-up task / missing (report only)
+    const st = this.ctx.storage, { date } = ilNow(), docs = await this.all(), list = [], from = new Date(Date.parse(date + 'T12:00:00Z') - days * 864e5).toISOString().slice(0, 10);
+    for (let d = from; d <= date; d = new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10)) for (const m of docs['days/' + d]?.cal || []) if (m.arr === 1 && m.taskId && m.clientId) list.push({ date: d, time: m.time, client: m.client, taskId: m.taskId, clientId: m.clientId, rep: m.rep, users: m.users || [] });
+    const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'sr', status: 'pending', at: new Date().toISOString(), action: 'meeting-review', chat, report: 1, from, to: date, list }); await st.put('bambi:jobs', jobs.slice(-200));
+    return list.length;
   }
   async statusOnce() { // 14.12 19:03 – Haim: status picture of meeting files, this week + last week (report only)
     const st = this.ctx.storage, { date } = ilNow(); if (date !== '2026-12-14' || await st.get('oneoff:status')) return; await st.put('oneoff:status', 1);
@@ -812,6 +821,9 @@ export class Store extends DurableObject {
     if (j.action === 'meeting-review') {
       const R = await import('./review.mjs'), docs = await this.all(), c = docs['config/main'] || {}, send = (to, t) => waSend(this.env, to, t);
       if (!r.ok) { if (j.chat) await send(j.chat, 'בדיקת תיקי הפגישות נכשלה 🙏 ' + String(r.error || '').slice(0, 100)); return { ok: true }; }
+      { const { all } = R.analyze(docs, r.out || [], ilNow().date), ok = (await s.get('rv:ok')) || {}, now = Date.now(); // files in order -> left out of the agents' lists
+        for (const a of all) if (a.taskId && !a.err) { if (a.closed || !a.issues.length) ok[a.taskId] = now; else delete ok[a.taskId]; }
+        for (const k of Object.keys(ok)) if (now - ok[k] > 20 * 864e5) delete ok[k]; await s.put('rv:ok', ok); }
       if (j.report) { const { all } = R.analyze(docs, r.out || [], ilNow().date), t = R.statusText(all, j.from, j.to); for (let i = 0; i < t.length; i += 3800) await send(j.chat || OWNER, t.slice(i, i + 3800)); await s.put('review:report', { at: Date.now(), all }); return { ok: true }; }
       const { per, reps } = R.analyze(docs, r.out || [], ilNow().date), sent = [], noPhone = [];
       for (const [name, items] of Object.entries(per)) {

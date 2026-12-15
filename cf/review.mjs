@@ -31,7 +31,7 @@ export function analyze(docs, results, today) {
   const byName = n => reps.find(r => r.name === n);
   const per = {}, all = []; // agent name -> issues; all = every meeting
   for (const x of results) {
-    if (CLOSED.test(x.status || '')) { all.push({ client: x.client, date: x.date, time: x.time, who: (x.users || []).filter(u => u !== x.rep).map(u => docs['reps/' + u]?.name).find(Boolean) || docs['reps/' + x.rep]?.name || '', closed: x.status, issues: [], summary: null }); continue; }
+    if (CLOSED.test(x.status || '')) { all.push({ taskId: x.taskId || '', client: x.client, date: x.date, time: x.time, who: (x.users || []).filter(u => u !== x.rep).map(u => docs['reps/' + u]?.name).find(Boolean) || docs['reps/' + x.rep]?.name || '', closed: x.status, issues: [], summary: null }); continue; }
     const rows = (x.rows || []).map(r => parseRow(r, names)).filter(Boolean);
     const after = rows.filter(r => r.created >= x.date && !(r.due === x.date && r.text === String(x.message || '').replace(/\s+/g, ' ').trim()));
     const summary = after.some(r => r.text.replace(/[^\u0590-\u05FFa-z]/gi, '').length >= 25 && !/^לתעד בבקשה/.test(r.text));
@@ -44,7 +44,7 @@ export function analyze(docs, results, today) {
     if (open.length && empty.length && !overdue.some(r => empty.includes(r))) issues.push('משימת ההמשך ריקה');
     if (overdue.some(r => empty.includes(r))) issues[issues.length - 1] += ' – והיא ריקה';
     const who0 = (x.users || []).filter(u => u !== x.rep).map(u => docs['reps/' + u]?.name).find(Boolean) || (x.owners || []).map(o => o.name).find(n => byName(n)) || docs['reps/' + x.rep]?.name || '';
-    all.push({ client: x.client, date: x.date, time: x.time, who: who0, status: x.status || '', issues, summary, err: x.error });
+    all.push({ taskId: x.taskId || '', client: x.client, date: x.date, time: x.time, who: who0, status: x.status || '', issues, summary, err: x.error });
     if (!issues.length) continue;
     // who handles it: the file's owner if he is on the team, else the agent on the meeting, else the coordinator
     const agentOnMeeting = (x.users || []).filter(u => u !== x.rep).map(u => docs['reps/' + u]?.name).find(Boolean);

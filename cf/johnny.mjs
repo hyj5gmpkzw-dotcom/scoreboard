@@ -416,7 +416,7 @@ export function agentMeetings(docs, repId, today, skip) {
   const first = String(rep.name || '').split(' ')[0], f = /^(ימית|מאי|מיכל)$/.test(first) || rep.female, G = (m, w) => f ? w : m;
   const seen = new Set(), list = [];
   for (let d = addD(today, -14); d < today; d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
-    if (!(m.users || []).includes(repId) || m.arr !== 1) continue; const k = m.ph5 || m.client; // the agent is attached to the meeting (old calendar filtered by נציג) if (seen.has(k) || (skip && skip[k])) continue; seen.add(k);
+    if (!(m.users || []).includes(repId) || m.arr !== 1) continue; const k = m.ph5 || m.client; // the agent is attached to the meeting (old calendar filtered by נציג) if (seen.has(k) || (skip && (skip[k] || skip[m.taskId]))) continue; seen.add(k);
     list.push({ key: k, client: m.client, ph5: m.ph5 || '', date: d, time: m.time || '', coord: (docs['reps/' + m.rep]?.name || m.coordRaw || '').split(' ')[0] });
   }
   if (!list.length) return null;
