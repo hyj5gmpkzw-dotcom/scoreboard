@@ -924,6 +924,25 @@ async function runQueue(page, ctx) {
       try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
+    if (j.action === 'client-file') { // Haim: "תיק לקוח <name / phone>" -> everything in the file + a screenshot
+      res = { ok: false };
+      try {
+        let hits = /\d{7,}/.test(dg(j.q)) ? await searchClient(page, j.q) : await searchName(page, j.q);
+        if (!hits.length) res = { ok: true, notFound: true };
+        else if (hits.length > 1 && !/\d{7,}/.test(dg(j.q))) res = { ok: true, many: hits.slice(0, 8).map(h => ({ id: String(h.ID), name: clean(h.Name || ''), phone: dg(h.MatchMobile || h.MatchPhone || h.Phone || '') })) };
+        else {
+          const c = await clientPage(ctx, String(hits[0].ID));
+          const more = await c.f.evaluate(() => ({
+            tasks: [...document.querySelectorAll('tr[id^="trTask_"]')].slice(0, 25).map(tr => (tr.querySelector('input[name="yy"]') ? '[פתוחה] ' : '') + tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 260)),
+            page: document.body.innerText.replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').slice(0, 5000) }));
+          const shotF = path.join(path.dirname(STATE), 'jobs-out', j.id + '-file.png');
+          await c.p.screenshot({ path: shotF, fullPage: true }).catch(() => {}); await c.p.close();
+          res = { ok: true, file: { id: String(hits[0].ID), name: clean(hits[0].Name || c.name || ''), status: c.statusText, owners: c.owners.map(o => clean(o.name)), tasks: more.tasks, page: more.page } };
+          if (fs.existsSync(shotF)) await fetch(site + '/api/bambi-jobs?shot=' + j.id, { method: 'POST', headers: { 'x-robot': process.env.ROBOT_TOKEN, 'content-type': 'image/png' }, body: fs.readFileSync(shotF) }).catch(e => log('shot upload failed', e.message));
+        }
+      } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
     if (j.action === 'client-check') { // is this phone / name in Bambi? (before sending an NDA)
       try {
         let hits = /\d{7,}/.test(dg(j.q)) ? await searchClient(page, j.q) : await searchName(page, j.q);

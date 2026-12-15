@@ -89,3 +89,21 @@ irrelevant = לקוח שהסוכן אומר שלא רלוונטי / ירד / ל�
     return { irrelevant: (o.irrelevant || []).filter(ok).map(x => ({ i: +x.n - 1, reason: String(x.reason || '').slice(0, 120) })), updates: (o.updates || []).filter(ok).map(x => ({ i: +x.n - 1, note: String(x.note || '').slice(0, 160) })) };
   } catch { return null; }
 }
+
+// Haim's "תיק לקוח": a short, graphic status picture of one Bambi file (15.12)
+export async function clientSummary(env, f, docs) {
+  if (!env.ANTHROPIC_API_KEY) return null;
+  const meets = []; for (const [k, d] of Object.entries(docs)) if (k.startsWith('days/')) for (const m of d.cal || []) if (String(m.clientId) === String(f.id)) meets.push(`${k.slice(5)} ${m.time} · ${m.client} · ${m.canc ? 'בוטל' : m.arr === 1 ? 'הגיע' : m.arr === 0 ? 'לא הגיע' : m.conf ? 'אישר הגעה' : 'פתוחה'}`);
+  const sys = `אתה ג'וני, העוזר של חיים מרקו (מנכ"ל חברת נדל"ן). כתוב לו תמונת מצב קצרה וברורה על לקוח מתוך התיק שלו בCRM "במבי".
+מבנה (וואטסאפ, שורות קצרות, אימוג'י בתחילת שורה, כוכביות להדגשה):
+📁 *שם הלקוח* · טלפון
+📊 סטטוס · 👥 מי מטפל
+🗓️ היסטוריה – 3-6 שורות קצרות של מה שקרה (פגישות, סיכומים, מה הלקוח אמר), מהחדש לישן
+📌 מה פתוח עכשיו – המשימות הפתוחות (תאריך + מי + מה)
+⚠️ אם יש משהו שנפל בין הכיסאות (משימה שעבר תאריכה, אין משימת המשך, פגישה שלא סומנה) – שורה אחת
+בלי להמציא. בלי משפטי פתיחה וסיום.`;
+  const user = `סטטוס: ${f.status}\nמטפלים: ${f.owners.join(', ')}\nפגישות בלוח שלנו:\n${meets.join('\n') || '—'}\nמשימות (מהחדש לישן):\n${f.tasks.join('\n')}\n\nטקסט העמוד:\n${f.page}`;
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 900, system: sys, messages: [{ role: 'user', content: user }] }) });
+  if (!r.ok) return null; const j = await r.json(); return (j.content || []).map(x => x.text || '').join('').trim() || null;
+}

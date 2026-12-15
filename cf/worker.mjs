@@ -123,6 +123,13 @@ async function waIncoming(env, docs, body, store, approveFn) {
     const ok = /(?:מפתח|key)\s*(?:תמלול|openai)?\s*[:\-]\s*(sk-[\w\-]{20,})/i.exec(text);
     if (ok && /תמלול|openai/i.test(text)) { await store.put('openai', { key: ok[1], at: Date.now() }); return waSend(env, OWNER, '🔐 שמרתי את מפתח התמלול (רק בזיכרון המאובטח שלי).\nמעכשיו אפשר לשלוח לי הודעות קוליות 🎙️\nכדאי למחוק עכשיו את ההודעה עם המפתח מהצ\'אט 🙏'); }
     const rc = await J2.ruleCmd(text); if (rc) return waSend(env, OWNER, rc);
+    { // Haim only: client file / status picture from Bambi (15.12)
+      const fm = /(תיק לקוח|תמונת מצב|פרטים על|פרטים עליו|פרטים עליה|מה המצב עם|מה קורה עם)/.test(text) ? text : '';
+      if (fm) { const ph = (text.match(/0\d[\d\s-]{7,11}\d/) || [''])[0].replace(/\D/g, '');
+        const nm = text.split('\n').map(x => x.trim()).filter(x => x && !/תיק לקוח|תמונת מצב|פרטים|מה המצב|מה קורה|בוא נבדוק|לדוגמא|לדוגמה|תשלח|תן לי|^[\d\s-]+$/.test(x))[0] || '';
+        const q = ph || nm.replace(/^(של|על)\s+/, '');
+        if (q) { await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'cf', status: 'pending', at: new Date().toISOString(), action: 'client-file', chat: OWNER, q, fileName: nm }].slice(-200));
+          return waSend(env, OWNER, `🔎 פותח בבמבי את התיק של *${nm || ph}*${nm && ph ? ` (${ph})` : ''}\nתוך כמה דקות תקבל תמונת מצב + צילום של התיק 📁`); } } }
     if (/^\s*(דוח|בדיקת|בדוק)\s*(ה)?תיקים|דוח מעקבים|דוח פגישות סוכנים/.test(text)) { const { date } = ilNow(), list = [], from = new Date(Date.parse(date + 'T12:00:00Z') - 14 * 864e5).toISOString().slice(0, 10);
       for (let d = from; d <= date; d = new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10)) for (const m of docs['days/' + d]?.cal || []) if (m.arr === 1 && m.taskId && m.clientId) list.push({ date: d, time: m.time, client: m.client, taskId: m.taskId, clientId: m.clientId, rep: m.rep, users: m.users || [] });
       const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'sr', status: 'pending', at: new Date().toISOString(), action: 'meeting-review', chat: OWNER, report: 1, from, to: date, list }); await store.put('bambi:jobs', jobs.slice(-200)); const n = list.length; return waSend(env, OWNER, `🔎 בודק ${n} תיקי פגישות שהתקיימו ב־14 הימים האחרונים – לכל אחד: סגור / יש משימת המשך / חסר ⏳\nהדוח יגיע אליך בלבד (בלי הודעות לסוכנים), בדרך כלל תוך 10–20 דקות.`); }
@@ -874,6 +881,15 @@ export class Store extends DurableObject {
       await st.put('ndap:' + j.chat, { ...p, step: 'pick', cands: hits.slice(0, 6), at: Date.now() });
       await waSend(this.env, j.chat, `מצאתי כמה לקוחות – לאיזה מהם לתייק?\n${hits.slice(0, 6).map((h, i) => `${i + 1}. ${h.name}${h.phone ? ' (' + h.phone + ')' : ''}`).join('\n')}`); return { ok: true };
     }
+    if (j.action === 'client-file') {
+      if (!r.ok) { await waSend(this.env, j.chat, `❌ לא הצלחתי לפתוח את התיק בבמבי\n${r.error || ''}`); return { ok: true }; }
+      if (r.notFound) { await waSend(this.env, j.chat, `🔎 לא מצאתי בבמבי לקוח לפי "${j.q}"`); return { ok: true }; }
+      if (r.many) { await waSend(this.env, j.chat, `🔎 מצאתי כמה לקוחות בשם הזה:\n\n${r.many.map((h, i) => `${i + 1}. *${h.name}*${h.phone ? ' · ' + h.phone : ''}`).join('\n')}\n\nשלח "תיק לקוח" + הטלפון של מי שאתה רוצה`); return { ok: true }; }
+      const { clientSummary } = await import('./brain.mjs');
+      let t = null; try { t = await clientSummary(this.env, r.file, await this.all()); } catch (e) {}
+      await waSend(this.env, j.chat, t || `📁 *${r.file.name}*\n📊 ${r.file.status}\n👥 ${r.file.owners.join(', ')}\n\n${r.file.tasks.slice(0, 8).join('\n')}`);
+      return { ok: true };
+    }
     if (j.action === 'move-task') { const c = (await this.all())['config/main'] || {}; if (c.mgrPhone) await waSend(this.env, c.mgrPhone, r.ok ? `✅ ${j.label || 'המשימה'} הועברה ל־${j.taskDate.split('-').reverse().slice(0, 2).join('.')} ${j.taskTime}` : `❌ לא הצלחתי להזיז את המשימה: ${r.error || ''}`); return { ok: true }; }
     if (j.action === 'agent-tasks') {
       const c = (await this.all())['config/main'] || {}, it = r.items || [];
@@ -926,6 +942,7 @@ export class Store extends DurableObject {
   async bambiShot(id, bytes) { // client-file screenshot for an approval
     const jobs = (await this.ctx.storage.get('bambi:jobs')) || [], j = jobs.find(x => x.id === id);
     if (!j) return { ok: false };
+    if (j.action === 'client-file') { const r = await waSendFile(this.env, j.chat, bytes, 'תיק-לקוח.png', `📎 צילום התיק בבמבי${j.fileName ? ' – ' + j.fileName : ''}`); return { ok: r.ok }; }
     const cfg = (await this.all())['config/main'] || {}, cap = approvalText(j);
     for (const ph of (j.contract ? [cfg.mgrPhone] : [cfg.mgrPhone, cfg.idoPhone]).filter(Boolean)) { const r = await waSendFile(this.env, ph, bytes, 'תיק-לקוח.png', cap); if (!r.ok) await waSend(this.env, ph, cap); }
     return { ok: true };
