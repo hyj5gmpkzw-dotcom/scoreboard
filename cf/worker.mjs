@@ -25,12 +25,31 @@ const isAdmin = async (req, env) => !!env.ADMIN_CODE && req.headers.get('x-auth'
 const mgrTargets = (docs, list) => { const g = (docs['config/main'] || {}).mgrGroup; return g ? [g] : [...new Set(list.filter(Boolean))]; }; // management messages go to the managers' group when set
 const MGR_INTRO = 'היי 👋 מעכשיו לא אטריד אתכם בפרטי בנושא העדרויות.\nאודיע כאן על כל יציאה מהמערכת וחזרה לעבודה (בימים א׳–ה׳, 08:30–18:30),\nוב־18:30 אעדכן סיכום: כמה זמן נעדר כל עובד בסה״כ.\n– ג׳וני 🤖';
 const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) return to; let d = to.replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '972' + d.slice(1); return d.length >= 11 ? d + '@c.us' : ''; };
+// "…\n1. כן\n2. לא" -> header + body + up to 3 big reply buttons (ids "1".."3", so every existing flow keeps working)
+function toButtons(message) {
+  const L = message.split('\n'); let i = L.length; while (i > 0 && !L[i - 1].trim()) i--;
+  const opts = []; while (i > 0 && /^\s*[1-3]\s*[.)\-–]\s*\S/.test(L[i - 1])) { opts.unshift(L[i - 1]); i--; }
+  if (opts.length < 2 || opts.length > 3) return null;
+  const ids = opts.map(o => +/^\s*([1-3])/.exec(o)[1]); if (ids.some((x, k) => x !== k + 1)) return null;
+  let head = L.slice(0, i); while (head.length && (!head[head.length - 1].trim() || /תענה רק במספר|תעני רק במספר|ענה רק במספר|(?:^|\s)(?:בחר|בחרי|לבחירה)\s*:?\s*$/.test(head[head.length - 1]))) { if (/תענה|תעני|ענה|בחר/.test(head[head.length - 1])) head[head.length - 1] = head[head.length - 1].replace(/\s*תענ[הי] רק במספר:?|\s*ענה רק במספר:?/, ''); if (!head[head.length - 1].trim()) head.pop(); else break; }
+  const labels = opts.map(o => o.replace(/^\s*[1-3]\s*[.)\-–]\s*/, '').replace(/\*/g, '').trim());
+  const icon = t => /^(כן|מאשר|לאשר|אשר)/.test(t) ? '✅ ' : /^(לא|ביטול|בטל)/.test(t) ? '❌ ' : '';
+  for (let k = 0; k < labels.length; k++) { if (labels[k] === 'כן') labels[k] = 'כן, מאשר'; if (labels[k] === 'לא') labels[k] = 'לא, עצור'; }
+  const btn = labels.map((t, k) => { let x = (/^\p{Extended_Pictographic}/u.test(t) ? '' : icon(t)) + t; if ([...x].length > 25) x = [...x].slice(0, 24).join('') + '…'; return { buttonId: String(k + 1), buttonText: x }; });
+  let header = ''; if (head.length > 1 && [...head[0]].length <= 60 && !/\d{6,}/.test(head[0])) header = head.shift().replace(/\*/g, '').trim();
+  const body = head.join('\n').trim() || header || 'בחר 👇'; if (!head.join('').trim()) header = '';
+  return { ...(header ? { header } : {}), body, footer: 'לחץ על אחת האפשרויות 👇', buttons: btn };
+}
 async function waSend(env, to, message, quotedMessageId) {
   if (typeof message === 'string' && !message.includes('\n') && message.length > 110 && !/https?:/.test(message)) message = message.replace(/([.!?…])\s+(?=\S)/g, '$1\n').replace(/\s+–\s+/g, '\n– '); // Haim 15.12: no walls of text
   if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
   const chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };
   if (OUTCAP.has(chatId) && typeof message === 'string' && J2.FAIL.test(message)) { OUTCAP.get(chatId).held.push(message); return { ok: true, id: 'held' }; }
   const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
+  if (typeof message === 'string' && !quotedMessageId) { const bt = toButtons(message); if (bt) {
+    const rb = await fetch(`${base}/waInstance${env.GREEN_ID}/sendInteractiveButtonsReply/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, ...bt }) });
+    const jb = await rb.json().catch(() => ({}));
+    if (rb.ok && jb.idMessage) { if (chatId.endsWith('@c.us')) { try { await J2.logMsg(chatId, 'j', message); if (OUTCAP.has(chatId)) OUTCAP.get(chatId).out.push(message); } catch (e) {} } return { ok: true, id: jb.idMessage, buttons: true }; } } }
   const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendMessage/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(quotedMessageId ? { chatId, message, quotedMessageId } : { chatId, message }) });
   const j = await r.json().catch(() => ({}));
   if (r.ok && j.idMessage && typeof message === 'string' && chatId.endsWith('@c.us')) { try { await J2.logMsg(chatId, 'j', message); if (OUTCAP.has(chatId)) OUTCAP.get(chatId).out.push(message); } catch (e) {} }
@@ -517,6 +536,9 @@ export class Store extends DurableObject {
   async read() { return this.all(); }
   async waIn(b) {
     const s = this.ctx.storage, log = (await s.get('wa:lastIn')) || [];
+    { const md = b?.messageData || {}, pick = o => { if (!o || typeof o !== 'object') return null; for (const [k, v] of Object.entries(o)) { if (/^(selectedId|selectedButtonId|selectedRowId)$/.test(k) && v != null && v !== '') return String(v); if (v && typeof v === 'object' && k !== 'quotedMessage') { const x = pick(v); if (x) return x; } } return null; };
+      if (/button|Button|interactive/i.test(md.typeMessage || '')) { const id = pick(md); await s.put('wa:lastBtn', { at: Date.now(), md });
+        if (id) b = { ...b, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: id } } }; } }
     log.push({ at: new Date().toISOString(), t: b?.typeWebhook, chat: b?.senderData?.chatId, type: b?.messageData?.typeMessage, keys: Object.keys(b?.messageData || {}) }); await s.put('wa:lastIn', log.slice(-15));
     // Green re-sends old notifications after a redeploy / outage: ignore duplicates and anything older than 3 minutes
     const id = b?.idMessage, ts = +b?.timestamp || 0;
@@ -574,7 +596,7 @@ export class Store extends DurableObject {
     }
   }
   async queueJob(j) { const st = this.ctx.storage, jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'aj', status: 'pending', at: new Date().toISOString(), ...j }); await st.put('bambi:jobs', jobs.slice(-200)); }
-  async getKV(k) { if (!/^(cf:last|j2:coord|j2:review:[\d-]+|j2:revErr|j2:agent|af:log|af:err|af:j2err|j2:lastErr|(af:last|c2):\d+@c\.us)$/.test(k || '')) return { ok: false }; return { v: await this.ctx.storage.get(k) }; }
+  async getKV(k) { if (!/^(wa:lastBtn|cf:last|j2:coord|j2:review:[\d-]+|j2:revErr|j2:agent|af:log|af:err|af:j2err|j2:lastErr|(af:last|c2):\d+@c\.us)$/.test(k || '')) return { ok: false }; return { v: await this.ctx.storage.get(k) }; }
   async setKV(p) { if (!/^(gas|2sign|inv:mode|(urgent|dispute|statsAsk):\d+@c\.us)$/.test(p.key || '')) return { ok: false }; await this.ctx.storage.put(p.key, p.value); return { ok: true }; }
   async gasTest(email) { const { gasCall } = await import('./invites.mjs'); return gasCall(this.ctx.storage, { action: 'invite', email, start: new Date(Date.now() + 864e5).toISOString(), title: 'בדיקה – זימון מג׳וני (אפשר למחוק)', description: 'בדיקת חיבור המייל של ג׳וני.' }); }
   async setConv(p) { await this.ctx.storage.put('assist:conv:' + p.chat, { ...p.value, at: Date.now() }); return { ok: true }; }
