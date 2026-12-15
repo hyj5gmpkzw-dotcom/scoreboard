@@ -1133,6 +1133,7 @@ export default {
       if (b.debug) return json(await db.waDebug());
       if (b.jobPatch) return json(await db.jobPatch(b.jobPatch));
       if (b.setConv && /^\d+@c\.us$/.test(b.setConv.chat || '')) return json(await db.setConv(b.setConv));
+      if (b.buttons && b.buttons.to) { const x = b.buttons; const r = await fetch(`${greenBase(env)}/sendInteractiveButtonsReply/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId: waChat(x.to), ...(x.header ? { header: x.header } : {}), body: x.body, ...(x.footer ? { footer: x.footer } : {}), buttons: x.buttons }) }); return json({ status: r.status, r: await r.text() }); }
       if (b.setKV) return json(await db.setKV(b.setKV));
       if (b.getKV) return json(await db.getKV(b.getKV));
       if (b.gasTest) return json(await db.gasTest(b.gasTest));
