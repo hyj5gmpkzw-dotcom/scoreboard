@@ -14,7 +14,7 @@ const COMPANY = 'ח.מ. דרך ארץ בע"מ', HP = '517096897';
 // The agreement, as in "הסכם סודיות – מעודכן.pdf". f = filled fields.
 function agreement(f) {
   const blank = (v, w = 9) => v ? `<b class="fill">${esc(v)}</b>` : `<span class="blank" style="min-width:${w}em"></span>`;
-  const clientLine = s => `${blank(s?.name, 10)} &nbsp;<b>ת.ז.</b> ${blank(s?.id, 7)}`;
+  const clientLine = s => `${blank(s?.name, 10)} &nbsp;<b>ת״ז</b> ${blank(s?.id, 7)}`;
   return `
 <h1 class="doc-title">הסכם סודיות</h1>
 <div class="doc-sub">שנערך ונחתם ביום ${blank(f.date, 7)}</div>
@@ -43,8 +43,8 @@ const CSS = `
 @import url('https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;700;800&family=Frank+Ruhl+Libre:wght@400;700&display=swap');
 :root{--navy:#0b2a4a;--blue:#1d5fa8;--sky:#eaf2fb;--line:#d6e2f0;--ink:#1b2430;--muted:#5d6b7a;--ok:#14804a}
 *{box-sizing:border-box}html,body{margin:0}body{font-family:Heebo,Arial,sans-serif;color:var(--ink);background:#f3f6fa;direction:rtl}
-.top{background:linear-gradient(135deg,var(--navy),var(--blue));color:#fff;padding:22px 18px 26px;text-align:center}
-.brand{font-weight:800;font-size:22px;letter-spacing:.3px}.brand small{display:block;font-weight:400;font-size:13px;opacity:.85;margin-top:2px}
+.top{background:linear-gradient(135deg,#0f3d3e,#127475 55%,#1d8a8a);color:#fff;padding:22px 18px 28px;text-align:center}.logo{display:inline-block;background:rgba(255,255,255,.15);border-radius:10px;padding:2px 7px;margin-left:6px}.plat{text-align:center;font-size:12px;color:var(--muted);line-height:1.7;margin:6px 10px 0}
+.brand{font-weight:800;font-size:22px;letter-spacing:.3px}.brand small{display:block;font-weight:400;font-size:13px;opacity:.9;margin-top:6px;line-height:1.5}
 .wrap{max-width:760px;margin:-14px auto 40px;padding:0 12px}
 .card{background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:0 4px 18px rgba(11,42,74,.07);padding:18px;margin-bottom:14px}
 .card h2{margin:0 0 10px;font-size:17px;color:var(--navy)}
@@ -72,7 +72,8 @@ input:focus{outline:2px solid #9cc2ef;border-color:var(--blue)}
 .foot{text-align:center;font-size:12px;color:var(--muted);margin-top:8px}.lock{color:var(--ok)}`;
 
 const page = (title, body) => `<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>${esc(title)}</title><style>${CSS}</style></head><body>
-<div class="top"><div class="brand">ח.מ. דרך ארץ<small>השקעות נדל״ן וקרקעות</small></div></div><div class="wrap">${body}</div></body></html>`;
+<div class="top"><div class="brand"><span class="logo">✍️</span> מערכת חתימה דיגיטלית<small>פלטפורמה דיגיטלית חכמה לניהול ושליחת מסמכים לחתימה מרחוק</small></div></div><div class="wrap">${body}
+<div class="plat">כולל ממשק לבניית טפסים דיגיטליים בקלות ובמהירות · התאמה מלאה לכל סוגי המסמכים והטפסים המקוונים<br>🔒 חיבור מאובטח · תיעוד מלא של כל חתימה</div></div></body></html>`;
 
 export async function createSign(st, o) {
   const token = rnd(22), k = rnd(20);
@@ -86,25 +87,25 @@ export function signPageHtml(rec, origin) {
   if (rec.status === 'signed') return page('ההסכם נחתם', `<div class="card done"><div class="ic">✅</div><h2>ההסכם נחתם בהצלחה</h2><p>נחתם ב־${esc(ilTime(rec.signedAt))}.</p><p><a href="/s/${rec.token}/doc?k=${rec.k}">לצפייה בעותק החתום</a></p></div>`);
   if (Date.now() - rec.at > 30 * 864e5) return page('פג תוקף', `<div class="card done"><div class="ic">⌛</div><h2 style="color:#b42318">תוקף הקישור פג</h2><p>אפשר לבקש קישור חדש מהמתאם/ת.</p></div>`);
   const today = ilDate(Date.now());
-  return page('הסכם סודיות – חתימה דיגיטלית', `
-<div class="card"><h2>הסכם סודיות לחתימה</h2><div style="font-size:14px;color:var(--muted);margin-bottom:10px">יש לקרוא את ההסכם, למלא פרטים, לצרף צילום תעודה מזהה ולחתום באצבע. לוקח פחות מ־2 דקות.</div>
+  return page('מערכת חתימה דיגיטלית – מסמך לחתימה', `
+<div class="card"><h2>מסמך לחתימה: הסכם סודיות</h2><div style="font-size:14px;color:var(--muted);margin-bottom:10px">נשלח אליך מאת: <b>${COMPANY}</b><br>יש לקרוא את ההסכם, למלא פרטים, לצרף צילום תעודה מזהה ולחתום באצבע. לוקח פחות מ־2 דקות.</div>
 <div class="doc" id="doc">${agreement({ date: today, phone: fmtPhone(rec.phone), gush: rec.gush, chelka: rec.chelka, s1: { name: rec.name } })}</div></div>
 <form class="card" id="f" autocomplete="on" onsubmit="return false">
  <h2>פרטי החותם/ת</h2>
- <div class="row"><div><label>שם מלא</label><input type="text" id="n1" value="${esc(rec.name)}" required></div><div><label>מספר ת.ז.</label><input type="tel" id="i1" inputmode="numeric" maxlength="9" required></div></div>
+ <div class="row"><div><label>שם מלא</label><input type="text" id="n1" value="${esc(rec.name)}" required></div><div><label>מספר ת״ז</label><input type="tel" id="i1" inputmode="numeric" maxlength="9" required></div></div>
  <label>טלפון</label><input type="tel" value="${esc(fmtPhone(rec.phone))}" disabled>
- <label>צילום תעודה מזהה (ת.ז. / דרכון / רישיון נהיגה) – חובה</label>
+ <label>צילום תעודה מזהה (ת״ז / דרכון / רישיון נהיגה) – חובה</label>
  <label class="photo" for="p1"><img id="pv1" alt=""><div class="t"><b>📷 צילום / בחירת תמונה</b><br>יש לוודא שהפרטים והתמונה ברורים</div><input type="file" id="p1" accept="image/*"></label>
  <label>חתימה</label><canvas class="pad" id="c1"></canvas><div class="padbar"><span>חתמו באצבע בתוך המסגרת</span><a onclick="clr(1)">ניקוי</a></div>
  <button type="button" class="link" id="add2" onclick="sec2()">+ הוספת חותם/ת נוסף/ת (בן/בת זוג)</button>
  <div class="sec2" id="s2"><h2 style="margin-top:12px">חותם/ת נוסף/ת</h2>
-  <div class="row"><div><label>שם מלא</label><input type="text" id="n2"></div><div><label>מספר ת.ז.</label><input type="tel" id="i2" inputmode="numeric" maxlength="9"></div></div>
+  <div class="row"><div><label>שם מלא</label><input type="text" id="n2"></div><div><label>מספר ת״ז</label><input type="tel" id="i2" inputmode="numeric" maxlength="9"></div></div>
   <label>צילום תעודה מזהה – חובה</label><label class="photo" for="p2"><img id="pv2" alt=""><div class="t"><b>📷 צילום / בחירת תמונה</b></div><input type="file" id="p2" accept="image/*"></label>
   <label>חתימה</label><canvas class="pad" id="c2"></canvas><div class="padbar"><span>חתימה באצבע</span><a onclick="clr(2)">ניקוי</a></div>
   <button type="button" class="link" onclick="sec2(0)">הסרת החותם הנוסף</button></div>
  <label class="chk"><input type="checkbox" id="ok"><span>קראתי את ההסכם, אני מסכים/ה לתנאיו ומאשר/ת שהחתימה הדיגיטלית שלי מחייבת כמו חתימה בכתב יד.</span></label>
  <button class="btn" id="go" onclick="send()">חתימה ושליחה</button><div class="err" id="err"></div>
- <div class="foot"><span class="lock">🔒</span> החתימה נשמרת עם תיעוד מלא (מועד, טלפון ומזהה מסמך) ונשלחת ישירות ל${COMPANY}</div>
+ <div class="foot"><span class="lock">🔒</span> החתימה נשמרת עם תיעוד מלא (מועד, טלפון ומזהה מסמך) ונשלחת ישירות לשולח/ת המסמך</div>
 </form>
 <script>
 const $=id=>document.getElementById(id),pads={},img={};let two=false;
@@ -119,7 +120,7 @@ function photo(n){$('p'+n).addEventListener('change',e=>{const f=e.target.files[
 const validId=id=>{id=String(id||'').replace(/\\D/g,'');if(id.length<5||id.length>9)return false;id=id.padStart(9,'0');let s=0;for(let i=0;i<9;i++){let d=+id[i]*((i%2)+1);s+=d>9?d-9:d}return s%10===0};
 function signer(n){const name=$('n'+n).value.trim(),id=$('i'+n).value.replace(/\\D/g,'');
  if(name.split(/\\s+/).length<2)throw 'נא למלא שם מלא (שם פרטי ומשפחה)'+(n>1?' לחותם הנוסף':'');
- if(!validId(id))throw 'מספר ת.ז. לא תקין'+(n>1?' (חותם נוסף)':'');
+ if(!validId(id))throw 'מספר ת״ז לא תקין'+(n>1?' (חותם נוסף)':'');
  if(!img[n])throw 'חובה לצרף צילום תעודה מזהה'+(n>1?' לחותם הנוסף':'');
  if(pads[n].ink<8)throw 'נא לחתום בתוך המסגרת'+(n>1?' (חותם נוסף)':'');
  return{name,id,photo:img[n],sig:pads[n].c.toDataURL('image/png')}}
@@ -139,7 +140,7 @@ export async function submitSign(st, token, b, meta) {
   const S = [b?.s1, b?.s2].filter(Boolean);
   for (const s of S) {
     if (!s.name || String(s.name).trim().split(/\s+/).length < 2) return { ok: false, error: 'שם מלא חסר' };
-    if (!validId(s.id)) return { ok: false, error: 'ת.ז. לא תקינה' };
+    if (!validId(s.id)) return { ok: false, error: 'ת״ז לא תקינה' };
     if (!/^data:image\/jpeg;base64,/.test(s.photo || '') || s.photo.length > 1.8e6) return { ok: false, error: 'צילום תעודה חסר או גדול מדי' };
     if (!/^data:image\/png;base64,/.test(s.sig || '') || s.sig.length > 4e5) return { ok: false, error: 'חתימה חסרה' };
   }
@@ -159,7 +160,7 @@ export async function submitSign(st, token, b, meta) {
 // The signed agreement – printable A4 (the robot prints it to PDF for Bambi; the client gets the same link).
 export function signedDocHtml(rec) {
   const s1 = rec.signers?.[0], s2 = rec.signers?.[1], d = ilDate(rec.signedAt);
-  const sigLine = (s, label) => `<tr><td>${s ? `<b>${esc(s.name)}</b> &nbsp;<b>ת.ז.</b> ${esc(s.id)}` : label}</td><td class="sgc"><b>חתימה:</b> ${s ? `<img src="${s.sig}" alt="חתימה">` : '<span class="blank" style="min-width:9em"></span>'}</td></tr>`;
+  const sigLine = (s, label) => `<tr><td>${s ? `<b>${esc(s.name)}</b> &nbsp;<b>ת״ז</b> ${esc(s.id)}` : label}</td><td class="sgc"><b>חתימה:</b> ${s ? `<img src="${s.sig}" alt="חתימה">` : '<span class="blank" style="min-width:9em"></span>'}</td></tr>`;
   return `<!doctype html><html lang="he" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>הסכם סודיות חתום – ${esc(s1?.name || '')}</title><style>${CSS}
 body{background:#fff}.sheet{max-width:800px;margin:0 auto;padding:28px 34px}.doc{max-height:none;overflow:visible;border:0;padding:0;background:#fff}
 .sigs{width:100%;border-collapse:collapse;margin-top:18px;font-family:'Frank Ruhl Libre',serif;font-size:15px}.sigs td{padding:8px 4px;vertical-align:bottom}.sgc{width:48%}.sgc img{height:56px;vertical-align:bottom}
@@ -170,13 +171,13 @@ body{background:#fff}.sheet{max-width:800px;margin:0 auto;padding:28px 34px}.doc
 .fill{background:none;border-bottom:1px solid #333;border-radius:0}</style></head><body><div class="sheet">
 <div class="hdr"><div class="b">${COMPANY}</div><div class="s">ח.פ ${HP} · מסמך ${esc(rec.token.slice(0, 10).toUpperCase())}</div></div>
 <div class="doc">${agreement({ date: d, phone: fmtPhone(rec.phone), gush: rec.gush, chelka: rec.chelka, s1, s2 })}</div>
-<table class="sigs"><tr><td><b>${COMPANY} ח.פ ${HP}</b></td><td class="sgc"><b>חתימה:</b> <span class="blank" style="min-width:9em"></span></td></tr>${sigLine(s1, '')}${s2 ? sigLine(s2, '') : sigLine(null, '<span class="blank" style="min-width:9em"></span> <b>ת.ז.</b> <span class="blank" style="min-width:6em"></span>')}</table>
+<table class="sigs"><tr><td><b>${COMPANY} ח.פ ${HP}</b></td><td class="sgc"><b>חתימה:</b> <span class="blank" style="min-width:9em"></span></td></tr>${sigLine(s1, '')}${s2 ? sigLine(s2, '') : sigLine(null, '<span class="blank" style="min-width:9em"></span> <b>ת״ז</b> <span class="blank" style="min-width:6em"></span>')}</table>
 <div class="audit"><b>אישור חתימה דיגיטלית</b><br>
 נחתם ב־${esc(ilTime(rec.signedAt))} (שעון ישראל) באמצעות קישור אישי שנשלח בווטסאפ למספר ${esc(fmtPhone(rec.phone))}.<br>
-${(rec.signers || []).map((s, i) => `חותם/ת ${i + 1}: ${esc(s.name)}, ת.ז. ${esc(s.id)} – צורף צילום תעודה מזהה (SHA-256: ${esc(s.photoHash.slice(0, 16))}…)`).join('<br>')}<br>
+${(rec.signers || []).map((s, i) => `חותם/ת ${i + 1}: ${esc(s.name)}, ת״ז ${esc(s.id)} – צורף צילום תעודה מזהה (SHA-256: ${esc(s.photoHash.slice(0, 16))}…)`).join('<br>')}<br>
 כתובת IP: ${esc(rec.ip || '—')}${rec.country ? ' (' + esc(rec.country) + ')' : ''} · מכשיר: ${esc((rec.ua || '').slice(0, 90))}<br>
 חותמת מסמך (SHA-256): <span style="font-family:monospace">${esc(rec.seal)}</span> · גרסת הסכם: ${esc(rec.version)}</div>
 <div class="ann"><div class="hdr"><div class="b">נספח – צילום תעודה מזהה</div><div class="s">${esc(s1?.name || '')}${s2 ? ' · ' + esc(s2.name) : ''}</div></div>
-${(rec.signers || []).map((s, i) => `<div><b>${esc(s.name)}</b> · ת.ז. ${esc(s.id)}<br><img src="/s/${rec.token}/id${i + 1}.jpg?k=${rec.k}" alt="תעודה מזהה"></div>`).join('')}</div>
+${(rec.signers || []).map((s, i) => `<div><b>${esc(s.name)}</b> · ת״ז ${esc(s.id)}<br><img src="/s/${rec.token}/id${i + 1}.jpg?k=${rec.k}" alt="תעודה מזהה"></div>`).join('')}</div>
 </div></body></html>`;
 }
