@@ -170,7 +170,7 @@ export async function coordFirst(env, docs, rep, chat, text, quoted, now, st) {
     return { reply: `✅ סימנתי שהגעה מאושרת\n\n👤 *${m.client}*\n📅 ${when} ${dm(m.date)} בשעה ${m.time}` };
   }
   const ph = await phoneLookup(e, docs, rep, chat, now, st); if (ph) return ph;
-  const mc = myClients(e, docs, rep, now); if (mc) return mc;
+  const mc = await myClients(e, docs, rep, now, st, chat); if (mc) return mc;
   const t = await takeOver({ ...e, conf: e.confidence }, docs, rep, now.date);
   if (t && (e.action !== 'none' || e.reply)) return t;
   return null;
@@ -216,20 +216,25 @@ export async function phoneLookup(e, docs, rep, chat, now, st) {
   return { reply: `🔎 בודק בבמבי את *${a.name}*\nתוך כמה דקות אשלח לך את הטלפון 📞` };
 }
 
-// "Send me all the clients I met in the last 2 months" – his own data, no approval (Haim 15.12)
-export function myClients(e, docs, rep, now) {
+// "Send me all the clients I met in the last 2 months" – his own data, no approval (Haim 15.12).
+// Phones are masked in lists (agents' permission: last 4 digits). Long ranges come straight from Bambi's calendar.
+export const mask = p => { const d = String(p || '').replace(/\D/g, ''); return d.length >= 9 ? `…${d.slice(-4)}` : ''; };
+export function fmtClients(items, label, now) {
+  const done = items.filter(x => x.date < now.date || (x.date === now.date && x.time <= now.time)).sort((a, b) => (b.date + b.time).localeCompare(a.date + a.time));
+  if (!done.length) return `📋 לא מצאתי פגישות שלך ${label}`;
+  const L = [`📋 *הפגישות שלך – ${label}*`, `סה״כ ${done.length} פגישות`, ''];
+  let mon = '';
+  for (const x of done) { const mm = x.date.slice(0, 7); if (mm !== mon) { mon = mm; L.push(`🗓️ *${['ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר'][+mm.slice(5) - 1]}*`); }
+    L.push(`• ${dm(x.date)} – *${x.client}*${mask(x.phone) ? ' · ' + mask(x.phone) : ''}`); }
+  return L.join('\n');
+}
+export async function myClients(e, docs, rep, now, st, chat) {
   if (e?.action !== 'my_clients') return null;
-  const days = Math.min(120, Math.max(1, +(e.args?.days) || 60)), rows = [];
-  for (let d = addD(now.date, -days); d <= now.date; d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
-    if (m.canc || !(m.rep === rep.id || (m.users || []).includes(rep.id))) continue;
-    if (d === now.date && m.time > now.time) continue;
-    rows.push({ d, m });
-  }
-  if (!rows.length) return { reply: `📋 לא מצאתי פגישות שלך ב־${days} הימים האחרונים` };
-  const met = rows.filter(x => x.m.arr === 1), other = rows.filter(x => x.m.arr !== 1);
-  const line = x => `• ${dm(x.d)} – *${x.m.client}*${x.m.phone ? ' · ' + String(x.m.phone).replace(/^(\d{3})(?=\d)/, '$1-') : ''}`;
-  const L = [`📋 *הפגישות שלך – ${days} ימים אחרונים*`, `סה״כ ${rows.length} פגישות · ✅ ${met.length} הגיעו`, ''];
-  if (met.length) L.push('✅ *נפגשת איתם*', ...met.reverse().map(line), '');
-  if (other.length) L.push('❔ *לא סומן הגעה / לא הגיעו*', ...other.reverse().map(line));
-  return { reply: L.join('\n').trim() };
+  const days = Math.min(180, Math.max(1, +(e.args?.days) || 60)), from = addD(now.date, -days);
+  const label = days === 60 ? 'חודשיים אחרונים' : days === 30 ? 'חודש אחרון' : `${days} ימים אחרונים`;
+  if (days <= 14 || !st) { const items = []; for (let d = from; d <= now.date; d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) if (!m.canc && (m.rep === rep.id || (m.users || []).includes(rep.id))) items.push({ ...m, date: d }); return { reply: fmtClients(items, label, now) }; }
+  const jobs = (await st.get('bambi:jobs')) || [];
+  jobs.push({ id: Date.now().toString(36) + 'mc', status: 'pending', at: new Date().toISOString(), action: 'cal-range', chat, from, to: now.date, repName: rep.name, label });
+  await st.put('bambi:jobs', jobs.slice(-200));
+  return { reply: `🔎 אוסף לך מבמבי את כל הפגישות – ${label}\nתוך כמה דקות זה אצלך 📋` };
 }

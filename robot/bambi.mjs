@@ -456,13 +456,13 @@ async function leadsRange(page, a, b) {
 const ilParts = (sec) => { const f = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date(sec * 1000)); const g = t => f.find(x => x.type === t).value; return { date: `${g('year')}-${g('month')}-${g('day')}`, time: `${g('hour').replace('24', '00')}:${g('minute')}` }; };
 const ilMidnight = d => { for (const off of ['+02:00', '+03:00']) { const t = Date.parse(`${d}T00:00:00${off}`) / 1000; const p = ilParts(t); if (p.date === d && p.time === '00:00') return t; } return Date.parse(`${d}T00:00:00+02:00`) / 1000; };
 const addD = (d, n) => { const x = new Date(d + 'T12:00:00Z'); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
-async function readCalRange(page) {
+async function readCalRange(page, fromX, toX) {
   const f = await frameWith(page, 'תצוגה');
   const href = await f.locator('a[href*="Report.php?i=191"]').first().getAttribute('href');
   const m = /'(\/reports\/Report\.php\?[^']+)'/.exec(href || ''); if (!m) throw new Error('print link not found');
   // The print report covers one week per request, so read 4 weeks: 2 back, this one, 1 ahead.
   const ws = addD(date, -new Date(date + 'T12:00:00Z').getUTCDay());
-  const from = addD(ws, -14), to = addD(ws, 13);
+  const from = fromX ? addD(fromX, -new Date(fromX + 'T12:00:00Z').getUTCDay()) : addD(ws, -14), to = toX || addD(ws, 13);
   const g = (b, re) => (re.exec(b) || [])[1];
   const items = [];
   for (let w = from; w <= to; w = addD(w, 7)) {
@@ -922,6 +922,17 @@ async function runQueue(page, ctx) {
     }
     if (j.action === 'boardshot') {
       try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
+    if (j.action === 'cal-range') { // a rep's own meetings over a long range, straight from Bambi's calendar (15.12)
+      res = { ok: false };
+      try {
+        await page.goto(BASE + '/MBeat/POld/CRMTasks/Calendar.php', { waitUntil: 'domcontentloaded' });
+        let f = await frameWith(page, 'תצוגה'); await pickAllUsers(f, 'נציג:'); await page.waitForTimeout(3000);
+        const r = await readCalRange(page, j.from, j.to), want = clean(j.repName || '');
+        res = { ok: true, items: r.items.filter(x => x.date >= j.from && x.date <= j.to && x.status !== 'canceled' && (!want || x.users.some(u => u === want) || x.coord === want))
+          .map(x => ({ date: x.date, time: x.time, client: x.client, phone: x.phone, status: x.status, coord: x.coord })) };
+      } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
     if (j.action === 'client-file') { // Haim: "תיק לקוח <name / phone>" -> everything in the file + a screenshot
