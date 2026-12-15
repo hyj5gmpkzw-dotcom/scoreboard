@@ -264,6 +264,12 @@ export async function agentAfterMeeting({ docs, st, send, isAgent }) {
     for (const id of m.users || []) {
       const ag = docs['reps/' + id]; if (!ag || !ag.phone || !isAgent(ag)) continue;
       const key = `agpost:${m.taskId}:${id}`; if (await st.get(key)) continue; await st.put(key, Date.now());
+      { // he already updated Johnny about this client today -> no reminder (Haim 15.12, Roni case)
+        const ch = mobile(ag.phone) ? '972' + mobile(ag.phone).slice(1) + '@c.us' : '', last = ch && await st.get('af:last:' + ch);
+        if (last && Date.now() - last.at < 12 * 36e5 && (last.items || []).some(x => String(x.clientId) === String(m.clientId))) continue;
+        const nm = String(m.client || '').split(' ').filter(w => w.length > 2), conv = ch ? ((await st.get('c2:' + ch)) || []) : [];
+        if (nm.length && conv.some(x => x.r === 'u' && Date.now() - x.at < 8 * 36e5 && nm.some(w => x.t.includes(w)))) continue;
+      }
       const f = isFem(ag), G = (a, b) => f ? b : a, out = m.home || kindOf(m) === 'home';
       let td = addD(today, 1); while (dow(td) > 4) td = addD(td, 1);
       const tdName = td === addD(today, 1) ? 'למחר' : `ליום ${DAYS[dow(td)]}`;
