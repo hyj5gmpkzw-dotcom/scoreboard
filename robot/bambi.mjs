@@ -370,17 +370,17 @@ async function readLeads(page) {
   if (!data) throw new Error('leads grid not found');
   // The report remembers its last period; make sure it is "היום".
   const label = async () => (await page.locator('body').innerText().catch(() => '')).match(/(היום|אתמול|השבוע|החודש)\s*\n?\s*\d{2}\.\d{2}\.\d{2}/)?.[1];
-  if ((await label()) !== 'היום') {
+  if ((await label()) !== 'היום') { // the report remembers the last period (e.g. the weekend range) -> set today's range with the pickers
+    let ok = false;
     try {
-      await page.locator('i.fa-filter, [class*="filter"]').filter({ visible: true }).first().click();
-      await page.getByText('טווח זמן').first().waitFor({ timeout: 5000 });
-      await page.locator('xpath=//*[normalize-space(text())="טווח זמן"]/following::*[contains(@class,"k-dropdown") or contains(@class,"k-picker") or self::select][1]').first().click();
-      await page.locator('li:visible', { hasText: /^\s*היום\s*$/ }).first().click();
-      await page.getByText('בצע', { exact: true }).filter({ visible: true }).first().click();
-      await page.waitForTimeout(4000);
-      data = await grid();
-    } catch (e) { log('leads: could not switch to today', e.message); }
-    if ((await label()) !== 'היום') { await shot(page, 'leads'); throw new Error('leads report is not on today'); }
+      await page.locator('li.main_filter, i.fa-filter').filter({ visible: true }).first().click().catch(() => {});
+      await page.waitForTimeout(1500);
+      const [y, m, d] = date.split('-').map(Number);
+      ok = await page.evaluate(([y, m, d]) => { const f = jQuery('#FromDateTest').data('kendoDateTimePicker'), t = jQuery('#ToDateTest').data('kendoDateTimePicker'); if (!f || !t) return false;
+        f.value(new Date(y, m - 1, d, 0, 0)); f.trigger('change'); t.value(new Date(y, m - 1, d, 23, 59)); t.trigger('change'); return true; }, [y, m, d]);
+      if (ok) { await page.getByText('בצע', { exact: true }).filter({ visible: true }).first().click(); await page.waitForTimeout(6000); data = await grid(); }
+    } catch (e) { ok = false; log('leads: could not set today range', e.message); }
+    if (!ok && (await label()) !== 'היום') { await shot(page, 'leads'); throw new Error('leads report is not on today'); }
   }
   // Haim (14.12): "received" per rep is wrong (the blue crown stays on Ben Reuveni / the previous user when Ido moves a file).
   // The truth: click the TOTAL "לידים - התקבלו" -> every lead that came in, with its CURRENT handler (נציג מטפל).
