@@ -315,6 +315,15 @@ async function waIncoming(env, docs, body, store, approveFn) {
       }
     }
   }
+  if (chat !== OWNER && chat.endsWith('@c.us') && text) { // coordinators: Johnny 2 (reads the conversation) decides first – 15.12
+    const rp = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat).map(([k, r]) => ({ ...r, id: k.slice(5) }))[0];
+    const cv = rp && await store.get('assist:conv:' + chat), busy = cv && Date.now() - cv.at < 40 * 60e3;
+    if (rp && !busy && env.ANTHROPIC_API_KEY) { const { isAgent } = await import('./johnny.mjs');
+      if (!isAgent(rp)) { try { const q = String(md.quotedMessage?.textMessage || md.quotedMessage?.extendedTextMessage?.text || '');
+        const t = await J2.coordFirst(env, docs, rp, chat, text, q, ilNow(), store);
+        if (t) { if (t.conv) await store.put('assist:conv:' + chat, { ...t.conv, at: Date.now() }); J2.HANDLED.add(chat); return waSend(env, chat, t.reply); }
+      } catch (e) { await store.put('j2:lastErr', String(e && e.stack || e).slice(0, 400)); } } }
+  }
   if (chat !== OWNER && await assist({ env, docs, store, send: (to, t, q) => waSend(env, to, t, q), body, owner: OWNER })) return;
   if (chat === OWNER && text) { // Haim only: fix new leads -> Ben Reuveni + status "חדש"
     const fx = await store.get('nlfix:' + chat);
@@ -535,6 +544,7 @@ export class Store extends DurableObject {
     finally {
       if (rep2) {
         const cap = OUTCAP.get(chat) || { out: [], held: [] }; OUTCAP.delete(chat);
+        if (J2.HANDLED.has(chat)) { J2.HANDLED.delete(chat); for (const m of cap.held) await waSend(this.env, chat, m); return; }
         let e = null; try { e = await J2.shadow(this.env, docs0, rep2, chat, txt, q, ilNow(), [...cap.out, ...cap.held]); } catch (er) { await s.put('j2:lastErr', String(er && er.stack || er).slice(0, 400)); }
         // hybrid: old Johnny failed (held "לא הבנתי") or stayed silent -> Johnny 2 answers
         let used = false;
@@ -711,6 +721,12 @@ export class Store extends DurableObject {
     const r = await waSend(this.env, ph, t); if (r.ok) await st.put('shm:offer:' + waChat(ph), { at: Date.now() });
     const c = (await this.all())['config/main'] || {}; if (c.mgrPhone) await waSend(this.env, c.mgrPhone, r.ok ? '✅ שלחתי לשמוליק את העדכון על 8 התיקים + הצעה לתזכורות.' : '❌ לא הצלחתי לשלוח לשמוליק: ' + (r.error || ''));
   }
+  async j2Nightly() { // 20:45 every work day – Haim gets Johnny's misses of the day
+    const { date, time } = ilNow(), s = this.ctx.storage; if (time < '20:45' || time > '23:00' || new Date(date + 'T12:00:00Z').getUTCDay() > 4) return;
+    if (await s.get('j2:rev:sent:' + date)) return; await s.put('j2:rev:sent:' + date, Date.now());
+    const t = await J2.nightlyReview(this.env, await this.all()); if (!t) return;
+    for (let i = 0; i < t.length; i += 3800) await waSend(this.env, OWNER, t.slice(i, i + 3800));
+  }
   async anomalyTick() { // Sun–Thu 13:00 – Haim + Ido, private
     const { date, time } = ilNow(), st = this.ctx.storage; if (new Date(date + 'T12:00:00Z').getUTCDay() > 4 || time < '13:00' || time > '14:00' || await st.get('anom:' + date)) return; await st.put('anom:' + date, 1);
     const docs = await this.all(), { anomalies } = await import('./johnny.mjs'), t = anomalies(docs, date), c = docs['config/main'] || {};
@@ -788,7 +804,7 @@ export class Store extends DurableObject {
   }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.shmulikMsg(); } catch (e) {} try { await this.anomalyTick(); } catch (e) { await this.ctx.storage.put('anom:err', String(e && e.stack || e).slice(0, 300)); } try { await this.statusOnce(); } catch (e) {} try { await this.askMichal(); } catch (e) {} try { await this.verifyOneOff(); } catch (e) { await this.ctx.storage.put('vfy:err', String(e && e.stack || e).slice(0, 400)); } try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { await this.twosignTick(); } catch (e) {} try { await this.reviewTick(); } catch (e) { await this.ctx.storage.put('review:lastErr', String(e && e.stack || e).slice(0, 400)); } try { const I = await import('./invites.mjs'), { isAgent } = await import('./johnny.mjs'); await I.agentAfterMeeting({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), isAgent }); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.j2Nightly(); } catch (e) { await this.ctx.storage.put('j2:revErr', String(e && e.stack || e).slice(0, 300)); } try { await this.shmulikMsg(); } catch (e) {} try { await this.anomalyTick(); } catch (e) { await this.ctx.storage.put('anom:err', String(e && e.stack || e).slice(0, 300)); } try { await this.statusOnce(); } catch (e) {} try { await this.askMichal(); } catch (e) {} try { await this.verifyOneOff(); } catch (e) { await this.ctx.storage.put('vfy:err', String(e && e.stack || e).slice(0, 400)); } try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { await this.twosignTick(); } catch (e) {} try { await this.reviewTick(); } catch (e) { await this.ctx.storage.put('review:lastErr', String(e && e.stack || e).slice(0, 400)); } try { const I = await import('./invites.mjs'), { isAgent } = await import('./johnny.mjs'); await I.agentAfterMeeting({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), isAgent }); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };

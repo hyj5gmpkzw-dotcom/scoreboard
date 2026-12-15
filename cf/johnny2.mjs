@@ -34,6 +34,7 @@ export async function ruleCmd(text) {
 // ---------- what the brain may propose (executed later, in code, with all checks) ----------
 const ACTIONS = `move_meeting {taskId,new_date,new_time,notes} – להזיז פגישה קיימת של השולח
 cancel_meeting {taskId,notes} – לבטל פגישה של השולח
+confirm_arrival {taskId} – מתאם מדווח שלקוח אישר הגעה / אמר שמגיע (גם כשענה להתראה של ג'וני על הלקוח) – מסמן בלוח
 open_meeting {phone,date,time,notes} – פתיחת פגישה חדשה שתיאם בטוצ'אט (שיוך הליד אליו)
 file_update {items:[{taskId,kind:"followup"|"not_interested",note,date,time}],undo:[taskId…]} – סוכן מעדכן על לקוח/ות שנפגש איתם: סיכום, מתי לחזור, ביקש הצעה, לא מעוניין. גם הודעת המשך בלי שם ("יום ראשון לחזור אליו") = עדכון על הלקוח שדובר עליו ממש לפני. date YYYY-MM-DD רק אם נאמר יום/תאריך ("כמה ימים"=+3, "שבוע"=+7), אחרת "". note = סיכום קצר ומקצועי של מה שכתב (בלי להמציא).
 undo_update {taskId} – הסוכן אומר שעדכון/סיכום שג'וני רשם על לקוח היה בטעות ("זה לא על X", "תבטל את הסיכום על X") – מבטל את משימת המעקב שנפתחה ל-X. אם באותה הודעה הוא אומר על מי זה כן – החזר file_update על הלקוח הנכון עם הסיכום מההודעה הקודמת, וב-args גם undo:[taskId של הלקוח הטועה].
@@ -149,4 +150,45 @@ export async function compareText(n = 8) {
     `🤖 ג׳וני היום: ${e.old.length ? e.old.map(x => `"${x}"`).join(' / ') : '(לא ענה)'}`,
     e.err ? `⚠️ ג׳וני 2: שגיאה ${e.err}` : `🧠 ג׳וני 2${e.used ? ' (נשלח ✅)' : ''}: ${e.reply ? `"${e.reply}"` : '(בלי תשובה)'}\n   ⚙️ ${e.action}${e.args && Object.keys(e.args).length ? ' ' + short(JSON.stringify(e.args), 120) : ''}`].join('\n')),
     '', 'עוד: "השוואה 20" · חוקים: "חוק חדש: …" / "חוקים"'].join('\n');
+}
+
+// Coordinators first (Haim 15.12): Johnny 2 decides; Bambi changes still go through the old checked flow (notes -> confirm).
+export const HANDLED = new Set();
+export async function coordFirst(env, docs, rep, chat, text, quoted, now, st) {
+  let e = await decide(env, docs, rep, chat, text, quoted, now);
+  if (!e || e.error) e = await decide(env, docs, rep, chat, text, quoted, now);
+  const lg = (await ST.get('j2:coord')) || []; lg.push({ at: Date.now(), rep: rep.name, text: short(text, 200), q: quoted ? short(quoted, 120) : '', a: e?.action, args: e?.args, r: short(e?.reply, 300), c: e?.confidence, err: e?.error }); await ST.put('j2:coord', lg.slice(-80));
+  if (!e || e.error || (e.confidence ?? 1) < 0.7) return null;
+  const find = id => { for (let d = addD(now.date, -1); d <= addD(now.date, 21); d = addD(d, 1)) { const m = (docs['days/' + d]?.cal || []).find(x => x.taskId === String(id)); if (m) return { ...m, date: d }; } return null; };
+  if (e.action === 'confirm_arrival') {
+    const m = find(e.args?.taskId); if (!m || m.canc || !(m.rep === rep.id || (m.users || []).includes(rep.id))) return null;
+    const k = 'doc:days/' + m.date, day = await st.get(k), x = day?.cal?.find(y => y.taskId === m.taskId); if (x) { x.conf = 1; await st.put(k, day); }
+    const inv = await st.get('inv:' + m.taskId); if (inv) { inv.conf = inv.conf || Date.now(); await st.put('inv:' + m.taskId, inv); }
+    const when = m.date === now.date ? 'היום' : m.date === addD(now.date, 1) ? 'מחר' : 'יום ' + DAYS[dow(m.date)];
+    return { reply: `✅ סימנתי שהגעה מאושרת\n\n👤 *${m.client}*\n📅 ${when} ${dm(m.date)} בשעה ${m.time}` };
+  }
+  const t = await takeOver({ ...e, conf: e.confidence }, docs, rep, now.date);
+  if (t && (e.action !== 'none' || e.reply)) return t;
+  return null;
+}
+
+// Nightly self-check (Haim 15.12): read today's conversations and flag Johnny's replies that missed.
+export async function nightlyReview(env, docs) {
+  const all = await ST.list({ prefix: 'c2:' }), start = Date.now() - 16 * 36e5, chats = [];
+  const nameOf = c => { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && chatOf(r.phone) === c); return e ? e[1].name : c.slice(0, 12); };
+  for (const [k, a] of all) { const t = (a || []).filter(x => x.at > start); if (t.some(x => x.r === 'u') && t.some(x => x.r === 'j')) chats.push({ name: nameOf(k.slice(3)), t }); }
+  if (!chats.length) return null;
+  const tx = chats.map(c => `### ${c.name}\n` + c.t.map(x => `${x.r === 'j' ? "ג'וני" : c.name.split(' ')[0]}: ${x.q ? `(ציטט: "${short(x.q, 100)}") ` : ''}${short(x.t, 300)}`).join('\n')).join('\n\n').slice(0, 60000);
+  const sys = `אתה בודק איכות של ג'וני – בוט ווטסאפ שעוזר למתאמי פגישות ולסוכנים של חברת נדל"ן (מעדכן פגישות ומשימות בCRM "במבי").
+עבור על השיחות של היום ומצא תשובות של ג'וני שפספסו: לא הבין למה התכוונו, טיפל בלקוח הלא נכון, ענה תשובה ריקה/גנרית (😊, עידוד בלי פעולה), שאל שוב משהו שכבר נאמר, שלח תזכורת על משהו שכבר טופל, או לא ביצע את מה שביקשו.
+אל תסמן תשובות תקינות. היה מחמיר אבל הוגן.
+החזר JSON בלבד: {"items":[{"name":"שם","said":"מה כתבו (קצר)","johnny":"מה ג'וני ענה (קצר)","problem":"מה לא בסדר","fix":"מה היה צריך לקרות"}]}`;
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 2500, system: sys, messages: [{ role: 'user', content: tx }] }) });
+  if (!r.ok) return `⚠️ בדיקת ג'וני הלילית נכשלה (${r.status})`;
+  const j = await r.json(), m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join(''));
+  let items = []; try { items = JSON.parse(m[0]).items || []; } catch { return null; }
+  await ST.put('j2:review:' + new Date().toISOString().slice(0, 10), items);
+  if (!items.length) return `🔍 *בדיקת ג'וני – היום*\n\n✅ עברתי על ${chats.length} שיחות – לא מצאתי תשובות בעייתיות.`;
+  return [`🔍 *בדיקת ג'וני – היום*`, `עברתי על ${chats.length} שיחות, מצאתי ${items.length} פספוסים:`, ...items.slice(0, 12).map((x, i) => `\n*${i + 1}. ${short(x.name, 30)}*\n💬 "${short(x.said, 120)}"\n🤖 "${short(x.johnny, 120)}"\n❌ ${short(x.problem, 160)}\n✅ ${short(x.fix, 160)}`)].join('\n');
 }
