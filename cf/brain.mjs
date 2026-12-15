@@ -27,7 +27,7 @@ reply: רק ל-greeting/other: תשובה קצרה, חמה ואנושית בעב
     const r = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: env.BRAIN_MODEL || 'claude-haiku-5-5', max_tokens: 400, system: sys, messages: [{ role: 'user', content: text.slice(0, 1500) }] })
+      body: JSON.stringify({ model: env.BRAIN_MODEL || 'claude-haiku-5-5', max_tokens: 4000, system: sys, messages: [{ role: 'user', content: text.slice(0, 1500) }] })
     });
     if (!r.ok) return { error: 'http ' + r.status + ' ' + (await r.text()).slice(0, 200) };
     const j = await r.json(), t = (j.content || []).map(x => x.text || '').join('');
@@ -46,7 +46,7 @@ export async function answer(env, question, snapshot) {
   const sys = `אתה ג'וני, העוזר של חיים מרקו (מנכ"ל דרך ארץ). ענה בעברית, קצר וברור לווצאפ (עד 8 שורות), רק לפי הנתונים ב-JSON. אם הנתון לא קיים – אמור שאין לך אותו. בלי להמציא. מספרים עגולים.\nעיצוב (חובה, האנשים פשוטים): שורות קצרות – רעיון אחד בכל שורה. אימוג'י מתאים בתחילת שורות חשובות (📅 🕐 👤 ✅ ⚠️ 📌 📞). *הדגשה* לשמות ולמספרים. שורה ריקה בין חלקים. בלי פסקאות ארוכות ובלי מילים גבוהות.`;
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 900, system: sys, messages: [{ role: 'user', content: `נתונים:\n${JSON.stringify(snapshot)}\n\nשאלה: ${question}` }] }) });
+      body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 4000, system: sys, messages: [{ role: 'user', content: `נתונים:\n${JSON.stringify(snapshot)}\n\nשאלה: ${question}` }] }) });
     if (!r.ok) return null;
     const j = await r.json(); return (j.content || []).map(x => x.text || '').join('').trim() || null;
   } catch { return null; }
@@ -65,7 +65,7 @@ not_mine = המתאם טוען שהלקוח לא שלו / לא קבע לו את 
   const L = list.map((m, i) => `${i + 1}. ${m.client}`).join('\n');
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: env.BRAIN_MODEL || 'claude-haiku-5-5', max_tokens: 200, system: sys, messages: [{ role: 'user', content: `הרשימה:\n${L}\n\nתשובת המתאם: ${text.slice(0, 800)}` }] }) });
+      body: JSON.stringify({ model: env.BRAIN_MODEL || 'claude-haiku-5-5', max_tokens: 4000, system: sys, messages: [{ role: 'user', content: `הרשימה:\n${L}\n\nתשובת המתאם: ${text.slice(0, 800)}` }] }) });
     if (!r.ok) return null;
     const j = await r.json(), t = (j.content || []).map(x => x.text || '').join(''), m = /\{[\s\S]*\}/.exec(t); if (!m) return null;
     const o = JSON.parse(m[0]), fix = a => [...new Set((Array.isArray(a) ? a : []).map(n => +n - 1).filter(n => n >= 0 && n < list.length))];
@@ -82,7 +82,7 @@ irrelevant = לקוח שהסוכן אומר שלא רלוונטי / ירד / ל�
   const L = list.map((m, i) => `${i + 1}. ${m.client}`).join('\n');
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: env.BRAIN_MODEL || 'claude-haiku-5-5', max_tokens: 600, system: sys, messages: [{ role: 'user', content: `הרשימה:\n${L}\n\nתשובת הסוכן: ${text.slice(0, 1500)}` }] }) });
+      body: JSON.stringify({ model: env.BRAIN_MODEL || 'claude-haiku-5-5', max_tokens: 4000, system: sys, messages: [{ role: 'user', content: `הרשימה:\n${L}\n\nתשובת הסוכן: ${text.slice(0, 1500)}` }] }) });
     if (!r.ok) return null;
     const j = await r.json(), t = (j.content || []).map(x => x.text || '').join(''), m = /\{[\s\S]*\}/.exec(t); if (!m) return null;
     const o = JSON.parse(m[0]), ok = x => x && +x.n >= 1 && +x.n <= list.length;
@@ -104,7 +104,7 @@ export async function clientSummary(env, f, docs) {
 בלי להמציא. בלי משפטי פתיחה וסיום.`;
   const user = `סטטוס: ${f.status}\nמטפלים: ${f.owners.join(', ')}\nפגישות בלוח שלנו:\n${meets.join('\n') || '—'}\nמשימות (מהחדש לישן):\n${f.tasks.join('\n')}\n\nטקסט העמוד:\n${f.page}`;
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 900, system: sys, messages: [{ role: 'user', content: user }] }) });
+    body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 4000, system: sys, messages: [{ role: 'user', content: user }] }) });
   if (!r.ok) return null; const j = await r.json(), t = (j.content || []).map(x => x.text || '').join('').trim();
   globalThis.__cfLast = { stop: j.stop_reason, usage: j.usage, t: t.slice(0, 1500) };
   return t.split('\n').filter(x => x.trim()).length >= 4 ? t : null;

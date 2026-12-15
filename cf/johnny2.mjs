@@ -85,7 +85,7 @@ function context(docs, rep, today, time) {
 async function callModel(env, model, system, user) {
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model, max_tokens: 800, system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: user }] })
+    body: JSON.stringify({ model, max_tokens: 4000, system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: user }] })
   });
   if (!r.ok) return { error: 'http ' + r.status + ' ' + (await r.text()).slice(0, 150) };
   const j = await r.json(), t = (j.content || []).map(x => x.text || '').join(''), m = /\{[\s\S]*\}/.exec(t);
@@ -184,7 +184,7 @@ export async function nightlyReview(env, docs) {
 אל תסמן תשובות תקינות. היה מחמיר אבל הוגן.
 החזר JSON בלבד: {"items":[{"name":"שם","said":"מה כתבו (קצר)","johnny":"מה ג'וני ענה (קצר)","problem":"מה לא בסדר","fix":"מה היה צריך לקרות"}]}`;
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 2500, system: sys, messages: [{ role: 'user', content: tx }] }) });
+    body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 8000, system: sys, messages: [{ role: 'user', content: tx }] }) });
   if (!r.ok) return `⚠️ בדיקת ג'וני הלילית נכשלה (${r.status})`;
   const j = await r.json(), m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join(''));
   let items = []; try { items = JSON.parse(m[0]).items || []; } catch { return null; }

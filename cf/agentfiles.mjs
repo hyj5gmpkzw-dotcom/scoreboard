@@ -47,7 +47,7 @@ time: HH:MM רק אם נאמרה שעה, אחרת "".
   const user = `הרשימה:\n${list.map((x, i) => `${i + 1}. ${x.client} (פגישה ${dm(x.date)})`).join('\n')}\n${quoted ? `\nהוא ענה על ההודעה: "${String(quoted).slice(0, 300)}"` : ''}${ctx}\nההודעה שלו: "${text}"`;
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 900, system: sys, messages: [{ role: 'user', content: user }] }) });
+      body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 4000, system: sys, messages: [{ role: 'user', content: user }] }) });
     if (!r.ok) return null; const j = await r.json(), m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join(''));
     const o = JSON.parse(m[0]);
     return (o.items || []).filter(x => list[x.n - 1] && ['followup', 'not_interested'].includes(x.action)).map(x => {
