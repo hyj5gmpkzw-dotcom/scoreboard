@@ -946,7 +946,10 @@ async function runQueue(page, ctx) {
         const c = await clientPage(ctx, j.clientId);
         const rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].map(tr => ({ id: tr.id.replace('trTask_', ''), open: !!tr.querySelector('input[name="yy"]'), text: tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 200) })));
         await c.p.close();
-        for (const row of rows.filter(x => x.open && x.text.includes(j.match)).slice(0, 1)) {
+        const [yy, mm, dd] = (j.taskDateOld || '').split('-'), alts = [j.match, ...(yy ? [`${dd}/${mm}/${yy.slice(2)}`, `${dd}/${mm}/${yy}`, `${+dd}/${+mm}/${yy.slice(2)}`, `${dd}.${mm}.${yy.slice(2)}`, `${dd}.${mm}.${yy}`] : [])].filter(Boolean);
+        const hit = rows.filter(x => alts.some(a => x.text.includes(a))), pick = hit.filter(x => x.open).length ? hit.filter(x => x.open) : hit;
+        res.rows = rows.slice(0, 12);
+        for (const row of pick.slice(0, 1)) {
           const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + row.id);
           await setDate(t, j.taskDate); { const [h, m] = j.taskTime.split(':'); await setTime(t, h, m, 15); }
           await pressOK(t, path.join(path.dirname(STATE), 'jobs-out', j.id + '-move')); res.moved.push(row.id);

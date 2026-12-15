@@ -94,7 +94,7 @@ async function applyItems({ store, chat, rep, items, last, text }) {
       const pj = jobs.find(j => j.id === prev.job && j.status === 'pending'), pi = pj && pj.items.find(i => i.clientId === x.clientId);
       if (pi) { pi.taskDate = x.taskDate; pi.taskTime = x.taskTime; pi.notInterested = x.action === 'not_interested'; pi.note = `${pi.note} | ${x.note}`.slice(0, 500); }
       else if (x.action === 'not_interested') fresh.push(x);
-      else jobs.push({ id: id + 'm' + x.clientId, status: 'pending', at: new Date().toISOString(), action: 'move-task', clientId: x.clientId, match: prev.taskDate ? `${prev.taskDate.slice(8, 10)}/${prev.taskDate.slice(5, 7)}/${prev.taskDate.slice(2, 4)}` : 'מעקב', taskDate: x.taskDate, taskTime: x.taskTime, label: `משימת המעקב של ${x.client} (${rep.name})` });
+      else jobs.push({ id: id + 'm' + x.clientId, status: 'pending', at: new Date().toISOString(), action: 'move-task', clientId: x.clientId, match: prev.taskDate ? `${prev.taskDate.slice(8, 10)}/${prev.taskDate.slice(5, 7)}/${prev.taskDate.slice(2, 4)}` : 'מעקב', taskDateOld: prev.taskDate || '', taskDate: x.taskDate, taskTime: x.taskTime, label: `משימת המעקב של ${x.client} (${rep.name})` });
       L.push(x.action === 'not_interested' ? `✖️ *${x.client}* – לא מעוניין` : `🔄 *${x.client}* – העברתי את המשימה ל${DAYS[dow(x.taskDate)]} ${dm(x.taskDate)} ${x.taskTime}`);
     } else { fresh.push(x); L.push(x.action === 'not_interested' ? `✖️ *${x.client}* – לא מעוניין` : `📌 *${x.client}* – משימה ל${DAYS[dow(x.taskDate)]} ${dm(x.taskDate)} ${x.taskTime}`); }
   }
