@@ -1087,7 +1087,7 @@ async function runQueue(page, ctx) {
       continue;
     }
     if (!owner) res = { ok: false, error: 'unknown Bambi user for ' + j.repName };
-    else res = await runJob(page, ctx, { id: 'q-' + j.id, action: j.action, owner, client: m.client, date: m.date, time: m.time, newDate: j.newDate, newTime: j.newTime, taskDate: j.taskDate, taskTime: j.taskTime || '10:00', notes: j.notes, taskNote: j.taskNote || '', by: j.by || ('ג׳וני לבקשת ' + clean(j.repName).split(' ')[0]) });
+    else res = await runJob(page, ctx, { id: 'q-' + j.id, action: j.action, owner, client: m.client, date: m.date, time: m.time, meeting: { taskId: m.taskId, clientId: m.clientId, client: m.client, date: m.date, time: m.time }, newDate: j.newDate, newTime: j.newTime, taskDate: j.taskDate, taskTime: j.taskTime || '10:00', notes: j.notes, taskNote: j.taskNote || '', by: j.by || ('ג׳וני לבקשת ' + clean(j.repName).split(' ')[0]) });
     if (res.ok && j.action === 'day' && !(res.verifyNew || []).some(x => x.time === j.newTime && x.status !== 'canceled')) { res.ok = false; res.error = 'new meeting not found after save'; }
     if (res.ok && !(res.verifyOld || []).length) { /* nothing to compare */ }
     await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ id: j.id, ok: !!res.ok, error: res.error || '' }) }).catch(e => log('job report failed', e.message));
