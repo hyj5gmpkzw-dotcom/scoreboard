@@ -17,15 +17,25 @@ export async function filesFor(store, docs, chat) {
     const m = (docs['days/' + x.date]?.cal || []).find(m => (m.ph5 || m.client) === x.key || m.client === x.client);
     if (m?.clientId && !seen.has(m.clientId)) { seen.add(m.clientId); out.push({ client: m.client, clientId: m.clientId, taskId: m.taskId, date: x.date, agmKey: x.key }); }
   }
+  // + every meeting he had in the last 14 days and today (an agent may summarise any client he met – Haim 15.12)
+  const repId = await st0rep(store, chat, docs);
+  if (repId) for (let d = addD(dayOf(), -14); d <= dayOf(); d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
+    if (!m.clientId || m.canc || seen.has(m.clientId) || !(m.rep === repId || (m.users || []).includes(repId))) continue;
+    seen.add(m.clientId); out.push({ client: m.client, clientId: m.clientId, taskId: m.taskId, date: d });
+  }
   return out;
 }
+const dayOf = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem' }).format(new Date());
+async function st0rep(store, chat, docs) { // agents only (coordinators' messages are about moving/cancelling – the assist flow)
+  const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && ('972' + String(r.phone).replace(/\D/g, '').replace(/^0/, '') + '@c.us') === chat); if (!e) return '';
+  const { isAgent } = await import('./johnny.mjs'); return isAgent(e[1]) ? e[0].slice(5) : ''; }
 
 export async function understandFiles(env, list, text, quoted, today) {
   if (!env.ANTHROPIC_API_KEY || !list.length || !text) return null;
   const sys = `סוכן נדל"ן ענה בווטסאפ על רשימת לקוחות שהיו אצלו בפגישה. הוא מבוגר וכותב קצר, עם שגיאות. הבן לאיזה לקוח מהרשימה מתייחסת כל שורה (לפי מספר או שם, גם שם חלקי/שגוי) ומה לעשות.
 היום: ${today} (יום ${DAYS[dow(today)]}).
 action:
-- "followup" – הלקוח עדיין בטיפול / חושב / בודק / לא ענה / צריך לחזור אליו.
+- "followup" – סיכום פגישה / הלקוח עדיין בטיפול / חושב / בודק / ביקש מידע או הצעה / לא ענה / צריך לחזור אליו.
 - "not_interested" – הלקוח לא מעוניין / לא רלוונטי / לא יקנה / ירד מזה.
 - "none" – אין עדכון אמיתי על הלקוח הזה.
 note: סיכום קצר ומקצועי בעברית של מה שהסוכן כתב על הלקוח (בלי כינויי גנאי, בלי להמציא).

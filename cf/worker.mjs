@@ -150,7 +150,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
   if (chat !== OWNER && text && !chat.endsWith('@g.us')) { // a rep answering "why did you stop working?"
     const ask = await store.get('offask:' + chat);
-    const notAnswer = /\?|כמה|איך|מתי|למה אתה|אתה שולח|לשלוח|זימון|תיאומים|פגישות|להזיז|לבטל|לקבוע|תקבע|תזיז|תבטל/.test(text);
+    const notAnswer = /\?|כמה|איך|מתי|למה אתה|אתה שולח|לשלוח|זימון|תיאומים|פגישות|פגישה|סיכום|לקוח|במבי|משימה|להזיז|לבטל|לקבוע|תקבע|תזיז|תבטל/.test(text) || text.length > 120;
     if (ask && Date.now() - ask.at < 3 * 3600e3 && !notAnswer) {
       await store.delete('offask:' + chat);
       const cfg = docs['config/main'] || {};
