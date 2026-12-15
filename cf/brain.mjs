@@ -105,5 +105,7 @@ export async function clientSummary(env, f, docs) {
   const user = `סטטוס: ${f.status}\nמטפלים: ${f.owners.join(', ')}\nפגישות בלוח שלנו:\n${meets.join('\n') || '—'}\nמשימות (מהחדש לישן):\n${f.tasks.join('\n')}\n\nטקסט העמוד:\n${f.page}`;
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
     body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 900, system: sys, messages: [{ role: 'user', content: user }] }) });
-  if (!r.ok) return null; const j = await r.json(); return (j.content || []).map(x => x.text || '').join('').trim() || null;
+  if (!r.ok) return null; const j = await r.json(), t = (j.content || []).map(x => x.text || '').join('').trim();
+  globalThis.__cfLast = { stop: j.stop_reason, usage: j.usage, t: t.slice(0, 1500) };
+  return t.split('\n').filter(x => x.trim()).length >= 4 ? t : null;
 }

@@ -569,7 +569,7 @@ export class Store extends DurableObject {
     }
   }
   async queueJob(j) { const st = this.ctx.storage, jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'aj', status: 'pending', at: new Date().toISOString(), ...j }); await st.put('bambi:jobs', jobs.slice(-200)); }
-  async getKV(k) { if (!/^(j2:coord|j2:review:[\d-]+|j2:revErr|j2:agent|af:log|af:err|af:j2err|j2:lastErr|(af:last|c2):\d+@c\.us)$/.test(k || '')) return { ok: false }; return { v: await this.ctx.storage.get(k) }; }
+  async getKV(k) { if (!/^(cf:last|j2:coord|j2:review:[\d-]+|j2:revErr|j2:agent|af:log|af:err|af:j2err|j2:lastErr|(af:last|c2):\d+@c\.us)$/.test(k || '')) return { ok: false }; return { v: await this.ctx.storage.get(k) }; }
   async setKV(p) { if (!/^(gas|2sign|inv:mode|(urgent|dispute|statsAsk):\d+@c\.us)$/.test(p.key || '')) return { ok: false }; await this.ctx.storage.put(p.key, p.value); return { ok: true }; }
   async gasTest(email) { const { gasCall } = await import('./invites.mjs'); return gasCall(this.ctx.storage, { action: 'invite', email, start: new Date(Date.now() + 864e5).toISOString(), title: 'בדיקה – זימון מג׳וני (אפשר למחוק)', description: 'בדיקת חיבור המייל של ג׳וני.' }); }
   async setConv(p) { await this.ctx.storage.put('assist:conv:' + p.chat, { ...p.value, at: Date.now() }); return { ok: true }; }
@@ -886,8 +886,9 @@ export class Store extends DurableObject {
       if (r.notFound) { await waSend(this.env, j.chat, `🔎 לא מצאתי בבמבי לקוח לפי "${j.q}"`); return { ok: true }; }
       if (r.many) { await waSend(this.env, j.chat, `🔎 מצאתי כמה לקוחות בשם הזה:\n\n${r.many.map((h, i) => `${i + 1}. *${h.name}*${h.phone ? ' · ' + h.phone : ''}`).join('\n')}\n\nשלח "תיק לקוח" + הטלפון של מי שאתה רוצה`); return { ok: true }; }
       const { clientSummary } = await import('./brain.mjs');
-      let t = null; try { t = await clientSummary(this.env, r.file, await this.all()); } catch (e) {}
-      await waSend(this.env, j.chat, t || `📁 *${r.file.name}*\n📊 ${r.file.status}\n👥 ${r.file.owners.join(', ')}\n\n${r.file.tasks.slice(0, 8).join('\n')}`);
+      let t = null; try { t = await clientSummary(this.env, r.file, await this.all()); } catch (e) { globalThis.__cfLast = { err: String(e).slice(0, 300) }; }
+      await this.ctx.storage.put('cf:last', { at: Date.now(), dbg: globalThis.__cfLast || null, file: { ...r.file, page: String(r.file.page || '').slice(0, 1500) } });
+      await waSend(this.env, j.chat, t || [`📁 *${r.file.name}*`, `📊 ${r.file.status || '—'}`, `👥 ${r.file.owners.join(', ') || '—'}`, '', '🗓️ *משימות אחרונות*', ...r.file.tasks.slice(0, 8).map(x => '• ' + x.replace(/^\d+\s+/, '').slice(0, 160))].join('\n'));
       return { ok: true };
     }
     if (j.action === 'move-task') { const c = (await this.all())['config/main'] || {}; if (c.mgrPhone) await waSend(this.env, c.mgrPhone, r.ok ? `✅ ${j.label || 'המשימה'} הועברה ל־${j.taskDate.split('-').reverse().slice(0, 2).join('.')} ${j.taskTime}` : `❌ לא הצלחתי להזיז את המשימה: ${r.error || ''}`); return { ok: true }; }
