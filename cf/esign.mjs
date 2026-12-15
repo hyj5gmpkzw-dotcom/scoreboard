@@ -86,7 +86,7 @@ export async function createSign(st, o) {
 export function signPageHtml(rec, origin) {
   if (!rec) return page('הקישור לא נמצא', `<div class="card done"><div class="ic">🔍</div><h2 style="color:#b42318">הקישור לא תקין</h2><p>ייתכן שהוא הועתק חלקית. אפשר לפנות למתאם/ת הפגישה לקבלת קישור חדש.</p></div>`);
   if (rec.status === 'signed') return page('ההסכם נחתם', `<div class="card done"><div class="ic">✅</div><h2>ההסכם נחתם בהצלחה</h2><p>נחתם ב־${esc(ilTime(rec.signedAt))}.</p><p><a href="/s/${rec.token}/doc?k=${rec.k}">לצפייה בעותק החתום</a></p></div>`);
-  if (Date.now() - rec.at > 30 * 864e5) return page('פג תוקף', `<div class="card done"><div class="ic">⌛</div><h2 style="color:#b42318">תוקף הקישור פג</h2><p>אפשר לבקש קישור חדש מהמתאם/ת.</p></div>`);
+  if (Date.now() - rec.at > 3600e3) return page('פג תוקף', `<div class="card done"><div class="ic">⌛</div><h2 style="color:#b42318">תוקף הקישור פג</h2><p>מטעמי אבטחה הקישור לחתימה בתוקף לשעה בלבד.<br>אפשר לבקש קישור חדש מהשולח/ת.</p></div>`);
   const today = ilDate(Date.now());
   return page('מערכת חתימה דיגיטלית – מסמך לחתימה', `
 <a class="jump" href="#f" onclick="document.getElementById('f').scrollIntoView({behavior:'smooth'});return false">✍️ לתחתית המסמך ולחתימה – לחצו כאן ⬇</a>
@@ -139,6 +139,7 @@ export async function submitSign(st, token, b, meta) {
   const rec = await st.get('sg:' + token);
   if (!rec) return { ok: false, error: 'קישור לא תקין' };
   if (rec.status === 'signed') return { ok: true, already: true };
+  if (Date.now() - rec.at > 3600e3 + 15 * 60e3) return { ok: false, error: 'תוקף הקישור פג (שעה). יש לבקש קישור חדש' };
   const S = [b?.s1, b?.s2].filter(Boolean);
   for (const s of S) {
     if (!s.name || String(s.name).trim().split(/\s+/).length < 2) return { ok: false, error: 'שם מלא חסר' };

@@ -134,9 +134,9 @@ async function waIncoming(env, docs, body, store, approveFn) {
         const nm = name.replace(/גוש\s*:?\s*\d+|חלקה\s*:?\s*\d+/g, ' ').replace(/\s+/g, ' ').trim();
         const E = await import('./esign.mjs'), rec = await E.createSign(store, { phone, name: nm, gush, chelka, repId: repE ? repE[0].slice(5) : 'owner', repName: repE ? repE[1].name : 'חיים', chat });
         const link = `${(await store.get('sign:base')) || 'https://scoreboard.haimarko-live.workers.dev'}/s/${rec.token}`;
-        const r = await waSend(env, phone, `היי${nm ? ' ' + nm.split(' ')[0] : ''} 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\n${link}\n\nתודה! 🙏`);
+        const r = await waSend(env, phone, `היי${nm ? ' ' + nm.split(' ')[0] : ''} 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\n${link}\n\n⏳ הקישור בתוקף לשעה.\nתודה! 🙏`);
         if (!r.ok) return waSend(env, chat, '❌ לא הצלחתי לשלוח ללקוח בווטסאפ: ' + (r.error || ''));
-        return waSend(env, chat, `✍️ שלחתי ל${nm || phone} הסכם סודיות לחתימה בווטסאפ${gush ? ` (גוש ${gush}${chelka ? ' חלקה ' + chelka : ''})` : ''}.\nכשיחתום – אעלה לתיק בבמבי את ההסכם החתום + צילום התעודה ואעדכן אותך ✅`);
+        return waSend(env, chat, `✍️ שלחתי ל${nm || phone} הסכם סודיות לחתימה בווטסאפ${gush ? ` (גוש ${gush}${chelka ? ' חלקה ' + chelka : ''})` : ''}.\nהקישור בתוקף לשעה. כשיחתום – אעלה לתיק בבמבי את ההסכם החתום + צילום התעודה ואעדכן אותך ✅`);
       }
       const T = await import('./twosign.mjs');
       try {
