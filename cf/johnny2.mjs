@@ -40,6 +40,7 @@ file_update {items:[{taskId,kind:"followup"|"not_interested",note,date,time}],un
 undo_update {taskId} – הסוכן אומר שעדכון/סיכום שג'וני רשם על לקוח היה בטעות ("זה לא על X", "תבטל את הסיכום על X") – מבטל את משימת המעקב שנפתחה ל-X. אם באותה הודעה הוא אומר על מי זה כן – החזר file_update על הלקוח הנכון עם הסיכום מההודעה הקודמת, וב-args גם undo:[taskId של הלקוח הטועה].
 absence_reason {reason} – מתאם מסביר למה הפסיק לעבוד
 client_phone {taskId,name} – מבקש טלפון / פרטי קשר של לקוח (taskId אם הלקוח ברשימת הפגישות שלו, אחרת רק name). מותר לתת לו טלפון של לקוח שבטיפולו – הקוד בודק בבמבי. לעולם אל תשלים את זה ב-escalate.
+my_clients {days} – מבקש רשימה של הלקוחות/פגישות שלו בתקופה ("כל הלקוחות שנפגשתי איתם בחודשיים האחרונים" = days 60). הקוד בונה את הרשימה מהנתונים שלו – אל תעביר לחיים.
 my_stats {period:today|week|month} – שואל על הנתונים שלו
 client_status {taskId} – שואל על אישור הגעה / מצב לקוח
 docs {phone,kind:id|nda} – שולח/מבקש מסמכים
@@ -169,6 +170,7 @@ export async function coordFirst(env, docs, rep, chat, text, quoted, now, st) {
     return { reply: `✅ סימנתי שהגעה מאושרת\n\n👤 *${m.client}*\n📅 ${when} ${dm(m.date)} בשעה ${m.time}` };
   }
   const ph = await phoneLookup(e, docs, rep, chat, now, st); if (ph) return ph;
+  const mc = myClients(e, docs, rep, now); if (mc) return mc;
   const t = await takeOver({ ...e, conf: e.confidence }, docs, rep, now.date);
   if (t && (e.action !== 'none' || e.reply)) return t;
   return null;
@@ -212,4 +214,22 @@ export async function phoneLookup(e, docs, rep, chat, now, st) {
   jobs.push({ id: Date.now().toString(36) + 'ph', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', chat, q: a.name, fileName: a.name, repName: rep.name, repId: rep.id });
   await st.put('bambi:jobs', jobs.slice(-200));
   return { reply: `🔎 בודק בבמבי את *${a.name}*\nתוך כמה דקות אשלח לך את הטלפון 📞` };
+}
+
+// "Send me all the clients I met in the last 2 months" – his own data, no approval (Haim 15.12)
+export function myClients(e, docs, rep, now) {
+  if (e?.action !== 'my_clients') return null;
+  const days = Math.min(120, Math.max(1, +(e.args?.days) || 60)), rows = [];
+  for (let d = addD(now.date, -days); d <= now.date; d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) {
+    if (m.canc || !(m.rep === rep.id || (m.users || []).includes(rep.id))) continue;
+    if (d === now.date && m.time > now.time) continue;
+    rows.push({ d, m });
+  }
+  if (!rows.length) return { reply: `📋 לא מצאתי פגישות שלך ב־${days} הימים האחרונים` };
+  const met = rows.filter(x => x.m.arr === 1), other = rows.filter(x => x.m.arr !== 1);
+  const line = x => `• ${dm(x.d)} – *${x.m.client}*${x.m.phone ? ' · ' + String(x.m.phone).replace(/^(\d{3})(?=\d)/, '$1-') : ''}`;
+  const L = [`📋 *הפגישות שלך – ${days} ימים אחרונים*`, `סה״כ ${rows.length} פגישות · ✅ ${met.length} הגיעו`, ''];
+  if (met.length) L.push('✅ *נפגשת איתם*', ...met.reverse().map(line), '');
+  if (other.length) L.push('❔ *לא סומן הגעה / לא הגיעו*', ...other.reverse().map(line));
+  return { reply: L.join('\n').trim() };
 }

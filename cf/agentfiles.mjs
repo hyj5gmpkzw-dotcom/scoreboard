@@ -75,7 +75,7 @@ export async function agentViaJ2({ env, docs, store, chat, text, quoted, rep, to
   if (!d || d.error) d = await J2.decide(env, docs, { ...rep, agent: true }, chat, text, quoted, now); // one retry
   const lg = (await store.get('j2:agent')) || []; lg.push({ at: Date.now(), rep: rep.name, text: text.slice(0, 200), d: d && { a: d.action, args: d.args, r: d.reply, c: d.confidence, e: d.error } }); await store.put('j2:agent', lg.slice(-60));
   if (!d || d.error || (d.confidence ?? 1) < 0.6) return null;
-  { const ph = await J2.phoneLookup(d, docs, rep, chat, now, store); if (ph) return ph.reply; }
+  { const ph = await J2.phoneLookup(d, docs, rep, chat, now, store); if (ph) return ph.reply; const mc = J2.myClients(d, docs, rep, now); if (mc) return mc.reply; }
   if (['ask', 'none', 'escalate'].includes(d.action) && d.reply) return d.reply;
   const list = await filesFor(store, docs, chat), items = [];
   let last = await store.get('af:last:' + chat); if (last && Date.now() - last.at > 6 * 36e5) last = null;
