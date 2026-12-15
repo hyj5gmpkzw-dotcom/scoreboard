@@ -470,7 +470,9 @@ async function readCalRange(page, fromX, toX) {
     u.searchParams.set('ViewType', '1'); u.searchParams.set('DateStart', String(ilMidnight(w))); u.searchParams.set('DateEnd', String(ilMidnight(addD(w, 7))));
     u.searchParams.set('TaskStatus', '0'); u.searchParams.set('Activity', '2');
     const res = await page.request.get(u.toString());
-    const h = new TextDecoder('utf-8').decode(await res.body());
+    let h = new TextDecoder('utf-8').decode(await res.body());
+    const fr = /<frame[^>]+src="([^"]*PrintCalendar[^"]*)"/i.exec(h); // same fallback as findMeeting
+    if (fr && !h.includes('[TaskID]')) h = new TextDecoder('utf-8').decode(await (await page.request.get(new URL(fr[1].replace(/&amp;/g, '&'), 'https://www.bmby.com').toString())).body());
     for (const blk of h.split('[TaskID] =>').slice(1)) {
       const startSec = +g(blk, /\[DateStart\] => MongoDate Object\s*\(\s*\[sec\] => (\d+)/);
       if (!startSec) continue;
@@ -927,8 +929,7 @@ async function runQueue(page, ctx) {
     if (j.action === 'cal-range') { // a rep's own meetings over a long range, straight from Bambi's calendar (15.12)
       res = { ok: false };
       try {
-        await page.goto(BASE + '/MBeat/POld/CRMTasks/Calendar.php', { waitUntil: 'domcontentloaded' });
-        let f = await frameWith(page, 'תצוגה'); await pickAllUsers(f, 'נציג:'); await page.waitForTimeout(3000);
+        await readCalendar(page); // same filters as the regular ingest (view, activity = meeting, all users)
         const r = await readCalRange(page, j.from, j.to), want = clean(j.repName || '');
         res = { ok: true, items: r.items.filter(x => x.date >= j.from && x.date <= j.to && x.status !== 'canceled' && (!want || x.users.some(u => u === want) || x.coord === want))
           .map(x => ({ date: x.date, time: x.time, client: x.client, phone: x.phone, status: x.status, coord: x.coord })) };
