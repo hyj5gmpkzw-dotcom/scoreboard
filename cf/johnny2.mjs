@@ -39,6 +39,7 @@ open_meeting {phone,date,time,notes} – פתיחת פגישה חדשה שתיא
 file_update {items:[{taskId,kind:"followup"|"not_interested",note,date,time}],undo:[taskId…]} – סוכן מעדכן על לקוח/ות שנפגש איתם: סיכום, מתי לחזור, ביקש הצעה, לא מעוניין. גם הודעת המשך בלי שם ("יום ראשון לחזור אליו") = עדכון על הלקוח שדובר עליו ממש לפני. date YYYY-MM-DD רק אם נאמר יום/תאריך ("כמה ימים"=+3, "שבוע"=+7), אחרת "". note = סיכום קצר ומקצועי של מה שכתב (בלי להמציא).
 undo_update {taskId} – הסוכן אומר שעדכון/סיכום שג'וני רשם על לקוח היה בטעות ("זה לא על X", "תבטל את הסיכום על X") – מבטל את משימת המעקב שנפתחה ל-X. אם באותה הודעה הוא אומר על מי זה כן – החזר file_update על הלקוח הנכון עם הסיכום מההודעה הקודמת, וב-args גם undo:[taskId של הלקוח הטועה].
 absence_reason {reason} – מתאם מסביר למה הפסיק לעבוד
+client_phone {taskId,name} – מבקש טלפון / פרטי קשר של לקוח (taskId אם הלקוח ברשימת הפגישות שלו, אחרת רק name). מותר לתת לו טלפון של לקוח שבטיפולו – הקוד בודק בבמבי. לעולם אל תשלים את זה ב-escalate.
 my_stats {period:today|week|month} – שואל על הנתונים שלו
 client_status {taskId} – שואל על אישור הגעה / מצב לקוח
 docs {phone,kind:id|nda} – שולח/מבקש מסמכים
@@ -167,6 +168,7 @@ export async function coordFirst(env, docs, rep, chat, text, quoted, now, st) {
     const when = m.date === now.date ? 'היום' : m.date === addD(now.date, 1) ? 'מחר' : 'יום ' + DAYS[dow(m.date)];
     return { reply: `✅ סימנתי שהגעה מאושרת\n\n👤 *${m.client}*\n📅 ${when} ${dm(m.date)} בשעה ${m.time}` };
   }
+  const ph = await phoneLookup(e, docs, rep, chat, now, st); if (ph) return ph;
   const t = await takeOver({ ...e, conf: e.confidence }, docs, rep, now.date);
   if (t && (e.action !== 'none' || e.reply)) return t;
   return null;
@@ -191,4 +193,17 @@ export async function nightlyReview(env, docs) {
   await ST.put('j2:review:' + new Date().toISOString().slice(0, 10), items);
   if (!items.length) return `🔍 *בדיקת ג'וני – היום*\n\n✅ עברתי על ${chats.length} שיחות – לא מצאתי תשובות בעייתיות.`;
   return [`🔍 *בדיקת ג'וני – היום*`, `עברתי על ${chats.length} שיחות, מצאתי ${items.length} פספוסים:`, ...items.slice(0, 12).map((x, i) => `\n*${i + 1}. ${short(x.name, 30)}*\n💬 "${short(x.said, 120)}"\n🤖 "${short(x.johnny, 120)}"\n❌ ${short(x.problem, 160)}\n✅ ${short(x.fix, 160)}`)].join('\n');
+}
+
+// "Send me X's phone": his own file -> give it (Haim 15.12: his leads, no approval needed); otherwise the robot checks Bambi ownership.
+export async function phoneLookup(e, docs, rep, chat, now, st) {
+  if (e?.action !== 'client_phone') return null;
+  const a = e.args || {};
+  for (let d = addD(now.date, -30); d <= addD(now.date, 30); d = addD(d, 1)) { const m = (docs['days/' + d]?.cal || []).find(x => (a.taskId && x.taskId === String(a.taskId)) || (a.name && x.client === a.name));
+    if (m && m.phone && (m.rep === rep.id || (m.users || []).includes(rep.id))) return { reply: `📞 *${m.client}*\n${String(m.phone).replace(/^(\d{3})/, '$1-')}` }; }
+  if (!a.name) return null;
+  const jobs = (await st.get('bambi:jobs')) || [];
+  jobs.push({ id: Date.now().toString(36) + 'ph', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', chat, q: a.name, fileName: a.name, repName: rep.name, repId: rep.id });
+  await st.put('bambi:jobs', jobs.slice(-200));
+  return { reply: `🔎 בודק בבמבי את *${a.name}*\nתוך כמה דקות אשלח לך את הטלפון 📞` };
 }

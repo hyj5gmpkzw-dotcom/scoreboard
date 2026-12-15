@@ -123,6 +123,11 @@ async function waIncoming(env, docs, body, store, approveFn) {
     const ok = /(?:מפתח|key)\s*(?:תמלול|openai)?\s*[:\-]\s*(sk-[\w\-]{20,})/i.exec(text);
     if (ok && /תמלול|openai/i.test(text)) { await store.put('openai', { key: ok[1], at: Date.now() }); return waSend(env, OWNER, '🔐 שמרתי את מפתח התמלול (רק בזיכרון המאובטח שלי).\nמעכשיו אפשר לשלוח לי הודעות קוליות 🎙️\nכדאי למחוק עכשיו את ההודעה עם המפתח מהצ\'אט 🙏'); }
     const rc = await J2.ruleCmd(text); if (rc) return waSend(env, OWNER, rc);
+    { const gm = /^\s*תן ל(\S+) את הטלפון של (.+?)\s*$/.exec(text); // Haim approves a phone for a file that isn't the rep's
+      if (gm) { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && String(r.name || '').split(' ')[0] === gm[1]);
+        if (!e) return waSend(env, OWNER, `לא מצאתי נציג בשם ${gm[1]}`);
+        await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pg', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: waChat(e[1].phone), q: gm[2], fileName: gm[2], repName: e[1].name, repId: e[0].slice(5) }].slice(-200));
+        return waSend(env, OWNER, `👍 שולח ל${gm[1]} את הטלפון של *${gm[2]}* (תוך כמה דקות)`); } }
     { // Haim only: client file / status picture from Bambi (15.12)
       const fm = /(תיק לקוח|תמונת מצב|פרטים על|פרטים עליו|פרטים עליה|מה המצב עם|מה קורה עם)/.test(text) ? text : '';
       if (fm) { const ph = (text.match(/0\d[\d\s-]{7,11}\d/) || [''])[0].replace(/\D/g, '');
@@ -884,6 +889,16 @@ export class Store extends DurableObject {
     if (j.action === 'client-file') {
       if (!r.ok) { await waSend(this.env, j.chat, `❌ לא הצלחתי לפתוח את התיק בבמבי\n${r.error || ''}`); return { ok: true }; }
       if (r.notFound) { await waSend(this.env, j.chat, `🔎 לא מצאתי בבמבי לקוח לפי "${j.q}"`); return { ok: true }; }
+      if (j.mode === 'phone') { // a rep asked for a client's phone: only from a file he handles; otherwise Haim decides
+        const f = r.file || (r.many ? null : null), first = String(j.repName || '').trim().split(' ')[0];
+        if (!f) { await waSend(this.env, j.chat, `🔎 מצאתי כמה לקוחות בשם *${j.q}* 🤔\nתשלח לי שם מלא או חלק מהטלפון`); return { ok: true }; }
+        const phone = (/סלולרי:\s*([\d-]{9,12})/.exec(f.page || '') || /טלפון:\s*([\d-]{9,12})/.exec(f.page || '') || [])[1] || '';
+        const mine = f.owners.some(o => o.split(' ')[0] === first);
+        if ((mine || j.grant) && phone) { await waSend(this.env, j.chat, `📞 *${f.name}*\n${phone.replace(/^(\d{3})(?=\d)/, '$1-')}`); return { ok: true }; }
+        await waSend(this.env, j.chat, `🔒 *${f.name}* לא בטיפול שלך בבמבי\nבודק עם חיים ומעדכן אותך 🙏`);
+        await waSend(this.env, OWNER, `🔐 *${j.repName}* ביקש/ה טלפון של *${f.name}*\nהתיק בטיפול: ${f.owners.join(', ') || '—'}\n\nלתת? כתוב לי "תן ל${first} את הטלפון של ${f.name}"`);
+        return { ok: true };
+      }
       if (r.many) { await waSend(this.env, j.chat, `🔎 מצאתי כמה לקוחות בשם הזה:\n\n${r.many.map((h, i) => `${i + 1}. *${h.name}*${h.phone ? ' · ' + h.phone : ''}`).join('\n')}\n\nשלח "תיק לקוח" + הטלפון של מי שאתה רוצה`); return { ok: true }; }
       const { clientSummary } = await import('./brain.mjs');
       let t = null; try { t = await clientSummary(this.env, r.file, await this.all()); } catch (e) { globalThis.__cfLast = { err: String(e).slice(0, 300) }; }
@@ -943,6 +958,7 @@ export class Store extends DurableObject {
   async bambiShot(id, bytes) { // client-file screenshot for an approval
     const jobs = (await this.ctx.storage.get('bambi:jobs')) || [], j = jobs.find(x => x.id === id);
     if (!j) return { ok: false };
+    if (j.action === 'client-file' && j.mode === 'phone') return { ok: true }; // reps get the phone only, never the whole file
     if (j.action === 'client-file') { const r = await waSendFile(this.env, j.chat, bytes, 'תיק-לקוח.png', `📎 צילום התיק בבמבי${j.fileName ? ' – ' + j.fileName : ''}`); return { ok: r.ok }; }
     const cfg = (await this.all())['config/main'] || {}, cap = approvalText(j);
     for (const ph of (j.contract ? [cfg.mgrPhone] : [cfg.mgrPhone, cfg.idoPhone]).filter(Boolean)) { const r = await waSendFile(this.env, ph, bytes, 'תיק-לקוח.png', cap); if (!r.ok) await waSend(this.env, ph, cap); }
