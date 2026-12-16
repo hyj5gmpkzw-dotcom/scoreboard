@@ -1012,6 +1012,9 @@ async function runQueue(page, ctx) {
           if (it.closeOnly) r.steps.push('closed only');
           else if (it.notInterested) {
             if (statusOpt) { await setLeadStatus(ctx, it.clientId, statusOpt.v); r.steps.push('status ' + statusOpt.t); } else r.steps.push('status option not found');
+            if (it.meetTaskId && it.note) { // the agent's words go on the meeting itself, also when there was no open task to close (16.12)
+              try { const p = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + it.meetTaskId); await addNote(p, `סיכום: ${it.note} – לא מעוניין (עדכון של ${j.agentName} לג׳וני ${date})`);
+                await pressOK(p, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-${it.clientId}-meetnote`)); r.steps.push('meeting note'); } catch (e) { r.steps.push('meeting note fail ' + e.message.slice(0, 60)); } }
           } else {
             const n = await taskForm(ctx, `https://www.bmby.com/CRMTasks/TaskEdit.php?ClientID=${it.clientId}&TaskID=0`);
             await setDate(n, it.taskDate); { const [th, tmm] = (it.taskTime || '12:00').split(':'); await setTime(n, th, tmm, 15); }
