@@ -1346,12 +1346,12 @@ async function runJob(page, ctx, file) {
     } else { // day / cancel: mark the existing meeting canceled
       await p.check('input[name=CRM_Status][value=canceled]'); await p.waitForTimeout(2500);
 
-      await addNote(p, (job.action === 'day' ? `בוטל – הועבר ל-${job.newDate.split('-').reverse().join('.')} ${job.newTime}` : 'בוטל – לתאם מחדש') + ` (${stamp})${job.notes ? ' – ' + job.notes : ''}`);
+      if (job.dupOnly) await addNote(p, `בוטל – פגישה כפולה (קיימת פגישה זהה ${job.dupOf || ''}) (${stamp})`); else await addNote(p, (job.action === 'day' ? `בוטל – הועבר ל-${job.newDate.split('-').reverse().join('.')} ${job.newTime}` : 'בוטל – לתאם מחדש') + ` (${stamp})${job.notes ? ' – ' + job.notes : ''}`);
     }
     res.edit = await formVals(p);
     res.popupSelects = await p.evaluate(() => [...document.querySelectorAll('select')].filter(x => !x.closest('form') || !/^(CRM_|Hour|Minute|MediaID)/.test(x.name)).map(x => ({ name: x.name, id: x.id, val: x.value, opts: [...x.options].map(o => o.value + '=' + o.text.trim()).slice(0, 60) }))).catch(() => []);
     if (job.dry) await p.screenshot({ path: shot('1-edit.png'), fullPage: true }); else { await pressOK(p, shot('1-edit')); res.steps.push('saved existing'); }
-    if (job.action !== 'time') {
+    if (job.action !== 'time' && !job.dupOnly) {
       const isDay = job.action === 'day';
       const n = await taskForm(ctx, `https://www.bmby.com/CRMTasks/TaskEdit.php?ClientID=${mt.clientId}&TaskID=0`);
       if (isDay) { await n.selectOption('select[name=CRM_TaskType]', 'Appointment'); await n.waitForTimeout(1500); }
@@ -1364,7 +1364,7 @@ async function runJob(page, ctx, file) {
       res.created = await formVals(n);
       if (job.dry) await n.screenshot({ path: shot('2-new.png'), fullPage: true }); else { await pressOK(n, shot('2-new')); res.steps.push('created new'); }
     }
-    if (job.action === 'cancel' && !job.dry) { // lead status -> "לתאם פגישה מחדש"
+    if (job.action === 'cancel' && !job.dry && !job.dupOnly) { // lead status -> "לתאם פגישה מחדש"
       const c = await setLeadStatus(ctx, mt.clientId, '5890'); res.newStatus = c.statusText;
       if (c.status !== '5890') { res.ok = false; res.error = 'canceled + task opened, but lead status did not change'; save(); return res; }
     }
