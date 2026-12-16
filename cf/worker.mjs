@@ -26,6 +26,7 @@ const mgrTargets = (docs, list) => { const g = (docs['config/main'] || {}).mgrGr
 const MGR_INTRO = 'היי 👋 מעכשיו לא אטריד אתכם בפרטי בנושא העדרויות.\nאודיע כאן על כל יציאה מהמערכת וחזרה לעבודה (בימים א׳–ה׳, 08:30–18:30),\nוב־18:30 אעדכן סיכום: כמה זמן נעדר כל עובד בסה״כ.\n– ג׳וני 🤖';
 const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) return to; let d = to.replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '972' + d.slice(1); return d.length >= 11 ? d + '@c.us' : ''; };
 // "…\n1. כן\n2. לא" -> header + body + up to 3 big reply buttons (ids "1".."3", so every existing flow keeps working)
+const addDaysIL = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 function toButtons(message) {
   const L = message.split('\n'); let i = L.length; while (i > 0 && !L[i - 1].trim()) i--;
   const opts = []; while (i > 0 && /^\s*[1-3]\s*[.)\-–]\s*\S/.test(L[i - 1])) { opts.unshift(L[i - 1]); i--; }
@@ -179,7 +180,19 @@ async function waIncoming(env, docs, body, store, approveFn) {
   }
   if (chat.endsWith('@c.us') && text && !/סוד(י)?ות/.test(text) && await ndaChoice(env, store, chat, text)) return;
   if (text && /סוד(י)?ות/.test(text)) text = text.replace(/\+?972[\s-]*/g, '0').replace(/\b0(0\d)/g, '$1');
-  const ndaCmd = chat.endsWith('@c.us') && text && /סוד(י)?ות/.test(text) && /שלח|תשלח|לשלוח/.test(text) && /0\d[\d\s-]{7,}/.test(text);
+  let ndaMeet = null; // "send her an NDA" without a phone: take it from his/her meeting with that client (Haim 16.12, May / Tamara Liberman)
+  if (chat.endsWith('@c.us') && text && /סוד(י)?ות/.test(text) && /שלח|תשלח|לשלוח|תישלח/.test(text) && !/0\d[\d\s-]{7,}/.test(text)) {
+    const rE = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat);
+    const norm = x => String(x || '').replace(/[יו'"׳״\-]/g, ''), T = norm(text), today = ilNow().date, cands = [];
+    for (const [k, d] of Object.entries(docs)) { if (!k.startsWith('days/') || k.slice(5) < addDaysIL(today, -7) || k.slice(5) > addDaysIL(today, 45)) continue;
+      for (const m of d.cal || []) { if (!m.phone || m.canc) continue; if (rE && chat !== OWNER && !(m.rep === rE[0].slice(5) || (m.users || []).includes(rE[0].slice(5)))) continue;
+        const w = norm(m.client).split(/\s+/).filter(x => x.length > 1); if (w.length && w.every(x => T.includes(x))) cands.push({ ...m, date: k.slice(5) }); } }
+    const u = [...new Map(cands.map(m => [m.clientId || m.phone, m])).values()];
+    if (u.length === 1) { ndaMeet = u[0]; text = `${text}\n${u[0].phone}`; }
+    else if (rE || chat === OWNER) { const nm = (text.match(/ל([א-ת]+\s+[א-ת]+)/) || [])[1] || '';
+      return waSend(env, chat, u.length > 1 ? `🤔 יש כמה לקוחות שמתאימים – ${u.map(m => `*${m.client}*`).join(' / ')}\nתשלח/י לי את הטלפון של מי שצריך` : `📞 מה הטלפון של ${nm ? '*' + nm + '*' : 'הלקוח'}?\nלא מצאתי ${nm ? 'אותו/ה' : 'את הפגישה'} ביומן שלך${'' /* the robot may not have synced a meeting booked minutes ago */} – תשלח/י את המספר ואשלח מיד ✍️`); }
+  }
+  const ndaCmd = chat.endsWith('@c.us') && text && /סוד(י)?ות/.test(text) && /שלח|תשלח|לשלוח|תישלח/.test(text) && /0\d[\d\s-]{7,}/.test(text);
   if (ndaCmd) await store.delete('docs:conv:' + chat); // the NDA command wins over a pending documents conversation
   if (!ndaCmd && await docsFlow({ docs, store, send: (to, t) => waSend(env, to, t), body, owner: OWNER })) return;
   if (/^\s*[12]\s*$/.test(text) && !chat.endsWith('@g.us') && approveFn && await approveFn(chat, text.trim(), chat === OWNER ? 'חיים' : chat === waChat((docs['config/main'] || {}).idoPhone) ? 'עידו' : (body.senderData?.senderName || 'מנהל'))) return;
@@ -212,10 +225,12 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (ndaCmd) {
     const { isAgent } = await import('./johnny.mjs');
     const repE = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat);
-    const okUser = chat === OWNER || (repE && (isAgent(repE[1]) || /^גולן/.test(repE[1].name || '')));
+    const ownMeet = (() => { if (!repE) return false; const ph = (text.match(/0\d[\d\s-]{7,}/) || [''])[0].replace(/\D/g, '').slice(-9), id = repE[0].slice(5);
+      for (const [k, d] of Object.entries(docs)) if (k.startsWith('days/')) for (const m of d.cal || []) if (String(m.phone || '').replace(/\D/g, '').endsWith(ph) && (m.rep === id || (m.users || []).includes(id))) return true; return false; })();
+    const okUser = chat === OWNER || (repE && (isAgent(repE[1]) || /^גולן/.test(repE[1].name || '') || ownMeet)); // coordinators too, for their own meeting's client (16.12)
     if (okUser) {
       const phone = text.match(/0\d[\d\s-]{7,}/)[0].replace(/\D/g, ''), email = (text.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [])[0] || '';
-      const name = text.replace(/0\d[\d\s-]{7,}/, ' ').replace(email, ' ').replace(/(^|\s)(תשלח|שלח|לשלוח|הסכם|ההסכם|סודיות|סודות|ל|ללקוח|לקוח|בבקשה|את|שם|השם|טלפון)(?=\s|$)/g, ' ').replace(/[:,+]/g, ' ').replace(/(^|\s)ל(?=[א-ת])/, m => /סוד(י)?ות\s+ל[א-ת]/.test(text) ? m.slice(0, -1) : m).replace(/\s+/g, ' ').trim().slice(0, 40);
+      const name = ndaMeet ? ndaMeet.client : text.replace(/0\d[\d\s-]{7,}/, ' ').replace(email, ' ').replace(/(^|\s)(תשלח|שלח|לשלוח|הסכם|ההסכם|סודיות|סודות|ל|ללקוח|לקוח|בבקשה|את|שם|השם|טלפון)(?=\s|$)/g, ' ').replace(/[:,+]/g, ' ').replace(/(^|\s)ל(?=[א-ת])/, m => /סוד(י)?ות\s+ל[א-ת]/.test(text) ? m.slice(0, -1) : m).replace(/\s+/g, ' ').trim().slice(0, 40);
       if (!/חתימה ירוקה|2sign/i.test(text)) { // default: our own signing page
         const gush = (text.match(/גוש\s*:?\s*(\d+)/) || [])[1] || '', chelka = (text.match(/חלקה\s*:?\s*(\d+)/) || [])[1] || '';
         const nm = name.replace(/גוש\s*:?\s*\d+|חלקה\s*:?\s*\d+/g, ' ').replace(/\s+/g, ' ').trim();
