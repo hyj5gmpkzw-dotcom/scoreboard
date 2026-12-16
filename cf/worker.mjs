@@ -189,8 +189,10 @@ async function waIncoming(env, docs, body, store, approveFn) {
         const w = norm(m.client).split(/\s+/).filter(x => x.length > 1); if (w.length && w.every(x => T.includes(x))) cands.push({ ...m, date: k.slice(5) }); } }
     const u = [...new Map(cands.map(m => [m.clientId || m.phone, m])).values()];
     if (u.length === 1) { ndaMeet = u[0]; text = `${text}\n${u[0].phone}`; }
-    else if (rE || chat === OWNER) { const nm = (text.match(/ל([א-ת]+\s+[א-ת]+)/) || [])[1] || '';
-      return waSend(env, chat, u.length > 1 ? `🤔 יש כמה לקוחות שמתאימים – ${u.map(m => `*${m.client}*`).join(' / ')}\nתשלח/י לי את הטלפון של מי שצריך` : `📞 מה הטלפון של ${nm ? '*' + nm + '*' : 'הלקוח'}?\nלא מצאתי ${nm ? 'אותו/ה' : 'את הפגישה'} ביומן שלך${'' /* the robot may not have synced a meeting booked minutes ago */} – תשלח/י את המספר ואשלח מיד ✍️`); }
+    else { // the phone was already given a few messages ago (May 16.12) -> use that message; never guess a name
+      const conv = ((await store.get('c2:' + chat)) || []).filter(x => x.r === 'u' && Date.now() - x.at < 40 * 60e3 && /0\d[\d\s-]{7,}/.test(x.t)).pop();
+      if (conv && !u.length) text = conv.t.includes('סוד') ? conv.t : `${conv.t}\nשלח הסכם סודיות`;
+      else if (rE || chat === OWNER) return waSend(env, chat, u.length > 1 ? `🤔 יש כמה לקוחות שמתאימים – ${u.map(m => `*${m.client}*`).join(' / ')}\nתשלח/י לי את הטלפון של מי שצריך` : `📞 תשלח/י לי את הטלפון והשם של הלקוח – ואשלח מיד את הסכם הסודיות ✍️`); }
   }
   const ndaCmd = chat.endsWith('@c.us') && text && /סוד(י)?ות/.test(text) && /שלח|תשלח|לשלוח|תישלח/.test(text) && /0\d[\d\s-]{7,}/.test(text);
   if (ndaCmd) await store.delete('docs:conv:' + chat); // the NDA command wins over a pending documents conversation
@@ -252,6 +254,11 @@ async function waIncoming(env, docs, body, store, approveFn) {
         await waSend(env, phone, `היי${name ? ' ' + name.split(' ')[0] : ''} 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית (לוקח פחות מדקה):\n${r.link}\nתודה! 🙏`);
         return waSend(env, chat, `✍️ שלחתי ל${name || phone} הסכם סודיות לחתימה (SMS + וואטסאפ).\nכשיחתום – אעלה את ההסכם החתום לתיק בבמבי ואעדכן אותך ✅`);
       } catch (e) { return waSend(env, chat, '❌ חתימה ירוקה: ' + e.message); }
+    }
+    if (!okUser && repE) { // not allowed to send on their own -> say so clearly and hand Haim a one-line approval (no silent fall-through, 16.12)
+      const ph = text.match(/0\d[\d\s-]{7,}/)[0].replace(/\D/g, ''), nm0 = text.replace(/0\d[\d\s-]{7,}/g, ' ').replace(/[^\u0590-\u05FF\s]/g, ' ').replace(/(^|\s)(היי|לשלוח|תשלח|שלח|בבקשה|לווצאפ|לוואטסאפ|של|הסכם|סודיות|על|פרויקט|ל)(?=\s|$)/g, ' ').replace(/\s+/g, ' ').trim();
+      await waSend(env, OWNER, `🔐 *${repE[1].name}* מבקש/ת לשלוח הסכם סודיות\n👤 ${nm0 || '—'} · ${ph}\n\nלאשר? שלח לי:\nתשלח הסכם סודיות ל${nm0 || ''} ${ph}`);
+      return waSend(env, chat, `👍 קיבלתי – הסכם סודיות ל${nm0 ? '*' + nm0 + '*' : ph}\n🔐 העברתי לחיים לאישור, ואעדכן אותך כשנשלח`);
     }
   }
   if (chat !== OWNER && chat.endsWith('@c.us') && text) { // a rep asking about himself
