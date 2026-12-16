@@ -1,6 +1,7 @@
 # Bambi robot – one-line install on a new Windows computer (16.12, home PC down)
 # Run in PowerShell:  irm https://raw.githubusercontent.com/hyj5gmpkzw-dotcom/scoreboard/main/robot/install.ps1 | iex
 $ErrorActionPreference = 'Stop'
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
 $Dir = 'C:\BambiRobot'
 $Raw = 'https://raw.githubusercontent.com/hyj5gmpkzw-dotcom/scoreboard/main/robot'
 Write-Host "`n=== התקנת רובוט במבי ===`n" -ForegroundColor Cyan
@@ -20,7 +21,7 @@ Invoke-WebRequest "$Raw/bambi.mjs" -OutFile "$Dir\bambi.mjs" -UseBasicParsing
 Invoke-WebRequest "$Raw/run.ps1" -OutFile "$Dir\run.ps1" -UseBasicParsing
 if (-not (Test-Path "$Dir\package.json")) { '{ "name": "bambi-robot", "private": true, "type": "module" }' | Set-Content "$Dir\package.json" -Encoding utf8 }
 Write-Host 'מתקין Playwright...' -ForegroundColor Yellow
-npm i playwright-core@1 playwright@1 --no-audit --no-fund | Out-Null
+npm.cmd i playwright-core@1 playwright@1 --no-audit --no-fund | Out-Null
 
 # 3. Secrets – typed here, stored encrypted on this computer only (Windows DPAPI)
 if (-not (Test-Path "$Dir\config.json")) {
