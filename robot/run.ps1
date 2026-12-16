@@ -1,5 +1,13 @@
 ﻿param([switch]$Force, [string]$Backfill = '')
 $T0 = Get-Date
+# Self-update from GitHub each run (Haim 16.12: "תאפשר לרובוט להתעדכן לבד מ-GitHub") – bambi.mjs + this script
+try {
+  $Raw = 'https://raw.githubusercontent.com/hyj5gmpkzw-dotcom/scoreboard/main/robot'
+  foreach ($f in 'bambi.mjs','run.ps1') {
+    Invoke-WebRequest "$Raw/$f" -OutFile "C:\BambiRobot\$f.new" -UseBasicParsing -TimeoutSec 20
+    if ((Get-Item "C:\BambiRobot\$f.new").Length -gt 1000) { Move-Item "C:\BambiRobot\$f.new" "C:\BambiRobot\$f" -Force } else { Remove-Item "C:\BambiRobot\$f.new" -Force }
+  }
+} catch {}
 $Dir = 'C:\BambiRobot'
 # A job file left by Claude (e.g. a leads backfill) runs on the next tick, at any hour, then is removed.
 $job = "$Dir\job-backfill.txt"
