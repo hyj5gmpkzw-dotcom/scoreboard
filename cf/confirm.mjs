@@ -78,6 +78,10 @@ export async function confirmFlow({ env, docs, store, chat, text, rep, send, now
   if (!CONF.test(text) || NEG.test(text)) return null;
   const list = upcoming(docs, rep, today), lines = text.split('\n').map(x => x.trim()).filter(Boolean), hit = [], miss = [];
   for (const ln of lines.length ? lines : [text]) { if (!CONF.test(ln) && lines.length > 1) continue; const m = matchLine(ln, list); if (m && !hit.some(h => h.taskId === m.taskId)) hit.push(m); else if (!m) miss.push(ln); }
+  if (!hit.length) { // "יש כבר פגישה, רק היא אישרה" – the client is in her last messages (Yamit 17:35: "Katya 9:30")
+    const conv = ((await store.get('c2:' + chat)) || []).filter(x => x.r === 'u' && Date.now() - x.at < 60 * 60e3).slice(-5, -1).reverse();
+    for (const x of conv) { const m = matchLine(x.t, list); if (m) { hit.push(m); miss.length = 0; break; } }
+  }
   if (hit.length) {
     for (const m of hit) await markConf(store, m);
     await setLast(store, chat, { kind: 'conf', items: hit, text });
