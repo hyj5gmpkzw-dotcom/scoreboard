@@ -950,7 +950,7 @@ async function runQueue(page, ctx) {
         await readCalendar(page); // same filters as the regular ingest (view, activity = meeting, all users)
         const r = await readCalRange(page, j.from, j.to), want = clean(j.repName || '');
         res = { ok: true, items: r.items.filter(x => x.date >= j.from && x.date <= j.to && x.status !== 'canceled' && (!want || x.users.some(u => u === want) || x.coord === want))
-          .map(x => ({ date: x.date, time: x.time, client: x.client, phone: x.phone, status: x.status, coord: x.coord, taskId: x.taskId, clientId: x.clientId })) };
+          .map(x => ({ date: x.date, time: x.time, client: x.client, phone: x.phone, status: x.status, coord: x.coord, taskId: x.taskId, clientId: x.clientId, users: x.users })) };
       } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }

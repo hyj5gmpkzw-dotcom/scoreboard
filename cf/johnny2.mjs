@@ -257,6 +257,7 @@ export async function openTasksJob(e, rep, chat, now, st, bambiName) {
   return { reply: `🔎 עובר בבמבי על כל התיקים של הפגישות שלך (${days} יום אחרונים)\nתוך כמה דקות תקבל רשימה של מה פתוח 📋` };
 }
 export function fmtOpenTasks(items, today) {
+  if (!items.length) return '🤔 לא מצאתי ביומן של במבי פגישות שאתה רשום בהן – אני בודק למה';
   const due = t => { const m = [...String(t).matchAll(/(\d\d)\/(\d\d)\/(\d\d)/g)].pop(); return m ? `20${m[3]}-${m[2]}-${m[1]}` : ''; };
   const txt = t => String(t).replace(/^\d+\s+\d\d\/\d\d\/\d\d\s+/, '').replace(/\s*\d\d\/\d\d\/\d\d\s+\d\d:\d\d\s*$/, '').replace(/\.{3}$/, '…').slice(0, 90);
   const late = [], tod = [], next = [], none = [];
