@@ -33,6 +33,7 @@ async function runOffer(env, store, docs, chat, it) {
   const d = it.data || {};
   if (it.kind === 'remind') { const r = (await store.get('reminders')) || []; r.push({ at: d.at, chat, text: d.text }); await store.put('reminders', r); return waSend(env, chat, d.ok || '⏰ סגור, אזכיר לך'); }
   if (it.kind === 'msg') return waSend(env, chat, d.text);
+  if (it.kind === 'todo') { const t = (await store.get('audit:todo')) || []; t.push({ at: Date.now(), text: d.text }); await store.put('audit:todo', t.slice(-100)); return waSend(env, chat, '📝 נכנס לרשימת התיקונים – אטפל בזה בשיחה הבאה שלנו'); }
   if (it.kind === 'fix') { // daily audit fix Haim approved
     const out = [];
     if (d.task) { const dd = d.date && docs['days/' + d.date]; const m = (dd?.cal || []).find(x => x.taskId === String(d.task)); if (m) { const { markConf } = await import('./confirm.mjs'); await markConf(store, { ...m, date: d.date }); out.push(`✅ סימנתי אישור הגעה – ${m.client}`); } }
@@ -844,7 +845,7 @@ export class Store extends DurableObject {
     if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
     if (what === 'cal') { const d = docs['days/' + since] || {}; return (d.cal || []).map(m => [m.taskId, m.clientId, m.time, m.client, m.rep, (m.users || []).join(','), m.phone, m.conf ? 'conf' : '', m.arr, m.canc ? 'canc' : '']); }
-    if (what === 'state') return { confirmErr: await s.get('confirm:err'), catchup: await s.get('once:catchup1612'), err: await s.get('catchup:err'), offers: Object.fromEntries((await s.list({ prefix: 'offer:' })).entries()), reminders: await s.get('reminders') };
+    if (what === 'state') return { todo: await s.get('audit:todo'), confirmErr: await s.get('confirm:err'), catchup: await s.get('once:catchup1612'), err: await s.get('catchup:err'), offers: Object.fromEntries((await s.list({ prefix: 'offer:' })).entries()), reminders: await s.get('reminders') };
     if (what === 'robot') { const d = docs['days/' + ilNow().date] || {}; return { robot: docs['config/robot'], updated: d.updatedTime, robotAt: d.robotAt, cal: (d.cal || []).length, entries: Object.keys(d.entries || {}).length }; }
     return {};
   }
@@ -901,12 +902,11 @@ export class Store extends DurableObject {
     for (const [chat, items] of Object.entries(offers)) { await s.put('offer:' + chat, { at: Date.now(), items }); await waSend(this.env, chat, offerText(items[0])); }
     await waSend(this.env, '972559955589@c.us', 'ימית, לשאלה שלך מקודם 🙏\n\n🕖 אישור הגעה ללקוחות של מחר יוצא *כל ערב ב-19:00*\n⏳ מי שלא אישר תוך 3 שעות עבודה מהזימון – את מקבלת ממני תזכורת להתקשר\n⏰ ובאותו יום – התראה שעתיים לפני הפגישה אם עדיין לא אישר');
   }
-  async j2Nightly() { // daily audit (Haim 16.12): 14:00 employees since the morning; 20:45 employees since 14:00 + today's clients
-    const { date, time } = ilNow(), s = this.ctx.storage; if (new Date(date + 'T12:00:00Z').getUTCDay() > 4) return;
-    const slot = time >= '14:00' && time < '16:00' ? 'noon' : time >= '20:45' && time < '23:00' ? 'eve' : null; if (!slot) return;
-    if (await s.get('audit:sent:' + date + slot)) return; await s.put('audit:sent:' + date + slot, Date.now());
-    const since = Date.parse(date + (slot === 'noon' || !(await s.get('audit:sent:' + date + 'noon')) ? 'T06:00:00+02:00' : 'T14:00:00+02:00'));
-    const r = await J2.audit(this.env, await this.all(), { since, clients: slot === 'eve' }); if (!r) return;
+  async j2Nightly() { // weekly audit (Haim 16.12): Friday 22:00, the whole week (Sat–Fri); the daily audit was cancelled
+    const { date, time } = ilNow(), s = this.ctx.storage;
+    if (time >= '08:00' && time < '21:00') { try { await J2.unanswered(this.env, await this.all(), (to, t) => waSend(this.env, to, t), OWNER); } catch (e) {} }
+    if (new Date(date + 'T12:00:00Z').getUTCDay() !== 5 || time < '22:00' || time > '23:45' || await s.get('audit:week:' + date)) return; await s.put('audit:week:' + date, Date.now());
+    const r = await J2.audit(this.env, await this.all(), { since: Date.now() - 7 * 864e5 }); if (!r) return;
     for (let i = 0; i < r.text.length; i += 3800) await waSend(this.env, OWNER, r.text.slice(i, i + 3800));
     if (r.items.length) { const of = (await s.get('offer:' + OWNER)) || { items: [] }; const fresh = !of.items.length; of.items.push(...r.items); of.at = Date.now(); await s.put('offer:' + OWNER, of); if (fresh) await waSend(this.env, OWNER, offerText(of.items[0])); }
   }
