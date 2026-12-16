@@ -947,10 +947,10 @@ async function runQueue(page, ctx) {
           const more = await c.f.evaluate(() => ({
             tasks: [...document.querySelectorAll('tr[id^="trTask_"]')].slice(0, 25).map(tr => (tr.querySelector('input[name="yy"]') ? '[פתוחה] ' : '') + tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 260)),
             page: document.body.innerText.replace(/[ \t]+/g, ' ').replace(/\n{2,}/g, '\n').slice(0, 5000) }));
-          const shotF = path.join(path.dirname(STATE), 'jobs-out', j.id + '-file.png');
-          await c.p.screenshot({ path: shotF, fullPage: true }).catch(() => {}); await c.p.close();
+          const shotF = path.join(path.dirname(STATE), 'jobs-out', j.id + (j.mode ? '-file.jpg' : '-file.png'));
+          await c.p.screenshot(j.mode ? { path: shotF, fullPage: true, type: 'jpeg', quality: 70 } : { path: shotF, fullPage: true }).catch(() => {}); await c.p.close();
           res = { ok: true, file: { id: String(hits[0].ID), name: clean(hits[0].Name || c.name || ''), status: c.statusText, owners: c.owners.map(o => clean(o.name)), tasks: more.tasks, page: more.page } };
-          if (fs.existsSync(shotF)) await fetch(site + '/api/bambi-jobs?shot=' + j.id, { method: 'POST', headers: { 'x-robot': process.env.ROBOT_TOKEN, 'content-type': 'image/png' }, body: fs.readFileSync(shotF) }).catch(e => log('shot upload failed', e.message));
+          if (fs.existsSync(shotF)) await fetch(site + '/api/bambi-jobs?shot=' + j.id, { method: 'POST', headers: { 'x-robot': process.env.ROBOT_TOKEN, 'content-type': j.mode ? 'image/jpeg' : 'image/png' }, body: fs.readFileSync(shotF) }).catch(e => log('shot upload failed', e.message));
         }
       } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;

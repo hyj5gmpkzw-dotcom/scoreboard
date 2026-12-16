@@ -59,7 +59,7 @@ const greenBase = env => `${(env.GREEN_URL || 'https://api.green-api.com').repla
 async function waSendFile(env, to, bytes, fileName, caption) {
   const chatId = waChat(to); if (!chatId || !env.GREEN_ID) return { ok: false, error: 'not configured' };
   const fd = new FormData(); fd.append('chatId', chatId); fd.append('fileName', fileName); if (caption) fd.append('caption', caption);
-  fd.append('file', new Blob([bytes], { type: 'image/png' }), fileName);
+  fd.append('file', new Blob([bytes], { type: /\.jpe?g$/.test(fileName) ? 'image/jpeg' : 'image/png' }), fileName);
   const r = await fetch(`${greenBase(env)}/sendFileByUpload/${env.GREEN_TOKEN}`, { method: 'POST', body: fd });
   const j = await r.json().catch(() => ({}));
   return r.ok && j.idMessage ? { ok: true } : { ok: false, error: j.message || 'HTTP ' + r.status };
@@ -917,6 +917,9 @@ export class Store extends DurableObject {
         if (!f) { await waSend(this.env, j.chat, `🔎 מצאתי כמה לקוחות בשם *${j.q}* 🤔\nתשלח לי שם מלא או חלק מהטלפון`); return { ok: true }; }
         const phone = (/סלולרי:\s*([\d-]{9,12})/.exec(f.page || '') || /טלפון:\s*([\d-]{9,12})/.exec(f.page || '') || [])[1] || '';
         const mine = f.owners.some(o => o.split(' ')[0] === first);
+        const sb = await this.ctx.storage.get('shotb:' + j.id); await this.ctx.storage.delete('shotb:' + j.id);
+        if ((mine || j.grant) && (j.want === 'shot' || !phone) && sb) { // something Johnny can't read from the file -> the file itself (Haim 16.12)
+          await waSendFile(this.env, j.chat, sb, 'תיק-לקוח.jpg', `📎 התיק של *${f.name}* בבמבי${j.what ? `\n🔎 ${j.what}` : ''}`); return { ok: true }; }
         if ((mine || j.grant) && phone) { await waSend(this.env, j.chat, `📞 *${f.name}*\n${phone.replace(/^(\d{3})(?=\d)/, '$1-')}`); return { ok: true }; }
         await waSend(this.env, j.chat, `🔒 *${f.name}* לא בטיפול שלך בבמבי\nבודק עם חיים ומעדכן אותך 🙏`);
         await waSend(this.env, OWNER, `🔐 *${j.repName}* ביקש/ה טלפון של *${f.name}*\nהתיק בטיפול: ${f.owners.join(', ') || '—'}\n\nלתת? כתוב לי "תן ל${first} את הטלפון של ${f.name}"`);
@@ -981,7 +984,7 @@ export class Store extends DurableObject {
   async bambiShot(id, bytes) { // client-file screenshot for an approval
     const jobs = (await this.ctx.storage.get('bambi:jobs')) || [], j = jobs.find(x => x.id === id);
     if (!j) return { ok: false };
-    if (j.action === 'client-file' && j.mode === 'phone') return { ok: true }; // reps get the phone only, never the whole file
+    if (j.action === 'client-file' && j.mode) { if (bytes.byteLength < 1.9e6) await this.ctx.storage.put('shotb:' + id, new Uint8Array(bytes)); return { ok: true }; } // a rep gets the screenshot only after the owner check (on the job result)
     if (j.action === 'client-file') { const r = await waSendFile(this.env, j.chat, bytes, 'תיק-לקוח.png', `📎 צילום התיק בבמבי${j.fileName ? ' – ' + j.fileName : ''}`); return { ok: r.ok }; }
     const cfg = (await this.all())['config/main'] || {}, cap = approvalText(j);
     for (const ph of (j.contract ? [cfg.mgrPhone] : [cfg.mgrPhone, cfg.idoPhone]).filter(Boolean)) { const r = await waSendFile(this.env, ph, bytes, 'תיק-לקוח.png', cap); if (!r.ok) await waSend(this.env, ph, cap); }

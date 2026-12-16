@@ -39,6 +39,7 @@ open_meeting {phone,date,time,notes} – פתיחת פגישה חדשה שתיא
 file_update {items:[{taskId,kind:"followup"|"not_interested",note,date,time}],undo:[taskId…]} – סוכן מעדכן על לקוח/ות שנפגש איתם: סיכום, מתי לחזור, ביקש הצעה, לא מעוניין. גם הודעת המשך בלי שם ("יום ראשון לחזור אליו") = עדכון על הלקוח שדובר עליו ממש לפני. date YYYY-MM-DD רק אם נאמר יום/תאריך ("כמה ימים"=+3, "שבוע"=+7), אחרת "". note = סיכום קצר ומקצועי של מה שכתב (בלי להמציא).
 undo_update {taskId} – הסוכן אומר שעדכון/סיכום שג'וני רשם על לקוח היה בטעות ("זה לא על X", "תבטל את הסיכום על X") – מבטל את משימת המעקב שנפתחה ל-X. אם באותה הודעה הוא אומר על מי זה כן – החזר file_update על הלקוח הנכון עם הסיכום מההודעה הקודמת, וב-args גם undo:[taskId של הלקוח הטועה].
 absence_reason {reason} – מתאם מסביר למה הפסיק לעבוד
+client_file_shot {taskId,name,what} – מבקש מהתיק משהו שאין לג'וני (טלפון נוסף/שני, מייל, כתובת, הערות, פרטים מהכרטיס) או שג'וני כבר שלח לו טלפון והוא אומר שזה לא המספר – הקוד שולח לו צילום של התיק בבמבי אם הליד על שמו.
 client_phone {taskId,name} – מבקש טלפון / פרטי קשר של לקוח (taskId אם הלקוח ברשימת הפגישות שלו, אחרת רק name). מותר לתת לו טלפון של לקוח שבטיפולו – הקוד בודק בבמבי. לעולם אל תשלים את זה ב-escalate.
 my_clients {days} – מבקש רשימה של הלקוחות/פגישות שלו בתקופה ("כל הלקוחות שנפגשתי איתם בחודשיים האחרונים" = days 60). הקוד בונה את הרשימה מהנתונים שלו – אל תעביר לחיים.
 my_stats {period:today|week|month} – שואל על הנתונים שלו
@@ -199,7 +200,8 @@ export async function nightlyReview(env, docs) {
 
 // "Send me X's phone": his own file -> give it (Haim 15.12: his leads, no approval needed); otherwise the robot checks Bambi ownership.
 export async function phoneLookup(e, docs, rep, chat, now, st) {
-  if (e?.action !== 'client_phone') return null;
+  if (e?.action !== 'client_phone' && e?.action !== 'client_file_shot') return null;
+  const wantShot = e.action === 'client_file_shot' || /נוסף|השני|שני|אחר|עוד מספר|לא זה/.test(String(e.args?.what || ''));
   const a = e.args || {};
   const norm = x => String(x || '').replace(/[יו'"׳״\-]/g, '').trim();
   const like = (q, n) => { const w = norm(q).split(/\s+/).filter(x => x.length > 1); const N = norm(n); return w.length > 0 && w.every(x => N.includes(x)); };
@@ -208,10 +210,14 @@ export async function phoneLookup(e, docs, rep, chat, now, st) {
   for (let d = addD(now.date, -60); d <= addD(now.date, 30); d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) if (m.rep === rep.id || (m.users || []).includes(rep.id)) cands.push(m);
   const u = await st.get('urgent:' + chat); for (const x of u?.items || []) { for (const [k, dd] of Object.entries(docs)) if (k.startsWith('days/')) { const m = (dd.cal || []).find(y => String(y.clientId) === String(x.clientId)); if (m) { cands.push(m); break; } } }
   const hit = cands.find(m => a.taskId && m.taskId === String(a.taskId)) || cands.find(m => a.name && like(a.name, m.client));
+  if (wantShot && (hit || a.name)) { const jobs = (await st.get('bambi:jobs')) || [];
+    jobs.push({ id: Date.now().toString(36) + 'fs', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', want: 'shot', what: a.what || '', chat, q: hit?.phone || a.name, fileName: hit?.client || a.name, repName: rep.name, repId: rep.id });
+    await st.put('bambi:jobs', jobs.slice(-200));
+    return { reply: `🔎 פותח בבמבי את התיק של *${hit?.client || a.name}*\nתוך כמה דקות אשלח לך צילום של הכרטיס 📎` }; }
   if (hit?.phone) return { reply: `📞 *${hit.client}*\n${String(hit.phone).replace(/^(\d{3})(?=\d)/, '$1-')}` };
   if (!a.name) return null;
   const jobs = (await st.get('bambi:jobs')) || [];
-  jobs.push({ id: Date.now().toString(36) + 'ph', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', chat, q: a.name, fileName: a.name, repName: rep.name, repId: rep.id });
+  jobs.push({ id: Date.now().toString(36) + 'ph', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', want: wantShot ? 'shot' : '', chat, q: a.name, fileName: a.name, repName: rep.name, repId: rep.id });
   await st.put('bambi:jobs', jobs.slice(-200));
   return { reply: `🔎 בודק בבמבי את *${a.name}*\nתוך כמה דקות אשלח לך את הטלפון 📞` };
 }
