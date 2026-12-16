@@ -1001,7 +1001,7 @@ async function runQueue(page, ctx) {
           if (it.notInterested) statusOpt = await c.f.evaluate(() => { const s = document.querySelector('select[name="SLStatus"]'); if (!s) return null; const o = [...s.options].find(o => /התקיימה פגישה.{0,3}לא מעוניין/.test(o.text)) || [...s.options].find(o => /לא מעוניין \(לאחר מעקב\)/.test(o.text)); return o ? { v: o.value, t: o.text } : null; });
           await c.p.close();
           const due = t => { const m = [...String(t).matchAll(/(\d\d)\/(\d\d)\/(\d\d)/g)].pop(); return m ? `20${m[3]}-${m[2]}-${m[1]}` : ''; };
-          for (const row of rows.filter(x => x.open && x.id !== String(it.meetTaskId || '') && due(x.text) && (it.closeMatch ? x.text.includes(it.closeMatch) : ((!it.closeOnly && due(x.text) <= date) || (it.closeDue || []).includes(due(x.text)))))) {
+          for (const row of rows.filter(x => x.open && x.id !== String(it.meetTaskId || '') && due(x.text) && (it.closeMatch ? x.text.includes(it.closeMatch) : ((!it.closeOnly && (it.notInterested || due(x.text) <= date)) || (it.closeDue || []).includes(due(x.text)))))) {
             try { const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + row.id);
               if (!(await t.locator('input[name=CRM_Status][value=completed]').count())) { r.steps.push('no completed option ' + row.id); await t.close(); continue; }
               await t.check('input[name=CRM_Status][value=completed]'); await t.waitForTimeout(1200);
