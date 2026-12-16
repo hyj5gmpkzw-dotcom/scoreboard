@@ -20,7 +20,7 @@ Invoke-WebRequest "$Raw/bambi.mjs" -OutFile "$Dir\bambi.mjs" -UseBasicParsing
 Invoke-WebRequest "$Raw/run.ps1" -OutFile "$Dir\run.ps1" -UseBasicParsing
 if (-not (Test-Path "$Dir\package.json")) { '{ "name": "bambi-robot", "private": true, "type": "module" }' | Set-Content "$Dir\package.json" -Encoding utf8 }
 Write-Host 'מתקין Playwright...' -ForegroundColor Yellow
-npm i playwright@1 --no-audit --no-fund | Out-Null
+npm i playwright-core@1 playwright@1 --no-audit --no-fund | Out-Null
 
 # 3. Secrets – typed here, stored encrypted on this computer only (Windows DPAPI)
 if (-not (Test-Path "$Dir\config.json")) {
