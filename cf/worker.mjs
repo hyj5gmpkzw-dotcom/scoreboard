@@ -28,6 +28,20 @@ const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) 
 // "…\n1. כן\n2. לא" -> header + body + up to 3 big reply buttons (ids "1".."3", so every existing flow keeps working)
 // The robot's key: the Cloudflare secret, or a second key Haim makes from WhatsApp for a new robot computer (16.12, home PC down)
 async function robotOk(k, env, db) { if (!k) return false; if (env.ROBOT_TOKEN && k === env.ROBOT_TOKEN) return true; const t2 = await db.robotKey2(); return !!t2 && k === t2; }
+const offerText = it => `${it.q}\n\n1. כן\n2. לא`;
+async function runOffer(env, store, docs, chat, it) {
+  const d = it.data || {};
+  if (it.kind === 'remind') { const r = (await store.get('reminders')) || []; r.push({ at: d.at, chat, text: d.text }); await store.put('reminders', r); return waSend(env, chat, d.ok || '⏰ סגור, אזכיר לך'); }
+  if (it.kind === 'msg') return waSend(env, chat, d.text);
+  if (it.kind === 'nda') { // same path as the NDA command: Bambi check first (robot), then the signing link
+    const o = { phone: d.phone, name: d.name, gush: '', chelka: '', repId: d.repId, repName: d.repName, chat }, tail = d.phone.slice(-9); let hit = null;
+    for (const [k, dd] of Object.entries(docs)) { if (!k.startsWith('days/')) continue; for (const m of dd.cal || []) if (m.clientId && String(m.phone || '').replace(/\D/g, '').endsWith(tail)) { hit = { clientId: m.clientId, name: m.client }; break; } if (hit) break; }
+    if (hit) return ndaSend(env, store, { ...o, target: hit });
+    const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'cc', status: 'pending', at: new Date().toISOString(), action: 'client-check', q: d.phone, chat, purpose: 'first' }); await store.put('bambi:jobs', jobs.slice(-200));
+    await store.put('ndap:' + chat, { ...o, step: 'checking', at: Date.now() });
+    return waSend(env, chat, `🔎 בודק בבמבי את ${d.name} לפני שליחת ההסכם… (עד כמה דקות)`);
+  }
+}
 const addDaysIL = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 function toButtons(message) {
   const L = message.split('\n'); let i = L.length; while (i > 0 && !L[i - 1].trim()) i--;
@@ -185,6 +199,13 @@ async function waIncoming(env, docs, body, store, approveFn) {
   }
   if (chat.endsWith('@c.us') && text && !/סוד(י)?ות/.test(text) && await ndaChoice(env, store, chat, text)) return;
   if (text && /סוד(י)?ות/.test(text)) text = text.replace(/\+?972[\s-]*/g, '0').replace(/\b0(0\d)/g, '$1');
+  { const of = await store.get('offer:' + chat); // a yes/no question Johnny asked (buttons) – handled before anything else (16.12 catch-up)
+    if (of && of.items?.length && Date.now() - of.at < 36 * 36e5 && /^\s*(1|2|כן|לא)[\s!.]*$/.test(text)) {
+      const yes = /^\s*(1|כן)/.test(text), it = of.items.shift();
+      if (yes) await runOffer(env, store, docs, chat, it); else await waSend(env, chat, '👍 בסדר, לא נוגע בזה');
+      if (of.items.length) { of.at = Date.now(); await store.put('offer:' + chat, of); await waSend(env, chat, offerText(of.items[0])); } else await store.delete('offer:' + chat);
+      return;
+    } }
   let ndaMeet = null; // "send her an NDA" without a phone: take it from his/her meeting with that client (Haim 16.12, May / Tamara Liberman)
   if (chat.endsWith('@c.us') && text && /סוד(י)?ות/.test(text) && /שלח|תשלח|לשלוח|תישלח/.test(text) && !/0\d[\d\s-]{7,}/.test(text)) {
     const rE = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat);
@@ -237,7 +258,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
     const okUser = chat === OWNER || (repE && (isAgent(repE[1]) || /^גולן/.test(repE[1].name || '') || ownMeet)); // coordinators too, for their own meeting's client (16.12)
     if (okUser) {
       const phone = text.match(/0\d[\d\s-]{7,}/)[0].replace(/\D/g, ''), email = (text.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [])[0] || '';
-      const name = ndaMeet ? ndaMeet.client : text.replace(/0\d[\d\s-]{7,}/, ' ').replace(email, ' ').replace(/(^|\s)(תשלח|שלח|לשלוח|הסכם|ההסכם|סודיות|סודות|ל|ללקוח|לקוח|בבקשה|את|שם|השם|טלפון)(?=\s|$)/g, ' ').replace(/[:,+]/g, ' ').replace(/(^|\s)ל(?=[א-ת])/, m => /סוד(י)?ות\s+ל[א-ת]/.test(text) ? m.slice(0, -1) : m).replace(/\s+/g, ' ').trim().slice(0, 40);
+      const name = ndaMeet ? ndaMeet.client : text.replace(/(^|\s)על\s+(ה?פרויקט\s+|פרוייקט\s+)?[א-ת"׳']+/g, ' ').replace(/0\d[\d\s-]{7,}/, ' ').replace(email, ' ').replace(/(^|\s)(תשלח|שלח|לשלוח|הסכם|ההסכם|סודיות|סודות|ל|ללקוח|לקוח|בבקשה|את|שם|השם|טלפון)(?=\s|$)/g, ' ').replace(/[:,+]/g, ' ').replace(/(^|\s)ל(?=[א-ת])/, m => /סוד(י)?ות\s+ל[א-ת]/.test(text) ? m.slice(0, -1) : m).replace(/\s+/g, ' ').trim().slice(0, 40);
       if (!/חתימה ירוקה|2sign/i.test(text)) { // default: our own signing page
         const gush = (text.match(/גוש\s*:?\s*(\d+)/) || [])[1] || '', chelka = (text.match(/חלקה\s*:?\s*(\d+)/) || [])[1] || '';
         const nm = name.replace(/גוש\s*:?\s*\d+|חלקה\s*:?\s*\d+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -792,10 +813,24 @@ export class Store extends DurableObject {
     if (what === 'conv') { const out = {}; for (const [k, a] of await s.list({ prefix: 'c2:' })) { const t = (a || []).filter(x => x.at >= t0); if (t.some(x => x.r === 'u')) out[nameOf(k.slice(3))] = t.map(x => `${new Date(x.at + 2 * 36e5).toISOString().slice(11, 16)} ${x.r === 'u' ? '👤' : '🤖'} ${x.q ? '[ציטט: ' + String(x.q).slice(0, 80) + '] ' : ''}${String(x.t).slice(0, 400)}`); } return out; }
     if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
+    if (what === 'cal') { const d = docs['days/' + since] || {}; return (d.cal || []).map(m => [m.time, m.client, m.rep, (m.users || []).join(','), m.phone, m.conf ? 'conf' : '', m.arr, m.canc ? 'canc' : '']); }
     if (what === 'robot') { const d = docs['days/' + ilNow().date] || {}; return { robot: docs['config/robot'], updated: d.updatedTime, robotAt: d.robotAt, cal: (d.cal || []).length, entries: Object.keys(d.entries || {}).length }; }
     return {};
   }
   async robotKey2() { return (await this.ctx.storage.get('robot:key2')) || ''; }
+  async remindersTick() { const s = this.ctx.storage, r = (await s.get('reminders')) || []; if (!r.length) return; const { date, time } = ilNow(), now = date + 'T' + time;
+    const due = r.filter(x => x.at <= now), rest = r.filter(x => x.at > now); if (!due.length) return; await s.put('reminders', rest);
+    for (const x of due) await waSend(this.env, x.chat, x.text); }
+  async catchup1612() { // Haim 16.12: the robot was down 10:31–17:00 – ask the team (buttons) about every request that got stuck
+    const s = this.ctx.storage; if (await s.get('once:catchup1612')) return; await s.put('once:catchup1612', Date.now());
+    if (Date.now() > Date.parse('2026-12-16T17:30:00Z')) return;
+    const offers = {
+      '972506904454@c.us': [{ q: 'מאי, היי 👋\n🔧 *השלמה ממה שנתקע היום*\n\n📝 ביקשת הסכם סודיות ל*נטע נעמי* (052-3454066)\nחיים אישר ✅\n\nלשלוח לה עכשיו?', kind: 'nda', data: { phone: '0523454066', name: 'נטע נעמי', repId: 'r1j6q2em', repName: 'מאי' } }],
+      '972526434741@c.us': [{ q: 'יאשה, היי 👋\n🔧 *השלמה ממה שנתקע היום*\n\n⏰ ביקשת בבוקר תזכורת להתקשר ל*פבל טיטוב* ב-18:30\n\nלהזכיר לך כאן ב-18:30?', kind: 'remind', data: { at: '2026-12-16T18:30', text: '⏰ תזכורת: להתקשר עכשיו ל*פבל טיטוב* 📞\n(יש לו פגישה מחר, חמישי 17.12 בשעה 17:30)', ok: '⏰ סגור – אזכיר לך ב-18:30' } }],
+    };
+    for (const [chat, items] of Object.entries(offers)) { await s.put('offer:' + chat, { at: Date.now(), items }); await waSend(this.env, chat, offerText(items[0])); }
+    await waSend(this.env, '972559955589@c.us', 'ימית, לשאלה שלך מקודם 🙏\n\n🕖 אישור הגעה ללקוחות של מחר יוצא *כל ערב ב-19:00*\n⏳ מי שלא אישר תוך 3 שעות עבודה מהזימון – את מקבלת ממני תזכורת להתקשר\n⏰ ובאותו יום – התראה שעתיים לפני הפגישה אם עדיין לא אישר');
+  }
   async j2Nightly() { // 20:45 every work day – Haim gets Johnny's misses of the day
     const { date, time } = ilNow(), s = this.ctx.storage; if (time < '20:45' || time > '23:00' || new Date(date + 'T12:00:00Z').getUTCDay() > 4) return;
     if (await s.get('j2:rev:sent:' + date)) return; await s.put('j2:rev:sent:' + date, Date.now());
@@ -879,7 +914,7 @@ export class Store extends DurableObject {
   }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.mayNdaOnce(); } catch (e) {} try { await this.j2Nightly(); } catch (e) { await this.ctx.storage.put('j2:revErr', String(e && e.stack || e).slice(0, 300)); } try { await this.shmulikMsg(); } catch (e) {} try { await this.anomalyTick(); } catch (e) { await this.ctx.storage.put('anom:err', String(e && e.stack || e).slice(0, 300)); } try { await this.statusOnce(); } catch (e) {} try { await this.askMichal(); } catch (e) {} try { await this.verifyOneOff(); } catch (e) { await this.ctx.storage.put('vfy:err', String(e && e.stack || e).slice(0, 400)); } try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { await this.twosignTick(); } catch (e) {} try { await this.reviewTick(); } catch (e) { await this.ctx.storage.put('review:lastErr', String(e && e.stack || e).slice(0, 400)); } try { const I = await import('./invites.mjs'), { isAgent } = await import('./johnny.mjs'); await I.agentAfterMeeting({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), isAgent }); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.mayNdaOnce(); } catch (e) {} try { await this.remindersTick(); } catch (e) {} try { await this.catchup1612(); } catch (e) { await this.ctx.storage.put('catchup:err', String(e && e.stack || e).slice(0, 300)); } try { await this.j2Nightly(); } catch (e) { await this.ctx.storage.put('j2:revErr', String(e && e.stack || e).slice(0, 300)); } try { await this.shmulikMsg(); } catch (e) {} try { await this.anomalyTick(); } catch (e) { await this.ctx.storage.put('anom:err', String(e && e.stack || e).slice(0, 300)); } try { await this.statusOnce(); } catch (e) {} try { await this.askMichal(); } catch (e) {} try { await this.verifyOneOff(); } catch (e) { await this.ctx.storage.put('vfy:err', String(e && e.stack || e).slice(0, 400)); } try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { await this.twosignTick(); } catch (e) {} try { await this.reviewTick(); } catch (e) { await this.ctx.storage.put('review:lastErr', String(e && e.stack || e).slice(0, 400)); } try { const I = await import('./invites.mjs'), { isAgent } = await import('./johnny.mjs'); await I.agentAfterMeeting({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), isAgent }); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };
