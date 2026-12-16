@@ -33,6 +33,12 @@ async function runOffer(env, store, docs, chat, it) {
   const d = it.data || {};
   if (it.kind === 'remind') { const r = (await store.get('reminders')) || []; r.push({ at: d.at, chat, text: d.text }); await store.put('reminders', r); return waSend(env, chat, d.ok || '⏰ סגור, אזכיר לך'); }
   if (it.kind === 'msg') return waSend(env, chat, d.text);
+  if (it.kind === 'fix') { // daily audit fix Haim approved
+    const out = [];
+    if (d.task) { const dd = d.date && docs['days/' + d.date]; const m = (dd?.cal || []).find(x => x.taskId === String(d.task)); if (m) { const { markConf } = await import('./confirm.mjs'); await markConf(store, { ...m, date: d.date }); out.push(`✅ סימנתי אישור הגעה – ${m.client}`); } }
+    if (d.to && d.text) { const r = await waSend(env, d.to, d.text); out.push(r?.ok ? '📤 נשלח' : '⚠️ השליחה נכשלה'); }
+    return waSend(env, chat, out.join('\n') || '👍 בוצע');
+  }
   if (it.kind === 'nda') { // same path as the NDA command: Bambi check first (robot), then the signing link
     const o = { phone: d.phone, name: d.name, gush: '', chelka: '', repId: d.repId, repName: d.repName, chat }, tail = d.phone.slice(-9); let hit = null;
     for (const [k, dd] of Object.entries(docs)) { if (!k.startsWith('days/')) continue; for (const m of dd.cal || []) if (m.clientId && String(m.phone || '').replace(/\D/g, '').endsWith(tail)) { hit = { clientId: m.clientId, name: m.client }; break; } if (hit) break; }
@@ -131,6 +137,7 @@ async function ndaSend(env, store, o) {
   const link = `${(await store.get('sign:base')) || 'https://scoreboard.haimarko-live.workers.dev'}/s/${rec.token}`, nm = o.name || '';
   const r = await waSend(env, o.phone, `${BRAND}היי${nm ? ' ' + nm.split(' ')[0] : ''} 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\n${link}\n\n⏳ הקישור בתוקף לשעה.\nתודה! 🙏`);
   await store.delete('ndap:' + o.chat);
+  if (r.ok) { const lg = (await store.get('nda:log')) || []; lg.push({ at: Date.now(), phone: o.phone, name: nm, rep: o.repName || '', token: rec.token }); await store.put('nda:log', lg.slice(-200)); }
   if (!r.ok) return waSend(env, o.chat, '❌ לא הצלחתי לשלוח ללקוח בווטסאפ: ' + (r.error || ''));
   const where = o.mode === 'wa' ? 'ההסכם החתום + צילום התעודה יישלחו אליך לכאן בווטסאפ' : `אעלה לתיק בבמבי${o.target?.name ? ' של ' + o.target.name : ''} את ההסכם החתום + צילום התעודה`;
   return waSend(env, o.chat, `✍️ שלחתי ל${nm || o.phone} הסכם סודיות לחתימה בווטסאפ${o.gush ? ` (גוש ${o.gush}${o.chelka ? ' חלקה ' + o.chelka : ''})` : ''}.\nהקישור בתוקף לשעה. כשיחתום – ${where} ✅`);
@@ -894,11 +901,14 @@ export class Store extends DurableObject {
     for (const [chat, items] of Object.entries(offers)) { await s.put('offer:' + chat, { at: Date.now(), items }); await waSend(this.env, chat, offerText(items[0])); }
     await waSend(this.env, '972559955589@c.us', 'ימית, לשאלה שלך מקודם 🙏\n\n🕖 אישור הגעה ללקוחות של מחר יוצא *כל ערב ב-19:00*\n⏳ מי שלא אישר תוך 3 שעות עבודה מהזימון – את מקבלת ממני תזכורת להתקשר\n⏰ ובאותו יום – התראה שעתיים לפני הפגישה אם עדיין לא אישר');
   }
-  async j2Nightly() { // 20:45 every work day – Haim gets Johnny's misses of the day
-    const { date, time } = ilNow(), s = this.ctx.storage; if (time < '20:45' || time > '23:00' || new Date(date + 'T12:00:00Z').getUTCDay() > 4) return;
-    if (await s.get('j2:rev:sent:' + date)) return; await s.put('j2:rev:sent:' + date, Date.now());
-    const t = await J2.nightlyReview(this.env, await this.all()); if (!t) return;
-    for (let i = 0; i < t.length; i += 3800) await waSend(this.env, OWNER, t.slice(i, i + 3800));
+  async j2Nightly() { // daily audit (Haim 16.12): 14:00 employees since the morning; 20:45 employees since 14:00 + today's clients
+    const { date, time } = ilNow(), s = this.ctx.storage; if (new Date(date + 'T12:00:00Z').getUTCDay() > 4) return;
+    const slot = time >= '14:00' && time < '16:00' ? 'noon' : time >= '20:45' && time < '23:00' ? 'eve' : null; if (!slot) return;
+    if (await s.get('audit:sent:' + date + slot)) return; await s.put('audit:sent:' + date + slot, Date.now());
+    const since = Date.parse(date + (slot === 'noon' || !(await s.get('audit:sent:' + date + 'noon')) ? 'T06:00:00+02:00' : 'T14:00:00+02:00'));
+    const r = await J2.audit(this.env, await this.all(), { since, clients: slot === 'eve' }); if (!r) return;
+    for (let i = 0; i < r.text.length; i += 3800) await waSend(this.env, OWNER, r.text.slice(i, i + 3800));
+    if (r.items.length) { const of = (await s.get('offer:' + OWNER)) || { items: [] }; const fresh = !of.items.length; of.items.push(...r.items); of.at = Date.now(); await s.put('offer:' + OWNER, of); if (fresh) await waSend(this.env, OWNER, offerText(of.items[0])); }
   }
   async anomalyTick() { // Sun–Thu 13:00 – Haim + Ido, private
     const { date, time } = ilNow(), st = this.ctx.storage; if (new Date(date + 'T12:00:00Z').getUTCDay() > 4 || time < '13:00' || time > '14:00' || await st.get('anom:' + date)) return; await st.put('anom:' + date, 1);

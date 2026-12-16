@@ -271,3 +271,44 @@ export function fmtOpenTasks(items, today) {
   if (none.length) L.push(`❗ *בלי משימת המשך (${none.length})*`, ...none.map(x => `• ${dm(x.meet)} – *${x.client}*`));
   return L.length > 2 ? L.join('\n').trim() : '✅ אין משימות פתוחות על הפגישות שלך';
 }
+
+// Daily audit (Haim 16.12): 14:00 – every employee chat since the morning; 20:45 – employee chats since 14:00 + every client who got
+// an invite / reminder / signing request today. The brain checks Johnny against the rules; Haim gets one summary + a yes/no button per fix.
+export async function audit(env, docs, { since, clients }) {
+  const nameOf = c => { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && chatOf(r.phone) === c); return e ? e[1].name : null; };
+  const all = await ST.list({ prefix: 'c2:' }), staff = [], cli = [];
+  const invs = clients ? [...(await ST.list({ prefix: 'inv:' })).entries()].filter(([k, v]) => /^inv:\d+$/.test(k) && v && v.phone && (v.date || '') >= new Date(Date.now() - 864e5).toISOString().slice(0, 10)) : [];
+  const invBy = new Map(invs.map(([, v]) => [chatOf(v.phone), v]));
+  const ndas = clients ? ((await ST.get('nda:log')) || []).filter(x => x.at > since - 864e5) : [], ndaBy = new Map(ndas.map(x => [chatOf(x.phone), x]));
+  for (const [k, a] of all) {
+    const chat = k.slice(3), t = (a || []).filter(x => x.at > since), nm = nameOf(chat);
+    if (nm) { if (t.some(x => x.r === 'u')) staff.push({ chat, name: nm, t }); }
+    else if (clients && (invBy.has(chat) || ndaBy.has(chat)) && t.length) cli.push({ chat, inv: invBy.get(chat), nda: ndaBy.get(chat), t });
+  }
+  if (!staff.length && !cli.length) return null;
+  const hh = x => new Date(x.at + 2 * 36e5).toISOString().slice(11, 16);
+  const tx = [...staff.map(c => `### עובד: ${c.name} [chat=${c.chat}]\n` + c.t.map(x => `${hh(x)} ${x.r === 'j' ? "ג'וני" : c.name.split(' ')[0]}: ${x.q ? `(ציטט: "${short(x.q, 100)}") ` : ''}${short(x.t, 300)}`).join('\n')),
+    ...cli.map(c => { if (!c.inv) return `### לקוח: ${c.nda.name || '?'} [chat=${c.chat}] קיבל בקשה לחתימה דיגיטלית על הסכם סודיות (נשלח בשם ${c.nda.rep || '?'})\n` + c.t.map(x => `${hh(x)} ${x.r === 'j' ? "ג'וני" : 'לקוח'}: ${short(x.t, 250)}`).join('\n');
+      const v = c.inv, rep = docs['reps/' + v.repId] || {};
+      return `### לקוח: ${v.client} [chat=${c.chat}] פגישה ${v.date} ${v.time} taskId=${v.taskId} מתאם: ${rep.name || '?'} | סטטוס: ${v.conf ? 'אישר הגעה' : 'לא אישר'}${v.change ? ' | בקשה: ' + short(v.change, 80) : ''}${v.done ? ' | טופל' : ''}\n` +
+        c.t.map(x => `${hh(x)} ${x.r === 'j' ? "ג'וני" : 'לקוח'}: ${short(x.t, 250)}`).join('\n'); })].join('\n\n').slice(0, 70000);
+  const sys = `אתה מבקר האיכות של ג'וני – בוט ווטסאפ של ח.מ דרך ארץ (נדל"ן) שעובד מול מתאמי פגישות, סוכנים ולקוחות ומעדכן את ה-CRM "במבי".
+חוקי ג'וני: להבין מההקשר ולא לשאול שוב מה שכבר נאמר; לא לטפל בלקוח הלא נכון; אישור הגעה = לסמן אישור (לא משימה); תיקון של מתאם מתייחס לפעולה האחרונה; כל בחירה בכפתורים; מספר טלפון של ליד שלו – לתת; ליד לא שלו / "חתם על חוזה" / "מרגל" – לא להעביר; אחרי כל פעולה – דיווח למנהלים; ללקוח: כל הודעה מקבלת מענה, בקשת הזזה – להציע מועד ולבצע, איחור/ביטול/שאלה – לעדכן את המתאם; אף הודעה לא נבלעת.
+עבור על כל השיחות ומצא רק בעיות אמיתיות: לא הבין, טעה בלקוח/פעולה, אמר "עודכן" כשלא, ענה ריק/גנרי, הודעה של לקוח שלא טופלה או שהמתאם לא עודכן עליה, הפרת הרשאות. אל תסמן שיחות תקינות.
+לכל בעיה הצע תיקון שאפשר לבצע עכשיו בהודעת ווטסאפ אחת: למי (chat מהכותרת) ומה לכתוב (עברית, קצר, ידידותי, עם אייקון). אם צריך לסמן אישור הגעה – mark_task עם ה-taskId. אם אין תיקון מעשי – fix_to=null.
+החזר JSON בלבד: {"ok_count":מספר השיחות התקינות,"items":[{"name":"שם","said":"מה נכתב (קצר)","johnny":"מה ג'וני עשה (קצר)","problem":"מה לא בסדר","fix":"מה צריך לקרות","fix_to":"chat או null","fix_text":"ההודעה לשלוח או null","mark_task":"taskId או null","mark_date":"YYYY-MM-DD או null"}]}`;
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 12000, system: sys, messages: [{ role: 'user', content: tx }] }) });
+  if (!r.ok) return { text: `⚠️ הביקורת היומית נכשלה (${r.status})`, items: [] };
+  const j = await r.json(), m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join(''));
+  let o; try { o = JSON.parse(m[0]); } catch { return { text: '⚠️ הביקורת היומית – לא הצלחתי לקרוא את התוצאה', items: [] }; }
+  const items = (o.items || []).slice(0, 15);
+  await ST.put('audit:' + new Date().toISOString().slice(0, 13), items);
+  const head = `🔍 *ביקורת ג'וני*\nעברתי על ${staff.length} שיחות עם עובדים${clients ? ` ו-${cli.length} שיחות עם לקוחות` : ''}`;
+  if (!items.length) return { text: `${head}\n\n✅ הכל תקין – לא מצאתי בעיות.`, items: [] };
+  const lines = items.map((x, i) => `\n*${i + 1}. ${short(x.name, 30)}*\n💬 "${short(x.said, 110)}"\n🤖 ${short(x.johnny, 110)}\n❌ ${short(x.problem, 140)}\n✔️ ${short(x.fix, 140)}`);
+  const fixes = items.map((x, i) => ({ x, i })).filter(({ x }) => (x.fix_to && x.fix_text) || x.mark_task).map(({ x, i }) => ({
+    q: `🔧 *תיקון ${i + 1}/${items.length} – ${short(x.name, 30)}*\n${x.mark_task ? '✅ לסמן אישור הגעה בפגישה\n' : ''}${x.fix_text ? `📤 לשלוח ל${short(x.name, 20)}:\n"${short(x.fix_text, 300)}"` : ''}\n\nלבצע?`,
+    kind: 'fix', data: { to: x.fix_to || null, text: x.fix_text || null, task: x.mark_task || null, date: x.mark_date || null } }));
+  return { text: [head, `מצאתי ${items.length} בעיות:`, ...lines, fixes.length ? `\n👇 ${fixes.length} תיקונים מוכנים – כפתור לכל אחד` : ''].join('\n'), items: fixes };
+}
