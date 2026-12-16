@@ -353,7 +353,7 @@ export function fallenText(f) {
     const det = Object.entries((f.byUserStatus || {})[u] || {}).sort((a, b) => b[1] - a[1]).map(([st, n]) => `${n} ${st}`).join(', ');
     L.push(`• ${u} – ${c}${det ? ` (${det})` : ''}`);
   }
-  if (f.overdue) L.push('', `(${f.overdue} מהם עם משימה שהתאריך שלה כבר עבר – ולכן גם בלי משימה עתידית)`);
+  if (f.overdue) L.push('', `(${f.overdue} מהם עם 🔴 משימה אדומה – ולכן גם בלי משימה עתידית)`);
   if (f.read && f.total && f.read < f.total) L.push(`(נקראו ${f.read} מתוך ${f.total})`);
   return L.join('\n');
 }

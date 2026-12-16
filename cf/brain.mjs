@@ -100,7 +100,7 @@ export async function clientSummary(env, f, docs) {
 📊 סטטוס · 👥 מי מטפל
 🗓️ היסטוריה – 3-6 שורות קצרות של מה שקרה (פגישות, סיכומים, מה הלקוח אמר), מהחדש לישן
 📌 מה פתוח עכשיו – המשימות הפתוחות (תאריך + מי + מה)
-⚠️ אם יש משהו שנפל בין הכיסאות (משימה שעבר תאריכה, אין משימת המשך, פגישה שלא סומנה) – שורה אחת
+⚠️ אם יש משהו שנפל בין הכיסאות (🔴 משימה אדומה, אין משימת המשך, פגישה שלא סומנה) – שורה אחת
 בלי להמציא. בלי משפטי פתיחה וסיום.`;
   const user = `סטטוס: ${f.status}\nמטפלים: ${f.owners.join(', ')}\nפגישות בלוח שלנו:\n${meets.join('\n') || '—'}\nמשימות (מהחדש לישן):\n${f.tasks.join('\n')}\n\nטקסט העמוד:\n${f.page}`;
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },

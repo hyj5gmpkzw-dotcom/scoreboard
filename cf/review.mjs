@@ -42,7 +42,7 @@ export function analyze(docs, results, today) {
     if (good.length) { all.push({ taskId: x.taskId || '', client: x.client, date: x.date, time: x.time, who: (x.users || []).filter(u => u !== x.rep).map(u => docs['reps/' + u]?.name).find(Boolean) || docs['reps/' + x.rep]?.name || '', status: x.status || '', issues: [], summary: true, next: good.map(r => r.due).filter(Boolean).sort()[0] || '' }); continue; }
     if (!summary) issues.push('אין סיכום פגישה בתיק');
     if (!open.length) issues.push('אין משימת המשך');
-    else if (overdue.length) issues.push(`משימת ההמשך פתוחה ותאריכה עבר (${overdue.map(r => dm(r.due)).join(', ')})`);
+    else if (overdue.length) issues.push(`🔴 משימה אדומה (${overdue.map(r => dm(r.due)).join(', ')})`);
     if (open.length && empty.length && !overdue.some(r => empty.includes(r))) issues.push('משימת ההמשך ריקה');
     if (overdue.some(r => empty.includes(r))) issues[issues.length - 1] += ' – והיא ריקה';
     const who0 = (x.users || []).filter(u => u !== x.rep).map(u => docs['reps/' + u]?.name).find(Boolean) || (x.owners || []).map(o => o.name).find(n => byName(n)) || docs['reps/' + x.rep]?.name || '';
