@@ -26,7 +26,7 @@ function matchLine(line, list) {
   if (!byName.length && time) { const x = list.filter(m => m.time === time); if (x.length === 1) return x[0]; }
   return null;
 }
-async function markConf(store, m) {
+export async function markConf(store, m) {
   const k = 'doc:days/' + m.date, day = await store.get(k), x = day?.cal?.find(y => y.taskId === m.taskId);
   if (x) { x.conf = 1; await store.put(k, day); }
   const inv = await store.get('inv:' + m.taskId); if (inv) { inv.conf = inv.conf || Date.now(); await store.put('inv:' + m.taskId, inv); }
@@ -81,6 +81,11 @@ export async function confirmFlow({ env, docs, store, chat, text, rep, send, now
   if (!hit.length) { // "יש כבר פגישה, רק היא אישרה" – the client is in her last messages (Yamit 17:35: "Katya 9:30")
     const conv = ((await store.get('c2:' + chat)) || []).filter(x => x.r === 'u' && Date.now() - x.at < 60 * 60e3).slice(-5, -1).reverse();
     for (const x of conv) { const m = matchLine(x.t, list); if (m) { hit.push(m); miss.length = 0; break; } }
+  }
+  if (!hit.length) { // "פגישה מאושרת" right after Johnny named one client ("⏳ פבל טיטוב עדיין לא אישר/ה…") – Yasha 16.12
+    const mine = ((await store.get('c2:' + chat)) || []).filter(x => x.r === 'j' && Date.now() - x.at < 60 * 60e3).slice(-3).reverse();
+    for (const x of mine) { const ms = [...new Map(String(x.t).split('\n').map(l => matchLine(l.replace(/\d{1,2}[:.]\d{2}/g, ''), list)).filter(Boolean).map(m => [m.taskId, m])).values()];
+      if (ms.length === 1) { hit.push(ms[0]); miss.length = 0; break; } if (ms.length > 1) break; }
   }
   if (hit.length) {
     for (const m of hit) await markConf(store, m);
