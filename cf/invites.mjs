@@ -148,6 +148,7 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     await send(ph, er?.ok ? 'תודה! 🙏 שלחתי לך זימון מסודר למייל.' : 'תודה! 🙏 אוציא לך זימון מסודר למייל.'); return true;
   }
   const isReaction = md?.typeMessage === 'reactionMessage';
+  { const r = await clientMove({ env, docs, st, send, ph, t, inv, rep, who, when, waGroup }); if (r) return true; }
   if (/^[23]$/.test(t)) { // invite buttons: 2 = change the time, 3 = call me back (Haim 16.12)
     const two = t === '2'; inv.change = two ? 'לחץ/ה: צריך לשנות מועד' : 'לחץ/ה: שיחזרו אליי'; await st.put('inv:' + tid, inv);
     await send(ph, two ? 'קיבלתי 🙏\nהמתאם יחזור אליך בהקדם לתאם מועד חדש 😇' : 'קיבלתי 🙏\nהמתאם יחזור אליך בהקדם 📞');
@@ -183,7 +184,15 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     await toParties(docs, inv, send, msg); if (waGroup) await send(waGroup, msg);
     return true;
   }
-  if (isReaction || CONFIRM.test(t)) {
+  const GREET = /^(ערב|בוקר|צהריים|צהרים|לילה|שבוע|יום) טוב\s*[,!.🙏😊]*\s*/, tt = t.replace(GREET, '').trim();
+  if (!isReaction && !tt) { await send(ph, `${t.replace(/[^א-ת ]/g, '').trim()} 😇`); return true; } // a greeting alone is not a confirmation (Haim 16.12)
+  if (/מתעכב|אתעכב|מתעכבת|מאחר|מאחרת|אאחר|אאחר|באיחור|קצת אחרי|תקוע|תקועה|פקק|בדרך|עוד \d+ ?דק|רבע שעה|חצי שעה/.test(tt)) { // running late -> coordinator + agents + managers
+    await send(ph, 'תודה שעדכנת 🙏\nמעדכן את המתאם והצוות שמחכה לך 😇');
+    const cfg = docs['config/main'] || {}, msg = `⏰ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) כתב/ה לג׳וני:\n"${t.slice(0, 300)}"\n\nמתעכב/ת – לקחת בחשבון 🙏`;
+    await toParties(docs, inv, send, msg); for (const m of [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone]) if (m) await send(m, msg);
+    return true;
+  }
+  if (isReaction || (CONFIRM.test(tt) && !(inv.conf && tt.length > 18))) {
     const first = !inv.conf; inv.conf = Date.now(); await st.put('inv:' + tid, inv);
     if (first) {
       await markConfirmed(st, inv);
@@ -358,4 +367,54 @@ async function clientFaq(env, inv, rep, q) {
     body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 4000, system: sys, messages: [{ role: 'user', content: q.slice(0, 600) }] }) });
   if (!r.ok) return null; const j = await r.json(), m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join(''));
   try { return JSON.parse(m[0]); } catch { return null; }
+}
+
+// The client asks for another day/time (Haim 16.12): Johnny offers it with buttons ("להעביר ל…?"), and on yes moves it in Bambi
+// (the meeting is marked cancelled and a new one is set) and tells the coordinator + managers what she wrote and what was done.
+const SLOTS = { morning: ['10:00', '11:00', '12:00'], noon: ['12:00', '13:00', '14:00'], evening: ['16:00', '17:00', '18:00'], any: ['10:00', '13:00', '16:00'] };
+const heWhen = (d, t) => `יום ${DAYS[dow(d)]} ${d.slice(8, 10)}.${d.slice(5, 7)}${t ? ` בשעה ${t}` : ''}`;
+async function clientMove({ env, docs, st, send, ph, t, inv, rep, who, when, waGroup }) {
+  const k = 'inv:mv:' + ph, p = await st.get(k), today = ilNowLocal().date;
+  const go = async (d, tm, wrote) => {
+    await st.delete(k);
+    const cal = (docs['days/' + inv.date]?.cal || []).find(m => m.taskId === inv.taskId) || { taskId: inv.taskId, clientId: inv.clientId, client: inv.client, phone: inv.phone, time: inv.time, rep: inv.repId };
+    const chat = rep.phone ? '972' + mobile(rep.phone).slice(1) + '@c.us' : '';
+    const notes = `הלקוח/ה ביקש/ה בווטסאפ להעביר: "${String(wrote).slice(0, 200).replace(/\s+/g, ' ')}" – ג׳וני הציע ${heWhen(d, tm)} והלקוח/ה אישר/ה`;
+    const jobs = (await st.get('bambi:jobs')) || [];
+    jobs.push({ id: Date.now().toString(36) + 'cm', status: 'pending', at: new Date().toISOString(), rep: inv.repId, repName: rep.name || '', chat, action: 'day', meeting: { ...cal, date: inv.date }, newDate: d, newTime: tm, notes, what: `להעביר ל${heWhen(d, tm)} (בקשת הלקוח בווטסאפ)` });
+    await st.put('bambi:jobs', jobs.slice(-200));
+    inv.change = notes; inv.done = true; await st.put('inv:' + inv.taskId, inv);
+    await send(ph, `מעולה ✅\nהפגישה עוברת ל*${heWhen(d, tm)}*.\nאני מעדכן את זה ביומן החברה ובמקביל מעדכן את מנהל הפרויקט 👩🏼‍💻`);
+    const cfg = docs['config/main'] || {};
+    const msg = `🔄 *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) כתב/ה לג׳וני:\n"${String(wrote).slice(0, 300)}"\n\n✅ אישר/ה בכפתור מעבר ל*${heWhen(d, tm)}*\n🤖 מעדכן בבמבי עכשיו (הפגישה הישנה – בוטל, נפתחת פגישה חדשה) ואעדכן כשזה נרשם.`;
+    await toParties(docs, inv, send, msg);
+    for (const m of [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone]) if (m) await send(m, msg);
+    return true;
+  };
+  if (p && Date.now() - p.at < 24 * 36e5) {
+    if (p.step === 'pick' && /^[1-3]$/.test(t)) return go(p.date, p.slots[+t - 1], p.wrote);
+    if (p.step === 'confirm' && t === '1') return go(p.date, p.time, p.wrote);
+    if (p.step === 'confirm' && t === '2') { await st.delete(k); await send(ph, 'אין בעיה 🙏\nלאיזה יום ובאיזו שעה נוח לך?'); return true; }
+    if (/^[1-3]$/.test(t)) return false;
+  }
+  if (/^[1-3]$/.test(t) || !env?.ANTHROPIC_API_KEY || t.length < 4) return false;
+  if (!MOVE.test(t) && !/יום (ראשון|שני|שלישי|רביעי|חמישי)|\d{1,2}[./]\d{1,2}|מעדיפ|נוח לי|שבוע הבא|מחר|בבוקר|בצהריים|אחה"?צ|בערב/.test(t)) return false;
+  const sys = `היום ${today} (יום ${DAYS[dow(today)]}). לקוח שנקבעה לו פגישה ל-${inv.date} בשעה ${inv.time} כתב הודעה. האם הוא מבקש להעביר את הפגישה למועד אחר שהוא מציין (יום/תאריך)?
+החזר JSON בלבד: {"move":true/false,"date":"YYYY-MM-DD" או null,"time":"HH:MM" או null,"part":"morning"|"noon"|"evening"|null}
+"חמישי הבא" = יום חמישי בשבוע הבא. אם כתב גם תאריך – התאריך קובע. "בשעות הבוקר" = part morning בלי time.`;
+  const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'claude-haiku-5-5', max_tokens: 2000, system: sys, messages: [{ role: 'user', content: t.slice(0, 600) }] }) }).catch(() => null);
+  if (!r?.ok) return false;
+  let j; try { j = JSON.parse(/\{[\s\S]*\}/.exec(((await r.json()).content || []).map(x => x.text || '').join(''))[0]); } catch { return false; }
+  if (!j?.move || !/^\d{4}-\d{2}-\d{2}$/.test(j.date || '') || j.date < today || dow(j.date) > 4) return false;
+  const tm = /^\d{1,2}:\d{2}$/.test(j.time || '') ? j.time.padStart(5, '0') : '';
+  if (tm) {
+    await st.put(k, { step: 'confirm', date: j.date, time: tm, wrote: t, at: Date.now() });
+    await send(ph, `רק לוודא 🙏\nלהעביר את הפגישה ל*${heWhen(j.date, tm)}*?\n\n1. ✅ כן, להעביר\n2. 🔄 מועד אחר`);
+  } else {
+    const slots = SLOTS[j.part] || SLOTS.any;
+    await st.put(k, { step: 'pick', date: j.date, slots, wrote: t, at: Date.now() });
+    await send(ph, `אין בעיה 🙏\nלהעביר את הפגישה ל*${heWhen(j.date)}*?\nבאיזו שעה? 👇\n\n1. 🕙 ${slots[0]}\n2. 🕐 ${slots[1]}\n3. 🕓 ${slots[2]}`);
+  }
+  return true;
 }
