@@ -317,7 +317,7 @@ async function readFallen(page, q = 'נפלו בין הכיסאות') {
   const none = rows.filter(r => !future(r.task)); none.forEach(r => { r.overdue = !!r.task; });
   const count = (arr, k) => Object.entries(arr.reduce((a, r) => { const v = r[k] || 'ללא'; a[v] = (a[v] || 0) + 1; return a; }, {})).sort((a, b) => b[1] - a[1]);
   const byUserStatus = {}; for (const r of none) { const u = r.user || 'ללא'; (byUserStatus[u] = byUserStatus[u] || {})[r.status || 'ללא'] = ((byUserStatus[u] || {})[r.status || 'ללא'] || 0) + 1; }
-  return { query: q, total: first.total || rows.length, read: rows.length, noFuture: none.length, overdue: none.filter(r => r.overdue).length, byStatus: count(none, 'status'), byUser: count(none, 'user'), byUserStatus, list: none.slice(0, 300).map(r => ({ cid: r.cid, name: r.name, status: r.status, user: r.user, last: r.last })) };
+  return { query: q, total: first.total || rows.length, read: rows.length, noFuture: none.length, overdue: none.filter(r => r.overdue).length, byStatus: count(none, 'status'), byUser: count(none, 'user'), byUserStatus, list: none.slice(0, 400).map(r => ({ cid: r.cid, name: r.name, status: r.status, user: r.user, last: r.last, task: r.task, red: r.overdue })) };
 }
 
 // Last notes in a client file (rows of the tasks/comments list, newest first).
