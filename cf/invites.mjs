@@ -80,7 +80,7 @@ export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
     const text = inviteText(inv, rep, today);
     if (mode === 'live') {
       let wa = !!ph; if (wa && checkWa) wa = await checkWa(ph).catch(() => true);
-      const r = wa ? await send(ph, text) : { ok: false };
+      const r = wa ? await send(ph, '[[brand]]' + text) : { ok: false }; // image on top (Haim 16.12)
       inv.noWa = !r?.ok; await st.put('inv:' + m.taskId, inv); if (ph) await st.put('inv:chat:' + ph, m.taskId);
       if (r?.ok && rep.phone) await send(rep.phone, `✅ שלחתי ל${m.client} זימון בוואטסאפ לפגישה ב${fmtDay(d)} בשעה ${m.time}.`);
       if (inv.noWa && !m.clientId) await noChannel(docs, inv, send);
@@ -106,7 +106,7 @@ export async function inviteTicks({ docs, st, send }) { st0 = st;
     if (inv.date < today || cal?.canc) { inv.done = true; await st.put(k, inv); continue; }
     const rep = reps[inv.repId] || {};
     if (inv.date === tomorrow && time >= '19:00' && !inv.reminded) {
-      inv.reminded = Date.now(); await send(inv.phone, reminderText(inv, rep));
+      inv.reminded = Date.now(); await send(inv.phone, '[[brand]]' + reminderText(inv, rep));
       if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
       await st.put(k, inv);
     }

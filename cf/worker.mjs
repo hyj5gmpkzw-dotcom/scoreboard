@@ -57,12 +57,21 @@ function toButtons(message) {
   const body = head.join('\n').trim() || header || 'בחר 👇'; if (!head.join('').trim()) header = '';
   return { ...(header ? { header } : {}), body, footer: 'לחץ על אחת האפשרויות 👇', buttons: btn };
 }
+const BRAND = '[[brand]]', BRAND_IMG = 'https://scoreboard.haimarko-live.workers.dev/brand/derechertz.jpg';
 async function waSend(env, to, message, quotedMessageId) {
   if (typeof message === 'string' && !message.includes('\n') && message.length > 110 && !/https?:/.test(message)) message = message.replace(/([.!?…])\s+(?=\S)/g, '$1\n').replace(/\s+–\s+/g, '\n– '); // Haim 15.12: no walls of text
   if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
   const chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };
   if (OUTCAP.has(chatId) && typeof message === 'string' && J2.FAIL.test(message)) { OUTCAP.get(chatId).held.push(message); return { ok: true, id: 'held' }; }
   const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
+  if (typeof message === 'string' && message.startsWith(BRAND)) { // client-facing invite / signing request: the Derech Eretz image on top (Haim 16.12)
+    message = message.slice(BRAND.length); const bt = toButtons(message);
+    const ri = await fetch(`${base}/waInstance${env.GREEN_ID}/sendFileByUrl/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chatId, urlFile: BRAND_IMG, fileName: 'derechertz.jpg', ...(bt || message.length > 1000 ? {} : { caption: message }) }) });
+    const ji = await ri.json().catch(() => ({}));
+    if (ri.ok && ji.idMessage && !bt && message.length <= 1000) { if (chatId.endsWith('@c.us')) { try { await J2.logMsg(chatId, 'j', message); } catch (e) {} } return { ok: true, id: ji.idMessage }; }
+    // with buttons (or a long text) the image goes first and the message right under it
+  }
   if (typeof message === 'string' && !quotedMessageId) { const bt = toButtons(message); if (bt) {
     const rb = await fetch(`${base}/waInstance${env.GREEN_ID}/sendInteractiveButtonsReply/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, ...bt }) });
     const jb = await rb.json().catch(() => ({}));
@@ -112,7 +121,7 @@ function calText(docs, date) {
 async function ndaSend(env, store, o) {
   const E = await import('./esign.mjs'), rec = await E.createSign(store, o);
   const link = `${(await store.get('sign:base')) || 'https://scoreboard.haimarko-live.workers.dev'}/s/${rec.token}`, nm = o.name || '';
-  const r = await waSend(env, o.phone, `היי${nm ? ' ' + nm.split(' ')[0] : ''} 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\n${link}\n\n⏳ הקישור בתוקף לשעה.\nתודה! 🙏`);
+  const r = await waSend(env, o.phone, `${BRAND}היי${nm ? ' ' + nm.split(' ')[0] : ''} 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\n${link}\n\n⏳ הקישור בתוקף לשעה.\nתודה! 🙏`);
   await store.delete('ndap:' + o.chat);
   if (!r.ok) return waSend(env, o.chat, '❌ לא הצלחתי לשלוח ללקוח בווטסאפ: ' + (r.error || ''));
   const where = o.mode === 'wa' ? 'ההסכם החתום + צילום התעודה יישלחו אליך לכאן בווטסאפ' : `אעלה לתיק בבמבי${o.target?.name ? ' של ' + o.target.name : ''} את ההסכם החתום + צילום התעודה`;
@@ -825,6 +834,16 @@ export class Store extends DurableObject {
     return {};
   }
   async robotKey2() { return (await this.ctx.storage.get('robot:key2')) || ''; }
+  async brandSample() { // Haim 16.12: "תראה לי איך זה יצא"
+    const s = this.ctx.storage; if (await s.get('once:brandSample')) return; await s.put('once:brandSample', Date.now());
+    if (Date.now() > Date.parse('2026-12-16T18:00:00Z')) return;
+    const { inviteText } = await import('./invites.mjs');
+    const m = { first: 'ישראל', client: 'ישראל ישראלי', date: '2026-12-20', time: '11:00', kind: '', rep: 'r1j6q2em', phone: '0500000000' }, rep = { name: 'מאי מאי', phone: '0506904454', id: 'r1j6q2em' };
+    await waSend(this.env, OWNER, '🧪 *דוגמה 1 – זימון לפגישה* (כך זה מגיע ללקוח) 👇');
+    await waSend(this.env, OWNER, BRAND + inviteText(m, rep, ilNow().date));
+    await waSend(this.env, OWNER, '🧪 *דוגמה 2 – בקשה לחתימה דיגיטלית* 👇');
+    await waSend(this.env, OWNER, BRAND + 'היי ישראל 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\nhttps://scoreboard.haimarko-live.workers.dev/s/דוגמה\n\n⏳ הקישור בתוקף לשעה.\nתודה! 🙏');
+  }
   async remindersTick() { const s = this.ctx.storage, r = (await s.get('reminders')) || []; if (!r.length) return; const { date, time } = ilNow(), now = date + 'T' + time;
     const due = r.filter(x => x.at <= now), rest = r.filter(x => x.at > now); if (!due.length) return; await s.put('reminders', rest);
     for (const x of due) await waSend(this.env, x.chat, x.text); }
@@ -937,7 +956,7 @@ export class Store extends DurableObject {
   }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { try { await this.mayNdaOnce(); } catch (e) {} try { await this.remindersTick(); } catch (e) {} try { await this.yamitFix1612(); } catch (e) { await this.ctx.storage.put('catchup:err', String(e && e.stack || e).slice(0, 300)); } try { await this.catchup1612(); } catch (e) { await this.ctx.storage.put('catchup:err', String(e && e.stack || e).slice(0, 300)); } try { await this.j2Nightly(); } catch (e) { await this.ctx.storage.put('j2:revErr', String(e && e.stack || e).slice(0, 300)); } try { await this.shmulikMsg(); } catch (e) {} try { await this.anomalyTick(); } catch (e) { await this.ctx.storage.put('anom:err', String(e && e.stack || e).slice(0, 300)); } try { await this.statusOnce(); } catch (e) {} try { await this.askMichal(); } catch (e) {} try { await this.verifyOneOff(); } catch (e) { await this.ctx.storage.put('vfy:err', String(e && e.stack || e).slice(0, 400)); } try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { await this.twosignTick(); } catch (e) {} try { await this.reviewTick(); } catch (e) { await this.ctx.storage.put('review:lastErr', String(e && e.stack || e).slice(0, 400)); } try { const I = await import('./invites.mjs'), { isAgent } = await import('./johnny.mjs'); await I.agentAfterMeeting({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), isAgent }); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.mayNdaOnce(); } catch (e) {} try { await this.remindersTick(); } catch (e) {} try { await this.brandSample(); } catch (e) { await this.ctx.storage.put('catchup:err', 'brand ' + String(e && e.stack || e).slice(0, 300)); } try { await this.yamitFix1612(); } catch (e) { await this.ctx.storage.put('catchup:err', String(e && e.stack || e).slice(0, 300)); } try { await this.catchup1612(); } catch (e) { await this.ctx.storage.put('catchup:err', String(e && e.stack || e).slice(0, 300)); } try { await this.j2Nightly(); } catch (e) { await this.ctx.storage.put('j2:revErr', String(e && e.stack || e).slice(0, 300)); } try { await this.shmulikMsg(); } catch (e) {} try { await this.anomalyTick(); } catch (e) { await this.ctx.storage.put('anom:err', String(e && e.stack || e).slice(0, 300)); } try { await this.statusOnce(); } catch (e) {} try { await this.askMichal(); } catch (e) {} try { await this.verifyOneOff(); } catch (e) { await this.ctx.storage.put('vfy:err', String(e && e.stack || e).slice(0, 400)); } try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { await this.twosignTick(); } catch (e) {} try { await this.reviewTick(); } catch (e) { await this.ctx.storage.put('review:lastErr', String(e && e.stack || e).slice(0, 400)); } try { const I = await import('./invites.mjs'), { isAgent } = await import('./johnny.mjs'); await I.agentAfterMeeting({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), isAgent }); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };
