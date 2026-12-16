@@ -41,6 +41,7 @@ undo_update {taskId} – הסוכן אומר שעדכון/סיכום שג'וני
 absence_reason {reason} – מתאם מסביר למה הפסיק לעבוד
 client_file_shot {taskId,name,what} – מבקש מהתיק משהו שאין לג'וני (טלפון נוסף/שני, מייל, כתובת, הערות, פרטים מהכרטיס) או שג'וני כבר שלח לו טלפון והוא אומר שזה לא המספר – הקוד שולח לו צילום של התיק בבמבי אם הליד על שמו.
 client_phone {taskId,name} – מבקש טלפון / פרטי קשר של לקוח (taskId אם הלקוח ברשימת הפגישות שלו, אחרת רק name). מותר לתת לו טלפון של לקוח שבטיפולו – הקוד בודק בבמבי. לעולם אל תשלים את זה ב-escalate.
+my_open_tasks {days} – מבקש אילו משימות פתוחות יש לו על פגישות שישב/קבע ("מה פתוח לי", "משימות שלא בוצעו") – הקוד מושך מבמבי. אל תגיד שאין לך את הנתון.
 my_clients {days} – מבקש רשימה של הלקוחות/פגישות שלו בתקופה ("כל הלקוחות שנפגשתי איתם בחודשיים האחרונים" = days 60). הקוד בונה את הרשימה מהנתונים שלו – אל תעביר לחיים.
 my_stats {period:today|week|month} – שואל על הנתונים שלו
 client_status {taskId} – שואל על אישור הגעה / מצב לקוח
@@ -172,6 +173,7 @@ export async function coordFirst(env, docs, rep, chat, text, quoted, now, st) {
   }
   const ph = await phoneLookup(e, docs, rep, chat, now, st); if (ph) return ph;
   const mc = await myClients(e, docs, rep, now, st, chat); if (mc) return mc;
+  const ot = await openTasksJob(e, rep, chat, now, st); if (ot) return ot;
   const t = await takeOver({ ...e, conf: e.confidence }, docs, rep, now.date);
   if (t && (e.action !== 'none' || e.reply)) return t;
   return null;
@@ -243,4 +245,27 @@ export async function myClients(e, docs, rep, now, st, chat) {
   jobs.push({ id: Date.now().toString(36) + 'mc', status: 'pending', at: new Date().toISOString(), action: 'cal-range', chat, from, to: now.date, repName: rep.name, label });
   await st.put('bambi:jobs', jobs.slice(-200));
   return { reply: `🔎 אוסף לך מבמבי את כל הפגישות – ${label}\nתוך כמה דקות זה אצלך 📋` };
+}
+
+// "Which tasks are open on meetings I sat in" – straight from Bambi (16.12)
+export async function openTasksJob(e, rep, chat, now, st, bambiName) {
+  if (e?.action !== 'my_open_tasks') return null;
+  const days = Math.min(120, Math.max(7, +(e.args?.days) || 60));
+  const jobs = (await st.get('bambi:jobs')) || [];
+  jobs.push({ id: Date.now().toString(36) + 'ot', status: 'pending', at: new Date().toISOString(), action: 'open-tasks', chat, from: addD(now.date, -days), to: now.date, repName: bambiName || rep.name });
+  await st.put('bambi:jobs', jobs.slice(-200));
+  return { reply: `🔎 עובר בבמבי על כל התיקים של הפגישות שלך (${days} יום אחרונים)\nתוך כמה דקות תקבל רשימה של מה פתוח 📋` };
+}
+export function fmtOpenTasks(items, today) {
+  const due = t => { const m = [...String(t).matchAll(/(\d\d)\/(\d\d)\/(\d\d)/g)].pop(); return m ? `20${m[3]}-${m[2]}-${m[1]}` : ''; };
+  const txt = t => String(t).replace(/^\d+\s+\d\d\/\d\d\/\d\d\s+/, '').replace(/\s*\d\d\/\d\d\/\d\d\s+\d\d:\d\d\s*$/, '').replace(/\.{3}$/, '…').slice(0, 90);
+  const late = [], tod = [], next = [], none = [];
+  for (const x of items) { if (x.error) continue; if (/לא מעוניין|לא רלוונטי|חתם/.test(x.status || '')) continue;
+    if (!x.open?.length) { none.push(x); continue; }
+    for (const r of x.open) { const d = due(r), row = { d, c: x.client, t: txt(r) }; (d && d < today ? late : d === today ? tod : next).push(row); } }
+  const L = ['📋 *משימות פתוחות על הפגישות שלך*', ''];
+  const sec = (h, a) => { if (!a.length) return; a.sort((p, q) => p.d.localeCompare(q.d)); L.push(h, ...a.map(r => `• ${r.d ? dm(r.d) : '—'} – *${r.c}*\n   ${r.t}`), ''); };
+  sec(`⚠️ *עבר התאריך (${late.length})*`, late); sec(`📌 *להיום (${tod.length})*`, tod); sec(`🔜 *הבאות (${next.length})*`, next);
+  if (none.length) L.push(`❗ *בלי משימת המשך (${none.length})*`, ...none.map(x => `• ${dm(x.meet)} – *${x.client}*`));
+  return L.length > 2 ? L.join('\n').trim() : '✅ אין משימות פתוחות על הפגישות שלך';
 }

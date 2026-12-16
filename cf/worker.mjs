@@ -147,6 +147,8 @@ async function waIncoming(env, docs, body, store, approveFn) {
         if (!e) return waSend(env, OWNER, `לא מצאתי נציג בשם ${gm[1]}`);
         await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pg', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: waChat(e[1].phone), q: gm[2], fileName: gm[2], repName: e[1].name, repId: e[0].slice(5) }].slice(-200));
         return waSend(env, OWNER, `👍 שולח ל${gm[1]} את הטלפון של *${gm[2]}* (תוך כמה דקות)`); } }
+    if (/משימות.{0,20}פתוחות|פתוחות.{0,25}(פגישות|משימות)|משימות.{0,30}לא בוצעו/.test(text)) { // Haim's own open follow-ups (16.12)
+      const r = await J2.openTasksJob({ action: 'my_open_tasks', args: {} }, { name: 'חיים מרקו' }, OWNER, ilNow(), store, 'חיים מרקו'); return waSend(env, OWNER, r.reply); }
     { // Haim only: client file / status picture from Bambi (15.12)
       const fm = /(תיק לקוח|תמונת מצב|פרטים על|פרטים עליו|פרטים עליה|מה המצב עם|מה קורה עם)/.test(text) ? text : '';
       if (fm) { const ph = (text.match(/0\d[\d\s-]{7,11}\d/) || [''])[0].replace(/\D/g, '');
@@ -905,6 +907,10 @@ export class Store extends DurableObject {
       await st.put('ndap:' + j.chat, { ...p, step: 'pick', cands: hits.slice(0, 6), at: Date.now() });
       await waSend(this.env, j.chat, `מצאתי כמה לקוחות – לאיזה מהם לתייק?\n${hits.slice(0, 6).map((h, i) => `${i + 1}. ${h.name}${h.phone ? ' (' + h.phone + ')' : ''}`).join('\n')}`); return { ok: true };
     }
+    if (j.action === 'open-tasks') {
+      if (!r.ok) { await waSend(this.env, j.chat, `❌ לא הצלחתי למשוך את המשימות מבמבי (${r.error || ''})`); return { ok: true }; }
+      const t = J2.fmtOpenTasks(r.items || [], ilNow().date); for (let i = 0; i < t.length; i += 3500) await waSend(this.env, j.chat, t.slice(i, i + 3500)); return { ok: true };
+    }
     if (j.action === 'cal-range') {
       if (!r.ok) { await waSend(this.env, j.chat, `❌ לא הצלחתי למשוך את הפגישות מבמבי – חיים יבדוק 🙏`); return { ok: true }; }
       await waSend(this.env, j.chat, J2.fmtClients(r.items || [], j.label || 'חודשיים אחרונים', ilNow())); return { ok: true };
@@ -1168,7 +1174,7 @@ export default {
       if (b.history) { const docs = await db.all(), r0 = docs['reps/' + b.history.rep], chatId = b.history.chat || (r0 && waChat(r0.phone)); const r = await fetch(`${greenBase(env)}/getChatHistory/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, count: b.history.count || 100 }) }); return json({ chatId, name: r0?.name, msgs: await r.json().catch(() => null) }); }
       if (b.say && b.say.rep && b.say.text) { const r0 = (await db.read())['reps/' + b.say.rep]; if (!r0?.phone) return json({ ok: false, error: 'no rep' }, 400); return json(await waSend(env, r0.phone, String(b.say.text).slice(0, 3000))); }
       if (typeof b.signBase === 'string' && /^https:\/\/[a-z0-9.-]+$/.test(b.signBase)) { await db.setSignBase(b.signBase); return json({ ok: true }); }
-      if (b.job && ['calshot', 'cancel', 'move-task', 'client-file', 'cal-range'].includes(b.job.action)) { await db.queueJob(b.job); return json({ ok: true }); }
+      if (b.job && ['calshot', 'cancel', 'move-task', 'client-file', 'cal-range', 'open-tasks'].includes(b.job.action)) { await db.queueJob(b.job); return json({ ok: true }); }
       if (b.job && b.job.action === 'agent-tasks') { await db.queueJob(b.job); return json({ ok: true }); }
       if (b.cron) return json(await db.cron());
       if (b.schedLog) return json(await db.schedLog());

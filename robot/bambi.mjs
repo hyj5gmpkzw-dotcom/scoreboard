@@ -926,13 +926,31 @@ async function runQueue(page, ctx) {
       try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
+    if (j.action === 'open-tasks') { // "which tasks are open on meetings I sat in" – every client of his meetings, open task rows (16.12)
+      res = { ok: false };
+      try {
+        await readCalendar(page);
+        const r = await readCalRange(page, j.from, j.to), want = clean(j.repName || '');
+        const meets = r.items.filter(x => x.date >= j.from && x.date <= j.to && x.status !== 'canceled' && x.clientId && (x.users.includes(want) || x.coord === want));
+        const by = new Map(); for (const m of meets) { const p = by.get(m.clientId); if (!p || m.date > p.date) by.set(m.clientId, m); }
+        const out = [];
+        for (const m of [...by.values()].slice(0, 60)) {
+          try { const c = await clientPage(ctx, m.clientId);
+            const rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].filter(tr => tr.querySelector('input[name="yy"]')).map(tr => tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 220)));
+            await c.p.close(); out.push({ client: m.client, clientId: m.clientId, meet: m.date, status: c.statusText || '', open: rows });
+          } catch (e) { out.push({ client: m.client, clientId: m.clientId, meet: m.date, error: e.message.slice(0, 80) }); }
+        }
+        res = { ok: true, items: out };
+      } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
     if (j.action === 'cal-range') { // a rep's own meetings over a long range, straight from Bambi's calendar (15.12)
       res = { ok: false };
       try {
         await readCalendar(page); // same filters as the regular ingest (view, activity = meeting, all users)
         const r = await readCalRange(page, j.from, j.to), want = clean(j.repName || '');
         res = { ok: true, items: r.items.filter(x => x.date >= j.from && x.date <= j.to && x.status !== 'canceled' && (!want || x.users.some(u => u === want) || x.coord === want))
-          .map(x => ({ date: x.date, time: x.time, client: x.client, phone: x.phone, status: x.status, coord: x.coord })) };
+          .map(x => ({ date: x.date, time: x.time, client: x.client, phone: x.phone, status: x.status, coord: x.coord, taskId: x.taskId, clientId: x.clientId })) };
       } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }

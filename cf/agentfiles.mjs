@@ -75,7 +75,7 @@ export async function agentViaJ2({ env, docs, store, chat, text, quoted, rep, to
   if (!d || d.error) d = await J2.decide(env, docs, { ...rep, agent: true }, chat, text, quoted, now); // one retry
   const lg = (await store.get('j2:agent')) || []; lg.push({ at: Date.now(), rep: rep.name, text: text.slice(0, 200), d: d && { a: d.action, args: d.args, r: d.reply, c: d.confidence, e: d.error } }); await store.put('j2:agent', lg.slice(-60));
   if (!d || d.error || (d.confidence ?? 1) < 0.6) return null;
-  { const ph = await J2.phoneLookup(d, docs, rep, chat, now, store); if (ph) return ph.reply; const mc = await J2.myClients(d, docs, rep, now, store, chat); if (mc) return mc.reply; }
+  { const ph = await J2.phoneLookup(d, docs, rep, chat, now, store); if (ph) return ph.reply; const mc = await J2.myClients(d, docs, rep, now, store, chat); if (mc) return mc.reply; const ot = await J2.openTasksJob(d, rep, chat, now, store); if (ot) return ot.reply; }
   if (d.action === 'move_meeting' || d.action === 'cancel_meeting') { // a future meeting of his: the old checked flow (notes -> confirm) does the Bambi part
     const t = await J2.takeOver({ ...d, conf: d.confidence }, docs, rep, today);
     if (t) { if (t.conv) await store.put('assist:conv:' + chat, { ...t.conv, at: Date.now() }); return t.reply; }
