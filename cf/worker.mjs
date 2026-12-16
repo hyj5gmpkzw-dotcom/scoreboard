@@ -26,6 +26,8 @@ const mgrTargets = (docs, list) => { const g = (docs['config/main'] || {}).mgrGr
 const MGR_INTRO = 'היי 👋 מעכשיו לא אטריד אתכם בפרטי בנושא העדרויות.\nאודיע כאן על כל יציאה מהמערכת וחזרה לעבודה (בימים א׳–ה׳, 08:30–18:30),\nוב־18:30 אעדכן סיכום: כמה זמן נעדר כל עובד בסה״כ.\n– ג׳וני 🤖';
 const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) return to; let d = to.replace(/\D/g, ''); if (d.startsWith('00')) d = d.slice(2); if (d.startsWith('0')) d = '972' + d.slice(1); return d.length >= 11 ? d + '@c.us' : ''; };
 // "…\n1. כן\n2. לא" -> header + body + up to 3 big reply buttons (ids "1".."3", so every existing flow keeps working)
+// The robot's key: the Cloudflare secret, or a second key Haim makes from WhatsApp for a new robot computer (16.12, home PC down)
+async function robotOk(k, env, db) { if (!k) return false; if (env.ROBOT_TOKEN && k === env.ROBOT_TOKEN) return true; const t2 = await db.robotKey2(); return !!t2 && k === t2; }
 const addDaysIL = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 function toButtons(message) {
   const L = message.split('\n'); let i = L.length; while (i > 0 && !L[i - 1].trim()) i--;
@@ -143,6 +145,9 @@ async function waIncoming(env, docs, body, store, approveFn) {
     const ok = /(?:מפתח|key)\s*(?:תמלול|openai)?\s*[:\-]\s*(sk-[\w\-]{20,})/i.exec(text);
     if (ok && /תמלול|openai/i.test(text)) { await store.put('openai', { key: ok[1], at: Date.now() }); return waSend(env, OWNER, '🔐 שמרתי את מפתח התמלול (רק בזיכרון המאובטח שלי).\nמעכשיו אפשר לשלוח לי הודעות קוליות 🎙️\nכדאי למחוק עכשיו את ההודעה עם המפתח מהצ\'אט 🙏'); }
     const rc = await J2.ruleCmd(text); if (rc) return waSend(env, OWNER, rc);
+    if (/^\s*מפתח רובוט( חדש)?\s*$/.test(text)) { // a key for a new robot computer – only Haim gets it
+      const k = [...crypto.getRandomValues(new Uint8Array(18))].map(b => b.toString(16).padStart(2, '0')).join('');
+      await store.put('robot:key2', k); return waSend(env, OWNER, `🔑 מפתח לרובוט החדש:\n\n${k}\n\nהקלד אותו במחשב החדש כשההתקנה מבקשת, ואז מחק את ההודעה הזו 🗑️`); }
     { const gm = /^\s*תן ל(\S+) את הטלפון של (.+?)\s*$/.exec(text); // Haim approves a phone for a file that isn't the rep's
       if (gm) { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && String(r.name || '').split(' ')[0] === gm[1]);
         if (!e) return waSend(env, OWNER, `לא מצאתי נציג בשם ${gm[1]}`);
@@ -781,6 +786,7 @@ export class Store extends DurableObject {
     if (Date.now() > Date.parse('2026-12-16T12:00:00Z')) return;
     await waSend(this.env, '972506904454@c.us', 'מאי, סליחה על הבלבול קודם 🙏\n\n🔒 אין לך הרשאה לשלוח הסכם סודיות\n\nהעברתי את הבקשה לחיים (נטע נעמי · 052-3454066) – אם יאשר, ההסכם יישלח אליה ואעדכן אותך');
   }
+  async robotKey2() { return (await this.ctx.storage.get('robot:key2')) || ''; }
   async j2Nightly() { // 20:45 every work day – Haim gets Johnny's misses of the day
     const { date, time } = ilNow(), s = this.ctx.storage; if (time < '20:45' || time > '23:00' || new Date(date + 'T12:00:00Z').getUTCDay() > 4) return;
     if (await s.get('j2:rev:sent:' + date)) return; await s.put('j2:rev:sent:' + date, Date.now());
@@ -1151,7 +1157,7 @@ export default {
     }
     if (p === '/api/ingest') {
       if (req.method !== 'POST') return json({ error: 'method' }, 405);
-      if (!env.ROBOT_TOKEN || req.headers.get('x-robot') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
+      if (!(await robotOk(req.headers.get('x-robot'), env, db))) return json({ error: 'unauthorized' }, 401);
       const b = await req.json().catch(() => null);
       const r = await db.ingest(b);
       return json(r.body, r.status);
@@ -1171,7 +1177,7 @@ export default {
     }
     if (p === '/api/2sign-cb') { const form = Object.fromEntries(new URLSearchParams(await req.text().catch(() => ''))); const r = await db.twosignCb(url.searchParams.get('k') || '', form); return new Response('OK', { status: r.ok === false && !form.taskGuid ? 400 : 200 }); }
     if (p === '/api/board-image') { // robot uploads the 20:00 board screenshot
-      if (!env.ROBOT_TOKEN || req.headers.get('x-robot') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
+      if (!(await robotOk(req.headers.get('x-robot'), env, db))) return json({ error: 'unauthorized' }, 401);
       const date = url.searchParams.get('date') || '';
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return json({ error: 'date' }, 400);
       if (url.searchParams.get('kind') === 'file') { const r = await waSendFile(env, url.searchParams.get('to') || '', new Uint8Array(await req.arrayBuffer()), url.searchParams.get('name') || 'doc.pdf', url.searchParams.get('cap') || ''); return json(r, r.ok ? 200 : 400); }
@@ -1179,14 +1185,14 @@ export default {
       return json(r, r.ok ? 200 : 400);
     }
     if (p === '/api/bambi-jobs') { // robot: GET pending meeting jobs (?peek=1 only counts), POST a result
-      if (!env.ROBOT_TOKEN || req.headers.get('x-robot') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
+      if (!(await robotOk(req.headers.get('x-robot'), env, db))) return json({ error: 'unauthorized' }, 401);
       if (req.method === 'GET') return json(await db.bambiJobs(url.searchParams.get('peek') === '1'));
       if (url.searchParams.get('shot')) return json(await db.bambiShot(url.searchParams.get('shot'), new Uint8Array(await req.arrayBuffer())));
       const b = await req.json().catch(() => null);
       return json(b && b.id ? await db.bambiJobDone(b) : { error: 'bad body' });
     }
     if (p === '/api/wa-in') { // Green API webhook
-      if (!env.ROBOT_TOKEN || url.searchParams.get('k') !== env.ROBOT_TOKEN) return json({ error: 'unauthorized' }, 401);
+      if (!(await robotOk(url.searchParams.get('k'), env, db))) return json({ error: 'unauthorized' }, 401);
       const b = await req.json().catch(() => null);
       try { await db.waIn(b); } catch (e) {}
       return json({ ok: true });
