@@ -206,6 +206,12 @@ async function waIncoming(env, docs, body, store, approveFn) {
       if (of.items.length) { of.at = Date.now(); await store.put('offer:' + chat, of); await waSend(env, chat, offerText(of.items[0])); } else await store.delete('offer:' + chat);
       return;
     } }
+  if (chat !== OWNER && chat.endsWith('@c.us') && text) { // arrival confirmations + corrections ("לא משימה") – before any other flow (Haim 16.12)
+    const rpC = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat).map(([k, r]) => ({ ...r, id: k.slice(5) }))[0];
+    if (rpC) { try { const { confirmFlow } = await import('./confirm.mjs');
+      const r = await confirmFlow({ env, docs, store, chat, text, rep: rpC, send: (to, t) => waSend(env, to, t), now: ilNow() }); if (r) return waSend(env, chat, r);
+    } catch (e) { await store.put('confirm:err', String(e && e.stack || e).slice(0, 300)); } }
+  }
   let ndaMeet = null; // "send her an NDA" without a phone: take it from his/her meeting with that client (Haim 16.12, May / Tamara Liberman)
   if (chat.endsWith('@c.us') && text && /סוד(י)?ות/.test(text) && /שלח|תשלח|לשלוח|תישלח/.test(text) && !/0\d[\d\s-]{7,}/.test(text)) {
     const rE = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat);
@@ -814,7 +820,7 @@ export class Store extends DurableObject {
     if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
     if (what === 'cal') { const d = docs['days/' + since] || {}; return (d.cal || []).map(m => [m.taskId, m.clientId, m.time, m.client, m.rep, (m.users || []).join(','), m.phone, m.conf ? 'conf' : '', m.arr, m.canc ? 'canc' : '']); }
-    if (what === 'state') return { catchup: await s.get('once:catchup1612'), err: await s.get('catchup:err'), offers: Object.fromEntries((await s.list({ prefix: 'offer:' })).entries()), reminders: await s.get('reminders') };
+    if (what === 'state') return { confirmErr: await s.get('confirm:err'), catchup: await s.get('once:catchup1612'), err: await s.get('catchup:err'), offers: Object.fromEntries((await s.list({ prefix: 'offer:' })).entries()), reminders: await s.get('reminders') };
     if (what === 'robot') { const d = docs['days/' + ilNow().date] || {}; return { robot: docs['config/robot'], updated: d.updatedTime, robotAt: d.robotAt, cal: (d.cal || []).length, entries: Object.keys(d.entries || {}).length }; }
     return {};
   }

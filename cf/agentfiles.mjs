@@ -126,5 +126,6 @@ async function applyItems({ store, chat, rep, items, last, text }) {
   const keep = (last ? last.items.filter(y => !items.some(x => x.clientId === y.clientId)) : []);
   await store.put('af:last:' + chat, { at: Date.now(), text: text.slice(0, 300), items: [...keep, ...items.map(x => ({ client: x.client, clientId: x.clientId, taskDate: x.taskDate, job: (!fresh.includes(x) && last?.items.find(y => y.clientId === x.clientId)?.job) || id }))] });
   const log = (await store.get('af:log')) || []; log.push({ at: Date.now(), rep: rep.name, text: text.slice(0, 300), items: items.map(x => [x.client, x.action, x.taskDate]) }); await store.put('af:log', log.slice(-100));
+  await store.put('lastact:' + chat, { at: Date.now(), kind: 'tasks', text: String(text || '').slice(0, 300), items: items.filter(x => x.action !== 'not_interested').map(x => ({ client: x.client, clientId: x.clientId, meetTaskId: x.taskId, date: x.taskDate, time: x.taskTime, job: id })) }); // for "לא משימה / טעות" (16.12)
   return `👍 עודכן בבמבי\n\n${L.join('\n')}`;
 }
