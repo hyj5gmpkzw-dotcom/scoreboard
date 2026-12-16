@@ -236,7 +236,14 @@ export async function assist({ env, docs, store, send, body, owner }) {
   }
   if ((!c && ASSIGN.test(text)) || c?.step === 'assign') return assignStep({ docs, store, say, rep, G, c, text, today, ck, save, chat, n });
   if (!c && (parseTime(text) || /0\d[\d\s-]{7,}/.test(text))) c = { step: 'details' }; // details already in the first message
-  if (!c && !INTENT.test(text)) { await say('😊'); return true; }
+  if (!c && !INTENT.test(text)) { // never an empty 😊 (Haim 15–16.12): thanks -> short thanks, anything else -> a real answer from his data
+    if (/^\s*(לא\s*)?(תודה|תודה רבה|סבבה|אוקי|אוקיי|מעולה|יופי|👍|🙏)[\s!.]*$/.test(text)) { await say('🙏'); return true; }
+    try { const { answer } = await import('./brain.mjs'); const L = [];
+      for (let d = addDays(today, -14); d <= addDays(today, 14); d = addDays(d, 1)) for (const m of docs['days/' + d]?.cal || []) if (m.rep === rep.id || (m.users || []).includes(rep.id))
+        L.push(`${d} ${m.time} | ${m.client} | ${m.canc ? 'בוטל' : m.arr === 1 ? 'הגיע' : m.arr === 0 ? 'לא הגיע' : d < today ? 'לא סומן' : m.conf ? 'אישר הגעה' : 'עוד לא אישר הגעה'}`);
+      const a = env?.ANTHROPIC_API_KEY ? await answer(env, `${rep.name} (עובד בצוות, היום ${today}) כותב לג'וני: "${text}". ענה לו ישירות, קצר וגרפי, רק מהנתונים שלו שלמטה. אם זו בקשה לפעולה שאין לך – תגיד בדיוק מה הוא יכול לכתוב לך.`, `הפגישות שלו (14 יום אחורה וקדימה):\n${L.join('\n')}`) : null;
+      await say(a || `🤔 לא בטוח שהבנתי\n${G('תכתוב', 'תכתבי')} לי במילים אחרות 🙏`); } catch (e) { await say(`🤔 לא בטוח שהבנתי\n${G('תכתוב', 'תכתבי')} לי במילים אחרות 🙏`); }
+    return true; }
   if (!c) {
     await save({ step: 'details' });
     await say(`היי ${first(rep.name)} 👋 בשמחה. ${G('שלח', 'שלחי')} לי בהודעה אחת:\n• שם הלקוח\n• מספר טלפון\n• שעת הפגישה (ואיזה יום, אם זה לא היום)\n\nאפשר לעצור בכל שלב – ${G('תכתוב', 'תכתבי')} "בטל".`);
