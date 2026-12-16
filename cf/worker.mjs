@@ -72,6 +72,14 @@ async function waSend(env, to, message, quotedMessageId) {
     if (ri.ok && ji.idMessage && !bt && message.length <= 1000) { if (chatId.endsWith('@c.us')) { try { await J2.logMsg(chatId, 'j', message); } catch (e) {} } return { ok: true, id: ji.idMessage }; }
     // with buttons (or a long text) the image goes first and the message right under it
   }
+  let waze = null; if (typeof message === 'string' && /https:\/\/waze\.com\/ul\/\S+/.test(message) && toButtons(message)) {
+    waze = message.match(/https:\/\/waze\.com\/ul\/\S+/)[0];
+    const r0 = await waSend(env, to, message.replace(/\n?.*Waze.*\n?https:\/\/waze\.com\/ul\/\S+/, '').replace(/\n🚗 \n/, '\n').replace(/\n{3,}/g, '\n\n'), quotedMessageId);
+    await fetch(`${base}/waInstance${env.GREEN_ID}/sendInteractiveButtons/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chatId, body: '🚗 ניווט לחניון בר כוכבא 2, בני ברק', footer: 'ח.מ דרך ארץ', buttons: [{ type: 'url', buttonId: '1', buttonText: '🚗 פתח ב-Waze', url: waze }] }) })
+      .then(r => r.ok ? r.json() : null).then(j => j?.idMessage ? 1 : fetch(`${base}/waInstance${env.GREEN_ID}/sendMessage/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, message: '🚗 ניווט ב-Waze לחניון:\n' + waze }) })).catch(() => {});
+    return r0;
+  }
   if (typeof message === 'string' && !quotedMessageId) { const bt = toButtons(message); if (bt) {
     const rb = await fetch(`${base}/waInstance${env.GREEN_ID}/sendInteractiveButtonsReply/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, ...bt }) });
     const jb = await rb.json().catch(() => ({}));
@@ -835,11 +843,11 @@ export class Store extends DurableObject {
   }
   async robotKey2() { return (await this.ctx.storage.get('robot:key2')) || ''; }
   async brandSample() { // Haim 16.12: "תראה לי איך זה יצא"
-    const s = this.ctx.storage; if (await s.get('once:brandSample2')) return; await s.put('once:brandSample2', Date.now());
+    const s = this.ctx.storage; if (await s.get('once:brandSample3')) return; await s.put('once:brandSample2', Date.now());
     if (Date.now() > Date.parse('2026-12-16T21:00:00Z')) return;
     const { inviteText } = await import('./invites.mjs');
     const m = { first: 'ישראל', client: 'ישראל ישראלי', date: '2026-12-20', time: '11:00', kind: '', rep: 'r1j6q2em', phone: '0500000000' }, rep = { name: 'מאי מאי', phone: '0506904454', id: 'r1j6q2em' };
-    await waSend(this.env, OWNER, '🧪 *דוגמה 1 – זימון לפגישה* (כך זה מגיע ללקוח) 👇');
+    await waSend(this.env, OWNER, '🧪 *דוגמה 1 – זימון לפגישה* (כך זה מגיע ללקוח, עם הכפתורים + וויז) 👇');
     await waSend(this.env, OWNER, BRAND + inviteText(m, rep, ilNow().date));
     await waSend(this.env, OWNER, '🧪 *דוגמה 2 – בקשה לחתימה דיגיטלית* 👇');
     await waSend(this.env, OWNER, BRAND + 'היי ישראל 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\nhttps://scoreboard.haimarko-live.workers.dev/s/דוגמה\n\n⏳ הקישור בתוקף לשעה.\nתודה! 🙏');

@@ -38,6 +38,7 @@ const PLACE = {
   office: ['📍 מיקום:', "מגדל H חג׳ג׳ – My Tower, קומה 9", 'משרדי ח.מ דרך ארץ', '', '🅿️ ', 'יש לנו הסדר עם פנגו בחניון הצמוד לבניין. ', 'נא לשמור ולהביא את פתק החניה.', '', '🚗 ', 'ניווט ב-Waze לחניון בר כוכבא 2, בני ברק', 'https://waze.com/ul/hsv8y8'],
 };
 // Haim's template (14.12)
+const BTNS = ['', 'נשמח שתאשר/י הגעה 👇', '1. ✅ מאשר הגעה', '2. 🔄 צריך לשנות מועד', '3. 📞 שיחזרו אליי']; // Haim 16.12
 export function inviteText(m, rep, today) {
   const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
   const head = m.kind === 'zoom' ? '*פגישת הזום שלך נקבעה לגבי הקרקע למגורים*' : m.kind === 'home' ? '*הפגישה שלך בביתך נקבעה לגבי הקרקע למגורים*' : '*הפגישה שלך נקבעה לגבי הקרקע למגורים*';
@@ -47,6 +48,7 @@ export function inviteText(m, rep, today) {
   else L.push(...PLACE.office);
   L.push('', coordLine(rep));
   if (m.date !== today) L.push('', '🔔 ', 'נשלח לך תזכורת בערב שלפני הפגישה');
+  if (m.kind !== 'home') L.push(...BTNS);
   return L.join('\n');
 }
 export function reminderText(m, rep) {
@@ -55,7 +57,7 @@ export function reminderText(m, rep) {
   if (m.kind === 'home') L.push('🏠 ', 'נציג מטעם ח.מ דרך ארץ יגיע אליך הביתה.');
   else if (m.kind === 'zoom') L.push('💻 ', m.zoom || ZOOM_NOLINK);
   else L.push(...PLACE.office);
-  L.push('', coordLine(rep), '', 'נשמח שתאשר/י הגעה 👍');
+  L.push('', coordLine(rep), ...BTNS);
   return L.join('\n');
 }
 
@@ -129,7 +131,7 @@ export async function inviteTicks({ docs, st, send }) { st0 = st;
 }
 
 // A WhatsApp from a client who got an invite. Returns true when handled.
-const CONFIRM = /^(\s*[\p{Extended_Pictographic}❤️‍]+\s*)+$|אגיע|נגיע|מגיע|מגיעה|טוב|בסדר|מאשר|מאשרת|סגור|אוקי|אוקיי|ok|תודה|נתראה|מעולה|👍|❤/iu;
+const CONFIRM = /^1$|^(\s*[\p{Extended_Pictographic}❤️‍]+\s*)+$|אגיע|נגיע|מגיע|מגיעה|טוב|בסדר|מאשר|מאשרת|סגור|אוקי|אוקיי|ok|תודה|נתראה|מעולה|👍|❤/iu;
 const CANCEL = /לבטל|ביטול|מבטל|מבטלת|אבטל|נבטל|לא אגיע|לא נגיע|לא מגיע|לא יכול|לא יכולה|לא אוכל|לא תיאמו|לא קבעתי|לא ביקשתי|להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|לא מתאים|לא רלוונטי|לא מעוניין|לא מעוניינת/;
 const MOVE = /להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|מאוחר|מוקדם|במקום|אפשר ב|לקבוע ל|שבוע הבא|ביום (ראשון|שני|שלישי|רביעי|חמישי)|\d{1,2}[:.]\d{2}|בשעה/;
 const HEDGE = /יש מצב|אולי|ייתכן|יתכן|לא בטוח|אדע|אעדכן/;
@@ -146,6 +148,13 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     await send(ph, er?.ok ? 'תודה! 🙏 שלחתי לך זימון מסודר למייל.' : 'תודה! 🙏 אוציא לך זימון מסודר למייל.'); return true;
   }
   const isReaction = md?.typeMessage === 'reactionMessage';
+  if (/^[23]$/.test(t)) { // invite buttons: 2 = change the time, 3 = call me back (Haim 16.12)
+    const two = t === '2'; inv.change = two ? 'לחץ/ה: צריך לשנות מועד' : 'לחץ/ה: שיחזרו אליי'; await st.put('inv:' + tid, inv);
+    await send(ph, two ? 'קיבלתי 🙏\nהמתאם יחזור אליך בהקדם לתאם מועד חדש 😇' : 'קיבלתי 🙏\nהמתאם יחזור אליך בהקדם 📞');
+    const msg = `${two ? '🔄' : '📞'} *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) לחץ/ה בזימון: "${two ? 'צריך לשנות מועד' : 'שיחזרו אליי'}"\nלחזור אליו/ה בהקדם 🙏`;
+    await toParties(docs, inv, send, msg); if (waGroup) await send(waGroup, msg);
+    return true;
+  }
   if (inv.kind === 'home' && !inv.addr && t.length >= 6 && /\d/.test(t) && /[\u0590-\u05FFa-z]{2,}/i.test(t) && !CANCEL.test(t)) { // the client's address
     inv.addr = t.slice(0, 200); inv.conf = inv.conf || Date.now(); await st.put('inv:' + tid, inv); await markConfirmed(st, inv);
     await toParties(docs, inv, send, `🏠 ${who} (${when}) שלח/ה כתובת: "${inv.addr}"\nבתיק רשום: ${inv.loc || '—'}\n${inv.loc ? 'תבדקו שזה תואם 🙏' : 'אין כתובת בתיק – כדאי לעדכן 🙏'}`);
