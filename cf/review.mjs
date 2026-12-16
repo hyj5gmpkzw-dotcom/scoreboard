@@ -65,9 +65,9 @@ export function agentMsg(name, items) {
     `✍️ ${G('תכתוב', 'תכתבי')} לי כאן בקצרה מה קורה עם כל לקוח`, `      (אפשר גם הקלטה 🎙️) – ואני אעדכן בבמבי`, '', `🙏 תודה!`].join('\n');
 }
 
-// due: Sun–Thu, 12:00–13:00, every second work day
+// due: Sun–Thu, 11:00–12:00, every second work day
 export async function reviewDue(st, date, time) {
-  if (dow(date) > 4 || time < '12:00' || time > '13:00') return false;
+  if (dow(date) > 4 || time < '11:00' || time > '12:00') return false; // 11:00 (Haim 16.12)
   const last = await st.get('review:last'); if (last === date) return false;
   if (last) { let n = 0; for (let d = addD(last, 1); d <= date; d = addD(d, 1)) if (dow(d) <= 4) n++; if (n < 2) return false; }
   return true;
