@@ -835,8 +835,8 @@ export class Store extends DurableObject {
   }
   async robotKey2() { return (await this.ctx.storage.get('robot:key2')) || ''; }
   async brandSample() { // Haim 16.12: "תראה לי איך זה יצא"
-    const s = this.ctx.storage; if (await s.get('once:brandSample')) return; await s.put('once:brandSample', Date.now());
-    if (Date.now() > Date.parse('2026-12-16T18:00:00Z')) return;
+    const s = this.ctx.storage; if (await s.get('once:brandSample2')) return; await s.put('once:brandSample2', Date.now());
+    if (Date.now() > Date.parse('2026-12-16T21:00:00Z')) return;
     const { inviteText } = await import('./invites.mjs');
     const m = { first: 'ישראל', client: 'ישראל ישראלי', date: '2026-12-20', time: '11:00', kind: '', rep: 'r1j6q2em', phone: '0500000000' }, rep = { name: 'מאי מאי', phone: '0506904454', id: 'r1j6q2em' };
     await waSend(this.env, OWNER, '🧪 *דוגמה 1 – זימון לפגישה* (כך זה מגיע ללקוח) 👇');
@@ -849,7 +849,7 @@ export class Store extends DurableObject {
     for (const x of due) await waSend(this.env, x.chat, x.text); }
   async yamitFix1612() { // Yamit 17:13–17:19: confirmations were turned into tasks – undo + mark the meetings (Haim 16.12)
     const s = this.ctx.storage; if (await s.get('once:yamitFix')) return; await s.put('once:yamitFix', Date.now());
-    if (Date.now() > Date.parse('2026-12-16T18:00:00Z')) return;
+    if (Date.now() > Date.parse('2026-12-16T21:00:00Z')) return;
     const docs = await this.all(); let ran = null;
     for (const [k, d] of Object.entries(docs)) if (k.startsWith('days/')) for (const m of d.cal || []) if (/רן שני/.test(m.client || '') && m.clientId) ran = { clientId: m.clientId, taskId: m.taskId };
     const k = 'doc:days/2026-12-17', day = await s.get(k); for (const x of day?.cal || []) if (['198716405', '198678862'].includes(x.taskId)) x.conf = 1; if (day) await s.put(k, day);
