@@ -76,6 +76,10 @@ export async function agentViaJ2({ env, docs, store, chat, text, quoted, rep, to
   const lg = (await store.get('j2:agent')) || []; lg.push({ at: Date.now(), rep: rep.name, text: text.slice(0, 200), d: d && { a: d.action, args: d.args, r: d.reply, c: d.confidence, e: d.error } }); await store.put('j2:agent', lg.slice(-60));
   if (!d || d.error || (d.confidence ?? 1) < 0.6) return null;
   { const ph = await J2.phoneLookup(d, docs, rep, chat, now, store); if (ph) return ph.reply; const mc = await J2.myClients(d, docs, rep, now, store, chat); if (mc) return mc.reply; }
+  if (d.action === 'move_meeting' || d.action === 'cancel_meeting') { // a future meeting of his: the old checked flow (notes -> confirm) does the Bambi part
+    const t = await J2.takeOver({ ...d, conf: d.confidence }, docs, rep, today);
+    if (t) { if (t.conv) await store.put('assist:conv:' + chat, { ...t.conv, at: Date.now() }); return t.reply; }
+  }
   if (['ask', 'none', 'escalate'].includes(d.action) && d.reply) return d.reply;
   const list = await filesFor(store, docs, chat), items = [];
   let last = await store.get('af:last:' + chat); if (last && Date.now() - last.at > 6 * 36e5) last = null;
@@ -96,7 +100,7 @@ export async function agentViaJ2({ env, docs, store, chat, text, quoted, rep, to
     let f = list.find(y => String(y.taskId) === String(x.taskId));
     if (!f) for (const [k, dd] of Object.entries(docs)) { if (!k.startsWith('days/')) continue; const m = (dd.cal || []).find(y => y.taskId === String(x.taskId) && (y.rep === rep.id || (y.users || []).includes(rep.id))); if (m?.clientId) { f = { client: m.client, clientId: m.clientId, taskId: m.taskId, date: k.slice(5) }; break; } }
     if (!f || !['followup', 'not_interested'].includes(x.kind)) continue;
-    let dd = /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date > today ? x.date : addD(today, 1); dd = work(dd);
+    let dd = /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date >= today ? x.date : work(addD(today, 1)); // 'היום' is allowed (16.12)
     items.push({ ...f, action: x.kind, note: String(x.note || text).slice(0, 400), taskDate: dd, taskTime: /^\d{1,2}:\d{2}$/.test(x.time || '') ? x.time.padStart(5, '0') : '12:00' });
   }
   if (!items.length) return undone.length ? `👌 ביטלתי את העדכון על *${undone.join(', ')}*` : `🤔 לא מצאתי אצלך את הפגישה הזו\nעל איזה לקוח מדובר? תכתוב לי את השם המלא 🙏`; // never let an old flow claim 'רשמתי' without doing it

@@ -33,7 +33,7 @@ export async function ruleCmd(text) {
 
 // ---------- what the brain may propose (executed later, in code, with all checks) ----------
 const ACTIONS = `move_meeting {taskId,new_date,new_time,notes} – להזיז פגישה קיימת של השולח
-cancel_meeting {taskId,notes} – לבטל פגישה של השולח
+cancel_meeting {taskId,notes,task_date,task_time} – לבטל פגישה עתידית של השולח (גם סוכן על פגישה שלו). אם אמר מתי לחזור/לדבר עם הלקוח ("אני עושה איתו שיחה היום ב-17:30") – task_date/task_time של משימת ההמשך
 confirm_arrival {taskId} – מתאם מדווח שלקוח אישר הגעה / אמר שמגיע (גם כשענה להתראה של ג'וני על הלקוח) – מסמן בלוח
 open_meeting {phone,date,time,notes} – פתיחת פגישה חדשה שתיאם בטוצ'אט (שיוך הליד אליו)
 file_update {items:[{taskId,kind:"followup"|"not_interested",note,date,time}],undo:[taskId…]} – סוכן מעדכן על לקוח/ות שנפגש איתם: סיכום, מתי לחזור, ביקש הצעה, לא מעוניין. גם הודעת המשך בלי שם ("יום ראשון לחזור אליו") = עדכון על הלקוח שדובר עליו ממש לפני. date YYYY-MM-DD רק אם נאמר יום/תאריך ("כמה ימים"=+3, "שבוע"=+7), אחרת "". note = סיכום קצר ומקצועי של מה שכתב (בלי להמציא).
@@ -132,8 +132,8 @@ export async function takeOver(e, docs, rep, today) {
   const a = e.args || {}, nextWork = () => { let t = addD(today, 1); while (dow(t) > 4) t = addD(t, 1); return t; };
   const find = id => { for (let d = addD(today, -3); d <= addD(today, 21); d = addD(d, 1)) { const m = (docs['days/' + d]?.cal || []).find(x => x.taskId === String(id)); if (m) return { ...m, date: d }; } return null; };
   if (e.action === 'move_meeting' || e.action === 'cancel_meeting') {
-    const m = find(a.taskId); if (!m || m.canc || m.rep !== rep.id) return null; // only his own meetings
-    if (e.action === 'cancel_meeting') return { reply: `${e.reply}\nמה לרשום בהערות? (אם אין – "בלי")`, conv: { meeting: m, action: 'cancel', step: 'notes', taskDate: nextWork(), taskTime: '10:00' } };
+    const m = find(a.taskId); if (!m || m.canc || !(m.rep === rep.id || (m.users || []).includes(rep.id))) return null; // only his own meetings (set by him or attached to him)
+    if (e.action === 'cancel_meeting') return { reply: `${e.reply}\nמה לרשום בהערות? (אם אין – "בלי")`, conv: { meeting: m, action: 'cancel', step: 'notes', taskDate: /^\d{4}-\d{2}-\d{2}$/.test(a.task_date || '') && a.task_date >= today ? a.task_date : nextWork(), taskTime: /^\d{1,2}:\d{2}$/.test(a.task_time || '') ? a.task_time.padStart(5, '0') : '10:00' } };
     const nd = /^\d{4}-\d{2}-\d{2}$/.test(a.new_date || '') ? a.new_date : '', nt = /^\d{1,2}:\d{2}$/.test(a.new_time || '') ? a.new_time.padStart(5, '0') : '';
     if (nt && (!nd || nd === m.date)) return { reply: `${e.reply}\nמה לרשום בהערות? (אם אין – "בלי")`, conv: { meeting: m, action: 'time', step: 'notes', newDate: m.date, newTime: nt } };
     if (nd && nt && nd >= today) return { reply: `${e.reply}\nמה לרשום בהערות? (אם אין – "בלי")`, conv: { meeting: m, action: 'day', step: 'notes', newDate: nd, newTime: nt } };
