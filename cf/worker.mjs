@@ -786,6 +786,14 @@ export class Store extends DurableObject {
     if (Date.now() > Date.parse('2026-12-16T12:00:00Z')) return;
     await waSend(this.env, '972506904454@c.us', 'מאי, סליחה על הבלבול קודם 🙏\n\n🔒 אין לך הרשאה לשלוח הסכם סודיות\n\nהעברתי את הבקשה לחיים (נטע נעמי · 052-3454066) – אם יאשר, ההסכם יישלח אליה ואעדכן אותך');
   }
+  async peek(what, since) {
+    const s = this.ctx.storage, t0 = since ? Date.parse(since) : Date.now() - 8 * 36e5, docs = await this.all();
+    const nameOf = c => { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === c); return e ? e[1].name + ' [' + e[0].slice(5) + ']' : c; };
+    if (what === 'conv') { const out = {}; for (const [k, a] of await s.list({ prefix: 'c2:' })) { const t = (a || []).filter(x => x.at >= t0); if (t.some(x => x.r === 'u')) out[nameOf(k.slice(3))] = t.map(x => `${new Date(x.at + 2 * 36e5).toISOString().slice(11, 16)} ${x.r === 'u' ? '👤' : '🤖'} ${x.q ? '[ציטט: ' + String(x.q).slice(0, 80) + '] ' : ''}${String(x.t).slice(0, 400)}`); } return out; }
+    if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
+    if (what === 'robot') { const d = docs['days/' + ilNow().date] || {}; return { robot: docs['config/robot'], updated: d.updatedTime, robotAt: d.robotAt, cal: (d.cal || []).length, entries: Object.keys(d.entries || {}).length }; }
+    return {};
+  }
   async robotKey2() { return (await this.ctx.storage.get('robot:key2')) || ''; }
   async j2Nightly() { // 20:45 every work day – Haim gets Johnny's misses of the day
     const { date, time } = ilNow(), s = this.ctx.storage; if (time < '20:45' || time > '23:00' || new Date(date + 'T12:00:00Z').getUTCDay() > 4) return;
@@ -1148,6 +1156,9 @@ export default {
       }
       const r = await db.write(b);
       return json(r, r.error ? 400 : 200);
+    }
+    if (p === '/api/peek' && env.ADMIN_CODE && url.searchParams.get('code') === env.ADMIN_CODE) { // temporary read-only view for the 16.12 catch-up (robot was down 10:31–15:16)
+      return json(await db.peek(url.searchParams.get('what') || 'conv', url.searchParams.get('since') || ''));
     }
     if (p === '/api/login') {
       if (req.method !== 'POST') return json({ error: 'method' }, 405);
