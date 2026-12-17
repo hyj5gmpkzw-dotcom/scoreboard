@@ -68,6 +68,7 @@ const notOffice = m => !!String(m.loc || '').trim() || /בבית|בית הלקו
 export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
   const mode = (await st.get('inv:mode')) || 'test'; if (mode === 'off') return;
   const now = ilNowLocal(), today = now.date, seen = (await st.get('inv:seen')) || {}, boot = !(await st.get('inv:boot'));
+  if (now.time < '07:30' || now.time > '21:30') return; // no invites at night – they wait for the morning (17.12)
   const reps = Object.fromEntries(Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => [k.slice(5), { ...r, id: k.slice(5) }]));
   const cfg = docs['config/main'] || {}, mgrs = [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone].map(mobile).filter(Boolean);
   let changed = false;
