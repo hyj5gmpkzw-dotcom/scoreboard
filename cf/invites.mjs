@@ -168,6 +168,10 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     await send(ph, 'קיבלתי את הכתובת שלך ✅\nעדכנתי את המתאם/ת של הפגישה 🙏');
     const cfg = docs['config/main'] || {}, msg = `📍 *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) שלח/ה כתובת לפגישה:\n"${t.slice(0, 200)}"\n\nלעדכן בבמבי שהפגישה בבית הלקוח (מיקום + סטטוס) 🙏`;
     await toParties(docs, inv, send, msg); for (const m of [cfg.mgrPhone, cfg.idoPhone].filter(Boolean)) await send(m, msg);
+    if (env?.BMBY_WS_USER && inv.clientId) { // documentation in the client file: a task with the address, marked done at once (Haim 17.12)
+      try { const B = await import('./bmby.mjs'), r = await B.doneNote(env, { clientId: inv.clientId, userId: B.userIdOf(rep.name), subject: 'כתובת לפגישה (מהלקוח בווטסאפ)', text: `הלקוח שלח כתובת לפגישה ${inv.date.slice(8, 10)}.${inv.date.slice(5, 7)} ${inv.time}: ${t.slice(0, 200)}` });
+        if (!r.ok && cfg.mgrPhone) await send(cfg.mgrPhone, `⚠️ לא הצלחתי לתעד בבמבי את הכתובת של ${who} – צריך ידנית (${r.error || r.status || ''})`); } catch (e) { if (cfg.mgrPhone) await send(cfg.mgrPhone, `⚠️ לא הצלחתי לתעד בבמבי את הכתובת של ${who}: ${String(e.message || e).slice(0, 100)}`); }
+    }
     return true;
   }
   { const r = await clientMove({ env, docs, st, send, ph, t, inv, rep, who, when, waGroup }); if (r) return true; }
