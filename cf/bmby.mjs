@@ -76,11 +76,12 @@ export async function sync(env, st, maxCalls = 8) {
 }
 
 // ---------- reads from the mirror ----------
+export async function getMany(st, keys) { const out = new Map(); for (let i = 0; i < keys.length; i += 120) for (const [k, v] of await st.get(keys.slice(i, i + 120))) out.set(k, v); return out; }
 export async function dayMeetings(st, date) {
   const ids = (await st.get('bd:' + date)) || []; if (!ids.length) return [];
-  const m = await st.get(ids.map(i => 'bt:' + i)), out = [];
+  const m = await getMany(st, ids.map(i => 'bt:' + i)), out = [];
   for (const t of m.values()) if (t && t.type === 'Appointment' && t.start?.slice(0, 10) === date) out.push(t);
-  const cl = await st.get([...new Set(out.map(t => 'bc:' + t.cl))]);
+  const cl = await getMany(st, [...new Set(out.map(t => 'bc:' + t.cl))]);
   return out.map(t => { const c = cl.get('bc:' + t.cl) || {}; return { taskId: t.id, clientId: t.cl, client: c.n || t.cn, time: t.start.slice(11, 16), user: t.user, status: t.st, phone: c.ph, cstatus: c.st, sub: t.sub }; }).sort((a, b) => a.time.localeCompare(b.time));
 }
 export async function clientByPhone(env, st, phone) {
@@ -91,7 +92,7 @@ export async function clientByPhone(env, st, phone) {
 }
 export async function clientTasks(env, st, clientId, live = true) {
   if (live) { const r = await getAllJson(env, 'tasks', { ClientID: clientId, Limit: 200 }); const ts = r.rows.map(compactT); if (ts.length) await st.put(Object.fromEntries(ts.slice(0, 120).map(t => ['bt:' + t.id, t]))); return ts; }
-  const ids = (await st.get('btc:' + clientId)) || []; return [...(await st.get(ids.map(i => 'bt:' + i))).values()].filter(Boolean);
+  const ids = (await st.get('btc:' + clientId)) || []; return [...(await getMany(st, ids.map(i => 'bt:' + i))).values()].filter(Boolean);
 }
 export async function client(env, st, id, live = false) {
   if (!live) { const c = await st.get('bc:' + id); if (c) return c; }

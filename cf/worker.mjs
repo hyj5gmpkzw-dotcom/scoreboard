@@ -900,7 +900,7 @@ export class Store extends DurableObject {
     if (what === 'bget') { const ks = String(url.searchParams.get('k') || '').split(',').filter(Boolean).slice(0, 50); return Object.fromEntries(await s.get(ks)); }
     if (what === 'bfallen') { // robot's fallen list vs the API mirror: does each have a future open task?
       const f = (await s.get('doc:fallen/latest')) || {}, out = [], now = ilNow().date + ' ' + ilNow().time + ':00';
-      for (const x of (f.list || []).slice(0, 60)) { const c = await s.get('bc:' + x.cid), ids = (await s.get('btc:' + x.cid)) || [], ts = [...(await s.get(ids.map(i => 'bt:' + i))).values()].filter(Boolean);
+      for (const x of (f.list || []).slice(0, 60)) { const c = await s.get('bc:' + x.cid), ids = (await s.get('btc:' + x.cid)) || [], ts = [...(await (await import('./bmby.mjs')).getMany(s, ids.map(i => 'bt:' + i))).values()].filter(Boolean);
         const open = ts.filter(t => t.st === 'new'), fut = open.filter(t => t.start >= now); out.push([x.cid, x.name, x.status, !!c, c?.st, c?.un, ts.length, open.length, fut.length, open.filter(t => t.start < now).length]); }
       return { n: out.length, rows: out };
     }
