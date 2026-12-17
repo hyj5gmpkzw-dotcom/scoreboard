@@ -919,7 +919,7 @@ export class Store extends DurableObject {
     const s = this.ctx.storage, t0 = since ? Date.parse(since) : Date.now() - 8 * 36e5, docs = await this.all();
     const nameOf = c => { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === c); return e ? e[1].name + ' [' + e[0].slice(5) + ']' : c; };
     if (what === 'conv') { const out = {}; for (const [k, a] of await s.list({ prefix: 'c2:' })) { const t = (a || []).filter(x => x.at >= t0); if (t.some(x => x.r === 'u')) out[nameOf(k.slice(3))] = t.map(x => `${new Date(x.at + 2 * 36e5).toISOString().slice(11, 16)} ${x.r === 'u' ? '👤' : '🤖'} ${x.q ? '[ציטט: ' + String(x.q).slice(0, 80) + '] ' : ''}${String(x.t).slice(0, 400)}`); } return out; }
-    if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
+    if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, found: j.found, up: j.up && j.up.map(u => [u.i, u.status, u.error]), at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
     if (what === 'tc') { const d = docs['days/' + ilNow().date] || {}; return { tc: d.tc, tcActive: d.tcActive, tcError: d.tcError, unmatched: d.unmatched, login: Object.fromEntries(Object.entries(d.login || {}).map(([k, v]) => [k, [v.first, v.last]])) }; }
     if (what === 'fallen') { const f = (await s.get('doc:fallen/latest')) || {}; const c = {}; for (const x of f.list || []) c[x.user] = (c[x.user] || 0) + 1; return { at: f.at, users: c, reps: Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => k.slice(5) + ':' + r.name), sample: (f.list || []).filter(x => /דולב|ליובוב|ברנדט/.test(x.name)) }; }
@@ -1100,7 +1100,7 @@ export class Store extends DurableObject {
   async bambiJobDone(r) {
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], j = jobs.find(x => x.id === r.id);
     if (!j || j.status === 'done' || j.status === 'failed') return { ok: false, error: 'unknown or finished job' };
-    for (const k of ['case', 'prevOwner', 'client', 'openTasks', 'notFound', 'spy', 'contract', 'status', 'newStatus', 'rows', 'items']) if (r[k] !== undefined) j[k] = r[k];
+    for (const k of ['case', 'prevOwner', 'client', 'openTasks', 'notFound', 'spy', 'contract', 'status', 'newStatus', 'rows', 'items', 'found', 'up', 'fresh']) if (r[k] !== undefined) j[k] = r[k];
     if (r.needApproval) { // send the client-file screenshot + question to Haim and Ido; their "1"/"2" decides
       j.status = 'approval'; await s.put('bambi:jobs', jobs);
       const cfg = (await this.all())['config/main'] || {};
