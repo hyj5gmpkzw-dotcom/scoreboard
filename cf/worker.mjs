@@ -890,12 +890,19 @@ export class Store extends DurableObject {
     if (Date.now() > Date.parse('2026-12-16T12:00:00Z')) return;
     await waSend(this.env, '972506904454@c.us', 'מאי, סליחה על הבלבול קודם 🙏\n\n🔒 אין לך הרשאה לשלוח הסכם סודיות\n\nהעברתי את הבקשה לחיים (נטע נעמי · 052-3454066) – אם יאשר, ההסכם יישלח אליה ואעדכן אותך');
   }
-  async peek(what, since) {
+  async peek(what, since, q = {}) { const url = { searchParams: new Map(Object.entries(q)) };
     const s = this.ctx.storage, t0 = since ? Date.parse(since) : Date.now() - 8 * 36e5, docs = await this.all();
     const nameOf = c => { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === c); return e ? e[1].name + ' [' + e[0].slice(5) + ']' : c; };
     if (what === 'conv') { const out = {}; for (const [k, a] of await s.list({ prefix: 'c2:' })) { const t = (a || []).filter(x => x.at >= t0); if (t.some(x => x.r === 'u')) out[nameOf(k.slice(3))] = t.map(x => `${new Date(x.at + 2 * 36e5).toISOString().slice(11, 16)} ${x.r === 'u' ? '👤' : '🤖'} ${x.q ? '[ציטט: ' + String(x.q).slice(0, 80) + '] ' : ''}${String(x.t).slice(0, 400)}`); } return out; }
     if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
+    if (what === 'bapi') { // read-only Bambi API probe: &svc=tasks|clients&op=GetAllJson|GetFields|GetClient&p={json}
+      const B = await import('./bmby.mjs'), op = url.searchParams.get('op') || 'GetAllJson', svc = url.searchParams.get('svc') || 'tasks';
+      if (!/^(GetAll|GetAllJson|GetFields|GetClient)$/.test(op)) return { error: 'read-only ops only' };
+      const prm = JSON.parse(url.searchParams.get('p') || '{}');
+      try { if (op === 'GetAllJson') { const r = await B.getAllJson(this.env, svc, prm); return { found: r.found, n: r.rows.length, keys: r.rows[0] ? Object.keys(r.rows[0]) : [], rows: r.rows.slice(0, +(url.searchParams.get('n') || 5)), raw: r.raw }; }
+        const t = await B.call(this.env, svc, op, prm); return { text: t.slice(0, +(url.searchParams.get('len') || 6000)) }; } catch (e) { return { error: String(e.message || e) }; }
+    }
     if (what === 'bmby') { // probe the Bambi web service (read only): GetAllJson limit 2 (17.12)
       const e = this.env, x = v => String(v || '').replace(/[<&>]/g, c => ({ '<': '&lt;', '&': '&amp;', '>': '&gt;' }[c]));
       const body = `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tas="http://www.bmby.com/WebServices/srv/v3/tasks.php"><soapenv:Header/><soapenv:Body><tas:GetAllJson><Parameters><Login>${x(e.BMBY_WS_USER)}</Login><Password>${x(e.BMBY_WS_PASS)}</Password><ProjectID>${x(e.BMBY_PROJECT)}</ProjectID><Limit>2</Limit><Offset>0</Offset><OrderDesc>1</OrderDesc></Parameters></tas:GetAllJson></soapenv:Body></soapenv:Envelope>`;
@@ -1364,7 +1371,7 @@ export default {
       return json(r, r.error ? 400 : 200);
     }
     if (p === '/api/peek' && env.ADMIN_CODE && url.searchParams.get('code') === env.ADMIN_CODE) { // temporary read-only view for the 16.12 catch-up (robot was down 10:31–15:16)
-      return json(await db.peek(url.searchParams.get('what') || 'conv', url.searchParams.get('since') || ''));
+      return json(await db.peek(url.searchParams.get('what') || 'conv', url.searchParams.get('since') || '', Object.fromEntries(url.searchParams)));
     }
     if (p === '/api/login') {
       if (req.method !== 'POST') return json({ error: 'method' }, 405);
