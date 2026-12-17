@@ -33,7 +33,10 @@ const OFFICE = `במשרדינו שנמצאים ב:
 export const kindOf = m => (m.zoom || /זום|zoom/i.test(`${m.desc || ''} ${m.type || ''} ${m.loc || ''}`)) ? 'zoom' : (m.home || String(m.loc || '').trim() || /בבית/.test(m.desc || '')) ? 'home' : 'office';
 const ZOOM_NOLINK = 'את הקישור לזום נשלח לך לפני הפגישה 💻';
 const fullDay = d => `${DAYS[dow(d)]} | ${d.slice(8, 10)}.${d.slice(5, 7)}.${d.slice(0, 4)}`;
-const coordLine = rep => `📞 \n${isFem(rep) ? 'מתאמת' : 'מתאם'} הפגישה | ${repFirst(rep)}: ${fmtPhone(rep?.phone)}`;
+// Agents show as "מנהל/ת הפרויקט" (more weight with the client); Golan calls himself אלאור (Haim 17.12)
+const AGENTS = ['ימית', 'שמוליק', 'יאשה', 'בן בן'], SHOW = { 'גולן': 'אלאור' };
+const isAgentRep = rep => AGENTS.some(a => a.includes(' ') ? String(rep?.name || '').startsWith(a) : repFirst(rep) === a);
+const coordLine = rep => `📞 \n${isAgentRep(rep) ? (isFem(rep) ? 'מנהלת הפרויקט' : 'מנהל הפרויקט') : (isFem(rep) ? 'מתאמת' : 'מתאם') + ' הפגישה'} | ${SHOW[repFirst(rep)] || repFirst(rep)}: ${fmtPhone(rep?.phone)}`;
 const PLACE = {
   office: ['📍 מיקום:', "מגדל H חג׳ג׳ – My Tower, קומה 9", 'משרדי ח.מ דרך ארץ', '', '🅿️ ', 'יש לנו הסדר עם פנגו בחניון הצמוד לבניין. ', 'נא לשמור ולהביא את פתק החניה.', '', '🚗 ', 'ניווט ב-Waze לחניון בר כוכבא 2, בני ברק', 'https://waze.com/ul/hsv8y8'],
 };
