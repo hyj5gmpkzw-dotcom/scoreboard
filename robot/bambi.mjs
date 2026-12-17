@@ -856,7 +856,8 @@ async function docsJob(page, ctx, j) {
       const r = await fetch(f.url); if (!r.ok) { res.up.push({ i, ok: false, error: 'download ' + r.status }); continue; }
       fs.writeFileSync(fp, Buffer.from(await r.arrayBuffer()));
     }
-    res.up.push({ i, file: path.basename(fp), ...(await bmbyUpload(page, cid, fp, f.desc)) });
+    let u = await bmbyUpload(page, cid, fp, f.desc); if (u.status === 429) { await page.waitForTimeout(20000); u = await bmbyUpload(page, cid, fp, f.desc); } // Bambi rate limit (17.12)
+    res.up.push({ i, file: path.basename(fp), ...u }); await page.waitForTimeout(3000);
   }
   // verify in the documents list
   const fresh = (await docIds(ctx, cid)).filter(r => !idsBefore.has(r.id)).sort((a, b) => +a.id - +b.id);

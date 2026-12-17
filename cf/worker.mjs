@@ -657,11 +657,11 @@ export class Store extends DurableObject {
     await waSend(this.env, OWNER, `✅ רון גולן (ימית): נשלח לו הסכם סודיות דיגיטלי, ו-${files.length} קבצים (ההסכם הסרוק + ת״ז) בדרך לתיק בבמבי. אעדכן כשזה עולה.`);
   }
   async yamitRonDocs2() { // Haim 19:43: upload Yamit's documents (scanned NDA + ID photos, 18:19) to רון גולן's Bambi file – second try
-    const st = this.ctx.storage; if (await st.get('once:yamitRonDocs2')) return; await st.put('once:yamitRonDocs2', 1);
+    const st = this.ctx.storage; if (await st.get('once:yamitRonDocs3')) return; await st.put('once:yamitRonDocs3', 1); // 3rd: only the 2nd ID photo (it got 429 from Bambi)
     const chat = '972559955589@c.us', r = await fetch(`${greenBase(this.env)}/lastIncomingMessages/${this.env.GREEN_TOKEN}?minutes=300`); const j = await r.json().catch(() => []);
     const from = Date.parse('2026-12-17T16:15:00Z') / 1000, to = Date.parse('2026-12-17T16:25:00Z') / 1000;
     const media = (Array.isArray(j) ? j : []).filter(m => m.chatId === chat && m.timestamp >= from && m.timestamp <= to && m.downloadUrl).sort((a, b) => a.timestamp - b.timestamp);
-    const files = media.map(m => ({ url: m.downloadUrl, name: m.fileName || '', mime: m.mimeType || '', desc: /pdf/i.test(m.mimeType || m.fileName || '') ? 'הסכם סודיות חתום' : 'צילום תעודת זהות' }));
+    const files = media.map(m => ({ url: m.downloadUrl, name: m.fileName || '', mime: m.mimeType || '', desc: /pdf/i.test(m.mimeType || m.fileName || '') ? 'הסכם סודיות חתום' : 'צילום תעודת זהות' })).slice(2, 3);
     await st.put('yamitRonDocs2:n', { n: media.length, types: media.map(m => m.typeMessage + ':' + (m.mimeType || '')) });
     if (!files.length) return waSend(this.env, OWNER, '⚠️ לא מצאתי אצל וואטסאפ את הקבצים של ימית מ-18:19 (אולי פג התוקף). צריך שימית תשלח אותם שוב 🙏');
     const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'y2', status: 'pending', at: new Date().toISOString(), action: 'docs', rep: 'r1bvnxjz', repName: 'ימית ימית', chat,
