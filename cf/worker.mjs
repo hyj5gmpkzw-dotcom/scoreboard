@@ -897,6 +897,13 @@ export class Store extends DurableObject {
     if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
     if (what === 'bxreset') { const svc = url.searchParams.get('svc'), from = url.searchParams.get('from'); if (!/^(tasks|clients)$/.test(svc) || !/^\d{4}-\d{2}-\d{2}$/.test(from || '')) return { error: 'bad' }; await s.put('bx:' + svc, { cur: from + ' 00:00:00', off: 0 }); return { ok: true }; }
+    if (what === 'bget') { const ks = String(url.searchParams.get('k') || '').split(',').filter(Boolean).slice(0, 50); return Object.fromEntries(await s.get(ks)); }
+    if (what === 'bfallen') { // robot's fallen list vs the API mirror: does each have a future open task?
+      const f = (await s.get('doc:fallen/latest')) || {}, out = [], now = ilNow().date + ' ' + ilNow().time + ':00';
+      for (const x of (f.list || []).slice(0, 60)) { const c = await s.get('bc:' + x.cid), ids = (await s.get('btc:' + x.cid)) || [], ts = [...(await s.get(ids.map(i => 'bt:' + i))).values()].filter(Boolean);
+        const open = ts.filter(t => t.st === 'new'), fut = open.filter(t => t.start >= now); out.push([x.cid, x.name, x.status, !!c, c?.st, c?.un, ts.length, open.length, fut.length, open.filter(t => t.start < now).length]); }
+      return { n: out.length, rows: out };
+    }
     if (what === 'bsync') { const B = await import('./bmby.mjs'); const r = await B.sync(this.env, s, +(url.searchParams.get('n') || 8)); return { r, tasks: await s.get('bx:tasks'), clients: await s.get('bx:clients') }; }
     if (what === 'bcal') { // API calendar vs the robot's calendar
       const B = await import('./bmby.mjs'), d = url.searchParams.get('d') || ilNow().date, api = await B.dayMeetings(s, d), rob = (docs['days/' + d]?.cal || []);
