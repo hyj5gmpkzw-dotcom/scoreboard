@@ -1336,7 +1336,8 @@ const SKIP_REPS = ['יבגני', 'אייל', 'בן ראובני', 'עידו', '�
 const repList = docs => Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && r.active !== false && !SKIP_REPS.some(n => n.includes(' ') ? String(r.name || '').includes(n) : String(r.name || '').split(' ')[0] === n));
 export default {
   async scheduled(event, env, ctx) { ctx.waitUntil(env.DB.get(env.DB.idFromName('main')).cron()); },
-  async fetch(req, env) {
+  async fetch(req, env) { try { return await this.fetch0(req, env); } catch (e) { return new Response('ERR ' + String(e && (e.stack || e.message) || e).slice(0, 800), { status: 500 }); } },
+  async fetch0(req, env) {
     const url = new URL(req.url), p = url.pathname;
     if (p === '/tv') return Response.redirect(url.origin + '/#tv', 302);
     const db = env.DB.get(env.DB.idFromName('main'));
