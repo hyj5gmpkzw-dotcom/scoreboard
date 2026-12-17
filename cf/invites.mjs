@@ -107,6 +107,11 @@ export async function inviteTicks({ docs, st, send }) { st0 = st;
     const cal = (docs['days/' + inv.date]?.cal || []).find(m => m.taskId === inv.taskId);
     if (inv.date < today || cal?.canc) { inv.done = true; await st.put(k, inv); continue; }
     const rep = reps[inv.repId] || {};
+    if (cal && /^\d{2}:\d{2}$/.test(cal.time || '') && cal.time !== inv.time && time >= '08:00' && time <= '21:00') { // the time was changed in Bambi -> tell the client (Pavel Titov 17.12)
+      const old = inv.time; inv.time = cal.time; await st.put(k, inv);
+      await send(inv.phone, `🔄 *עדכון לפגישה שלך* 😇\nהפגישה ביום ${DAYS[dow(inv.date)]} ${inv.date.slice(8, 10)}.${inv.date.slice(5, 7)} תתקיים *בשעה ${cal.time}* (במקום ${old}).\nנתראה! 🙏`);
+      await toParties(docs, inv, send, `🔄 ${inv.client}: השעה בבמבי שונתה ${old} → ${cal.time} – שלחתי ללקוח/ה עדכון בווטסאפ ✅`);
+    }
     if (inv.date === tomorrow && time >= '19:00' && !inv.reminded) {
       inv.reminded = Date.now(); await send(inv.phone, '[[brand]]' + reminderText(inv, rep));
       if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
@@ -184,8 +189,8 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     await toParties(docs, inv, send, msg); if (waGroup) await send(waGroup, msg);
     return true;
   }
-  const GREET = /^(ערב|בוקר|צהריים|צהרים|לילה|שבוע|יום) טוב\s*[,!.🙏😊]*\s*/, tt = t.replace(GREET, '').trim();
-  if (!isReaction && !tt) { await send(ph, `${t.replace(/[^א-ת ]/g, '').trim()} 😇`); return true; } // a greeting alone is not a confirmation (Haim 16.12)
+  const GREET = /^((היי|הי|שלום|אהלן)\s*[,!.]*\s*)?((ערב|בוקר|צהריים|צהרים|לילה|שבוע|יום) טוב|שלום|היי|הי|אהלן)\s*[,!.🙏😊]*\s*/, tt = t.replace(GREET, '').trim();
+  if (!isReaction && !tt) { await send(ph, `${(t.match(/(ערב|בוקר|צהריים|צהרים|לילה) טוב/) || ['היי'])[0]} 😇\nאיך אפשר לעזור?`); return true; } // a greeting alone is not a confirmation (Haim 16.12)
   if (/מתעכב|אתעכב|מתעכבת|מאחר|מאחרת|אאחר|אאחר|באיחור|קצת אחרי|תקוע|תקועה|פקק|בדרך|עוד \d+ ?דק|רבע שעה|חצי שעה/.test(tt)) { // running late -> coordinator + agents + managers
     await send(ph, 'תודה שעדכנת 🙏\nמעדכן את המתאם והצוות שמחכה לך 😇');
     const cfg = docs['config/main'] || {}, msg = `⏰ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) כתב/ה לג׳וני:\n"${t.slice(0, 300)}"\n\nמתעכב/ת – לקחת בחשבון 🙏`;
