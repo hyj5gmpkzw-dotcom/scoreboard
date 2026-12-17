@@ -80,6 +80,16 @@ export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
     if (!rep || (ph && mgrs.includes(ph))) continue;
     const inv = { taskId: m.taskId, phone: ph, client: m.client, first: firstName(m.client), date: d, time: m.time, repId: rep.id, agents: (m.users || []).filter(u => u !== rep.id), clientId: m.clientId || '', kind: kindOf(m), loc: m.loc || '', zoom: (await st.get('zoom:link')) || '', sentAt: Date.now(), mode };
     const text = inviteText(inv, rep, today);
+    { // a second meeting for the same client at the same day+time (duplicate in Bambi) -> no second invite (Shmuel 17.12)
+      const prevId = ph && await st.get('inv:chat:' + ph), prev = prevId && prevId !== m.taskId && await st.get('inv:' + prevId);
+      const prevCal = prev && (docs['days/' + prev.date]?.cal || []).find(x => x.taskId === prev.taskId);
+      if (prev && prev.date === d && prev.time === m.time && prevCal && !prevCal.canc) {
+        inv.dupOf = prev.taskId; inv.conf = prev.conf; inv.reminded = prev.reminded; inv.done = true; await st.put('inv:' + m.taskId, inv);
+        const msg = `⚠️ *כפילות בבמבי:* יש 2 פגישות ל*${m.client}* ב${fmtDay(d)} בשעה ${m.time}${prev.conf ? ' (כבר אישר/ה הגעה ✅)' : ''}.\nלא שלחתי זימון שני ללקוח 👍\nכדאי למחוק/לבטל את אחת מהן בבמבי 🙏`;
+        if (rep.phone) await send(rep.phone, msg); for (const p of mgrs) await send(p, msg);
+        continue;
+      }
+    }
     if (mode === 'live') {
       let wa = !!ph; if (wa && checkWa) wa = await checkWa(ph).catch(() => true);
       const r = wa ? await send(ph, '[[brand]]' + text) : { ok: false }; // image on top (Haim 16.12)
