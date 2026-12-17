@@ -19,12 +19,20 @@ export const userIdOf = name => USER_ID[name] || USER_ID[String(name || '').spli
 const ilStamp = (ms = Date.now()) => new Date(ms + 2 * 36e5).toISOString().slice(0, 19).replace('T', ' ');
 // Documentation only (Haim 17.12): a task with the text, marked "done" right away – so it never pops up as an open task for anyone. Verified in Bambi.
 export async function doneNote(env, { clientId, subject, text, userId }) {
-  const start = ilStamp(), end = ilStamp(Date.now() + 15 * 60e3);
-  const r = await call(env, 'tasks', 'NewTask', { UniqID: clientId, Type: 'Task', UserID: userId, CreatorUserID: userId, StartDate: start, EndDate: end, Subject: subject, Message: text, Priority: 'normal' });
-  let id = (/\b(\d{6,})\b/.exec(r) || [])[1];
-  if (!id) { const t = (await clientTasks(env, clientId)).filter(x => (x.message || '').includes(text.slice(0, 30)) && x.status === 'new').sort((a, b) => +b.task_id - +a.task_id)[0]; id = t?.task_id; }
-  if (!id) return { ok: false, error: 'new task not found: ' + String(r).slice(0, 120) };
-  await call(env, 'tasks', 'SetTaskCompleted', { UniqID: clientId, TaskID: id, UserID: userId });
-  const t = (await clientTasks(env, clientId)).find(x => x.task_id === String(id));
-  return { ok: !!t && t.status === 'completed', id, status: t?.status, raw: String(r).slice(0, 120) };
+  const start = ilStamp(), end = ilStamp(Date.now() + 15 * 60e3), before = new Set((await clientTasks(env, clientId)).map(x => x.task_id));
+  const raw = await call(env, 'tasks', 'NewTask', { UniqID: clientId, Type: 'Task', UserID: userId, CreatorUserID: userId, StartDate: start, EndDate: end, Subject: subject, Message: text, Priority: 'normal' });
+  const fresh = (await clientTasks(env, clientId)).filter(x => !before.has(x.task_id)).sort((a, b) => +b.task_id - +a.task_id);
+  const t = fresh.find(x => (x.message || '').includes(text.slice(0, 25)) || (x.subject || '').includes(subject.slice(0, 15))) || fresh[0];
+  if (!t) return { ok: false, error: 'המשימה לא נוצרה', raw: String(raw).slice(0, 200) };
+  if (t.status !== 'completed') await call(env, 'tasks', 'SetTaskCompleted', { UniqID: clientId, TaskID: t.task_id, UserID: userId });
+  const after = (await clientTasks(env, clientId)).find(x => x.task_id === t.task_id);
+  return { ok: after?.status === 'completed', id: t.task_id, status: after?.status, raw: String(raw).slice(0, 200) };
+}
+// fix: tasks created today by our notes that stayed open -> done
+export async function closeOurOpen(env, clientId, sinceStamp, userId) {
+  const ts = (await clientTasks(env, clientId)).filter(x => (x.create_date || '') >= sinceStamp && /כתובת לפגישה/.test((x.subject || '') + (x.message || '')));
+  const out = [];
+  for (const t of ts) { if (t.status === 'new') await call(env, 'tasks', 'SetTaskCompleted', { UniqID: clientId, TaskID: t.task_id, UserID: userId }); out.push(t.task_id); }
+  const now = (await clientTasks(env, clientId)).filter(x => out.includes(x.task_id));
+  return now.map(x => ({ id: x.task_id, status: x.status, type: x.type }));
 }
