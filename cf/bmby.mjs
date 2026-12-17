@@ -98,3 +98,27 @@ export async function client(env, st, id, live = false) {
   if (!live) { const c = await st.get('bc:' + id); if (c) return c; }
   const t = await call(env, 'clients', 'GetClient', { client_id: id }); const r = rows(t)[0]; return r ? compactC(r) : null;
 }
+
+// ---------- live (no mirror – the DO free tier allows only 100k writes a day) ----------
+export const USERS = { '70431': 'אייל', '66295': 'בן ראובני', '69869': 'בן בן', '66296': 'גולן', '70170': 'דרור', '66216': 'חיים', '66416': 'יאשה', '66351': 'יבגני', '66356': 'ימית', '70565': 'מאי', '67640': 'מוטי', '70273': 'מיכל', '69987': 'עידו', '69517': 'קובי', '69726': 'שמוליק' };
+export async function liveClient(env, { phone, id }) {
+  const t = await call(env, 'clients', 'GetClient', id ? { client_id: id } : { phone_mobile: ph10(phone) });
+  let rs = rows(t); if (!rs.length) { try { const j = JSON.parse(t); rs = Array.isArray(j) ? j : j && j.client_id ? [j] : (j?.Data ? rows(j.Data) : []); } catch {} }
+  if (!rs.length && phone && !id) { const t2 = await call(env, 'clients', 'GetClient', { phone_home: ph10(phone) }); rs = rows(t2); }
+  return rs.map(compactC);
+}
+export async function liveTasks(env, clientId) { const r = await getAllJson(env, 'tasks', { ClientID: clientId, Limit: 300 }); return r.rows.map(compactT); }
+const dmy = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(2, 4)} ${s.slice(11, 16)}` : '';
+const TYPE = { Appointment: 'פגישה', Task: 'משימה', LID: 'ליד', Comments: 'הערה', Call: 'שיחה' };
+export function taskLine(t) { return `${t.st === 'new' ? '[פתוחה] ' : ''}${dmy(t.start)} · ${TYPE[t.type] || t.type} · ${USERS[t.user] || t.user || ''} · ${t.st === 'canceled' ? 'בוטל · ' : ''}${(t.msg || t.sub || '').replace(/\s+/g, ' ').slice(0, 160)}`; }
+// robot-shaped results, so the existing handlers format them
+export async function jobClientCheck(env, j) {
+  const cs = await liveClient(env, { phone: j.q }); return { ok: true, hits: cs.slice(0, 8).map(c => ({ id: c.id, name: c.n, phone: c.ph || c.ph2 })), via: 'api' };
+}
+export async function jobClientFile(env, j) {
+  const cs = await liveClient(env, { phone: j.q }); if (!cs.length) return { ok: true, notFound: true, via: 'api' };
+  const c = cs[0], ts = (await liveTasks(env, c.id)).sort((a, b) => String(b.start).localeCompare(String(a.start)));
+  const tasks = [...ts.filter(t => t.st === 'new'), ...ts.filter(t => t.st !== 'new')].slice(0, 25).map(taskLine);
+  const page = [`שם: ${c.n}`, `טלפון: ${c.ph}${c.ph2 ? ' / ' + c.ph2 : ''}`, c.em ? `מייל: ${c.em}` : '', `סטטוס: ${c.st}`, `מטפל: ${c.un || USERS[c.u] || ''}`, c.med ? `מקור: ${c.med}` : '', c.cd ? `נכנס: ${c.cd}` : '', c.rem ? `הערות: ${c.rem}` : '', '', ...tasks].filter(x => x !== '').join('\n');
+  return { ok: true, file: { id: c.id, name: c.n, status: c.st, owners: [c.un || USERS[c.u] || ''].filter(Boolean), tasks, page }, via: 'api' };
+}
