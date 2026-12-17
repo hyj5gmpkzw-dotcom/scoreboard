@@ -893,7 +893,7 @@ export class Store extends DurableObject {
   }
   async loginCheck() { // Sun–Thu 10:20 to the group: who has not logged in to Bambi / ToChat yet today (Haim 17.12)
     const { date, time } = ilNow(), s = this.ctx.storage;
-    if (new Date(date + 'T12:00:00Z').getUTCDay() > 4 || time < '10:20' || time > '10:50' || await s.get('logincheck:' + date)) return;
+    if (new Date(date + 'T12:00:00Z').getUTCDay() > 4 || time < '10:20' || time > (date === '2026-12-17' ? '11:30' : '10:50') || await s.get('logincheck:' + date)) return;
     await s.put('logincheck:' + date, Date.now());
     const docs = await this.all(), cfg = docs['config/main'] || {}, day = docs['days/' + date] || {}, login = day.login || {}, tc = day.tcActive || {};
     const skip = cfg.noAlert || ['יבגני', 'אייל', 'בן ראובני', 'עידו', 'חיים מרקו'];
