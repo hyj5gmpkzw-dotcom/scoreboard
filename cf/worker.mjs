@@ -636,11 +636,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
 }
 
 export class Store extends DurableObject {
-  constructor(ctx, env) { super(ctx, env);
-    // 17.12: when the daily write quota is hit, writes fail – Johnny keeps answering (writes are skipped), automatic sends pause
-    const st = ctx.storage, RO = /Exceeded allowed rows written|rows written/i, self = this; this.ro = 0;
-    for (const m of ['put', 'delete', 'deleteAll']) { const f = st[m].bind(st); st[m] = async (...a) => { try { return await f(...a); } catch (e) { if (RO.test(String(e && e.message || e))) { self.ro = Date.now(); return m === 'delete' ? false : undefined; } throw e; } }; }
-    J2.setStore(st); }
+  constructor(ctx, env) { super(ctx, env); J2.setStore(ctx.storage); }
   async all() {
     const m = await this.ctx.storage.list({ prefix: 'doc:' });
     const docs = {};
@@ -648,15 +644,6 @@ export class Store extends DurableObject {
     return docs;
   }
   async read() { return this.all(); }
-  async apiJobs() { // Bambi web service first: jobs that need no browser are answered in seconds; the robot keeps the rest (17.12)
-    if (!this.env.BMBY_WS_USER) return; const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [];
-    const B = await import('./bmby.mjs'), dg = q => String(q || '').replace(/\D/g, '');
-    const todo = jobs.filter(j => j.status === 'pending' && !j.noApi && ((j.action === 'client-check' && dg(j.q).length >= 9) || (j.action === 'client-file' && dg(j.q).length >= 9 && j.want !== 'shot')));
-    for (const j of todo.slice(0, 5)) {
-      let res; try { res = j.action === 'client-check' ? await B.jobClientCheck(this.env, j) : await B.jobClientFile(this.env, j); } catch (e) { const all = (await s.get('bambi:jobs')) || []; const x = all.find(y => y.id === j.id); if (x) { x.noApi = String(e.message || e).slice(0, 120); await s.put('bambi:jobs', all); } continue; } // robot fallback
-      try { await this.bambiJobDone({ ...res, id: j.id }); } catch (e) {}
-    }
-  }
   async waIn(b) {
     const s = this.ctx.storage, log = (await s.get('wa:lastIn')) || [];
     { const md = b?.messageData || {}, pick = o => { if (!o || typeof o !== 'object') return null; for (const [k, v] of Object.entries(o)) { if (/^(selectedId|selectedButtonId|selectedRowId)$/.test(k) && v != null && v !== '') return String(v); if (v && typeof v === 'object' && k !== 'quotedMessage') { const x = pick(v); if (x) return x; } } return null; };
@@ -699,7 +686,6 @@ export class Store extends DurableObject {
     try { return await waIncoming(this.env, docs0, b, s, (c, a, w) => this.approve(c, a, w)); }
     catch (e) { await s.put('wa:lastErr', { at: new Date().toISOString(), err: String(e && e.stack || e).slice(0, 800) }); throw e; }
     finally {
-      try { await this.apiJobs(); } catch (e) {}
       if (rep2) {
         const cap = OUTCAP.get(chat) || { out: [], held: [] }; OUTCAP.delete(chat);
         if (J2.HANDLED.has(chat)) { J2.HANDLED.delete(chat); for (const m of cap.held) await waSend(this.env, chat, m); return; }
@@ -904,43 +890,12 @@ export class Store extends DurableObject {
     if (Date.now() > Date.parse('2026-12-16T12:00:00Z')) return;
     await waSend(this.env, '972506904454@c.us', 'מאי, סליחה על הבלבול קודם 🙏\n\n🔒 אין לך הרשאה לשלוח הסכם סודיות\n\nהעברתי את הבקשה לחיים (נטע נעמי · 052-3454066) – אם יאשר, ההסכם יישלח אליה ואעדכן אותך');
   }
-  async peek(what, since, q = {}) { const url = { searchParams: new Map(Object.entries(q)) };
+  async peek(what, since) {
     const s = this.ctx.storage, t0 = since ? Date.parse(since) : Date.now() - 8 * 36e5, docs = await this.all();
     const nameOf = c => { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === c); return e ? e[1].name + ' [' + e[0].slice(5) + ']' : c; };
     if (what === 'conv') { const out = {}; for (const [k, a] of await s.list({ prefix: 'c2:' })) { const t = (a || []).filter(x => x.at >= t0); if (t.some(x => x.r === 'u')) out[nameOf(k.slice(3))] = t.map(x => `${new Date(x.at + 2 * 36e5).toISOString().slice(11, 16)} ${x.r === 'u' ? '👤' : '🤖'} ${x.q ? '[ציטט: ' + String(x.q).slice(0, 80) + '] ' : ''}${String(x.t).slice(0, 400)}`); } return out; }
     if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
-    if (what === 'bxreset') { const svc = url.searchParams.get('svc'), from = url.searchParams.get('from'); if (!/^(tasks|clients)$/.test(svc) || !/^\d{4}-\d{2}-\d{2}$/.test(from || '')) return { error: 'bad' }; await s.put('bx:' + svc, { cur: from + ' 00:00:00', off: 0 }); return { ok: true }; }
-    if (what === 'bget') { const ks = String(url.searchParams.get('k') || '').split(',').filter(Boolean).slice(0, 50); return Object.fromEntries(await s.get(ks)); }
-    if (what === 'bfallen') { // robot's fallen list vs the API mirror: does each have a future open task?
-      const f = (await s.get('doc:fallen/latest')) || {}, out = [], now = ilNow().date + ' ' + ilNow().time + ':00';
-      for (const x of (f.list || []).slice(0, 60)) { const c = await s.get('bc:' + x.cid), ids = (await s.get('btc:' + x.cid)) || [], ts = [...(await (await import('./bmby.mjs')).getMany(s, ids.map(i => 'bt:' + i))).values()].filter(Boolean);
-        const open = ts.filter(t => t.st === 'new'), fut = open.filter(t => t.start >= now); out.push([x.cid, x.name, x.status, !!c, c?.st, c?.un, ts.length, open.length, fut.length, open.filter(t => t.start < now).length]); }
-      return { n: out.length, rows: out };
-    }
-    if (what === 'bsync') { const B = await import('./bmby.mjs'); const r = await B.sync(this.env, s, +(url.searchParams.get('n') || 8)); return { r, tasks: await s.get('bx:tasks'), clients: await s.get('bx:clients') }; }
-    if (what === 'bcal') { // API calendar vs the robot's calendar
-      const B = await import('./bmby.mjs'), d = url.searchParams.get('d') || ilNow().date, api = await B.dayMeetings(s, d), rob = (docs['days/' + d]?.cal || []);
-      const a = new Map(api.map(x => [x.taskId, x])), r = new Map(rob.map(x => [x.taskId, x]));
-      return { date: d, api: api.length, robot: rob.length, onlyApi: api.filter(x => !r.has(x.taskId)).map(x => [x.taskId, x.time, x.client, x.status, x.user]), onlyRobot: rob.filter(x => !a.has(x.taskId)).map(x => [x.taskId, x.time, x.client, x.canc ? 'canc' : '']), diff: api.filter(x => r.has(x.taskId) && (r.get(x.taskId).time !== x.time)).map(x => [x.taskId, x.time, r.get(x.taskId).time]), sample: api.slice(0, 3) };
-    }
-    if (what === 'bcl') { const B = await import('./bmby.mjs'); return { raw: (await B.call(this.env, 'clients', 'GetClient', JSON.parse(url.searchParams.get('p') || '{}'))).slice(0, 3000) }; }
-    if (what === 'bapi') { // read-only Bambi API probe: &svc=tasks|clients&op=GetAllJson|GetFields|GetClient&p={json}
-      const B = await import('./bmby.mjs'), op = url.searchParams.get('op') || 'GetAllJson', svc = url.searchParams.get('svc') || 'tasks';
-      if (!/^(GetAll|GetAllJson|GetFields|GetClient)$/.test(op)) return { error: 'read-only ops only' };
-      const prm = JSON.parse(url.searchParams.get('p') || '{}');
-      try { if (op === 'GetAllJson') { const r = await B.getAllJson(this.env, svc, prm); return { found: r.found, n: r.rows.length, keys: r.rows[0] ? Object.keys(r.rows[0]) : [], rows: r.rows.slice(0, +(url.searchParams.get('n') || 5)), raw: r.raw }; }
-        const t = await B.call(this.env, svc, op, prm); return { text: t.slice(0, +(url.searchParams.get('len') || 6000)) }; } catch (e) { return { error: String(e.message || e) }; }
-    }
-    if (what === 'bmby') { // probe the Bambi web service (read only): GetAllJson limit 2 (17.12)
-      const e = this.env, x = v => String(v || '').replace(/[<&>]/g, c => ({ '<': '&lt;', '&': '&amp;', '>': '&gt;' }[c]));
-      const body = `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tas="http://www.bmby.com/WebServices/srv/v3/tasks.php"><soapenv:Header/><soapenv:Body><tas:GetAllJson><Parameters><Login>${x(e.BMBY_WS_USER)}</Login><Password>${x(e.BMBY_WS_PASS)}</Password><ProjectID>${x(e.BMBY_PROJECT)}</ProjectID><Limit>2</Limit><Offset>0</Offset><OrderDesc>1</OrderDesc></Parameters></tas:GetAllJson></soapenv:Body></soapenv:Envelope>`;
-      const out = { has: ['BMBY_PROJECT', 'BMBY_KEY_LEADS', 'BMBY_KEY_TASKS', 'BMBY_WS_USER', 'BMBY_WS_PASS'].filter(k => e[k]) };
-      for (const u of ['https://www.bmby.com/WebServices/srv/v3/tasks.php']) { try { const r = await fetch(u, { method: 'POST', headers: { 'content-type': 'text/xml; charset=utf-8', soapaction: 'http://www.bmby.com/WebServices/srv/v3/tasks.php#GetAllJson' }, body }); const t = await r.text(); out[u] = { status: r.status, text: t.slice(0, 1500).replace(String(e.BMBY_WS_PASS || '§§'), '***') }; } catch (er) { out[u] = String(er); } }
-      try { const r = await fetch('https://www.bmby.com/WebServices/srv/v3/tasks.php?wsdl'); out.wsdl = { status: r.status, ops: [...(await r.text()).matchAll(/operation name="([^"]+)"/g)].map(m => m[1]) }; } catch (er) { out.wsdl = String(er); }
-      try { const r = await fetch('https://www.bmby.com/WebServices/srv/v3/?wsdl'); out.wsdl2 = { status: r.status, ops: [...new Set([...(await r.text()).matchAll(/operation name="([^"]+)"/g)].map(m => m[1]))] }; } catch (er) { out.wsdl2 = String(er); }
-      return out;
-    }
     if (what === 'tc') { const d = docs['days/' + ilNow().date] || {}; return { tc: d.tc, tcActive: d.tcActive, tcError: d.tcError, unmatched: d.unmatched, login: Object.fromEntries(Object.entries(d.login || {}).map(([k, v]) => [k, [v.first, v.last]])) }; }
     if (what === 'fallen') { const f = (await s.get('doc:fallen/latest')) || {}; const c = {}; for (const x of f.list || []) c[x.user] = (c[x.user] || 0) + 1; return { at: f.at, users: c, reps: Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => k.slice(5) + ':' + r.name), sample: (f.list || []).filter(x => /דולב|ליובוב|ברנדט/.test(x.name)) }; }
     if (what === 'cal') { const d = docs['days/' + since] || {}; return (d.cal || []).map(m => [m.taskId, m.clientId, m.time, m.client, m.rep, (m.users || []).join(','), m.phone, m.conf ? 'conf' : '', m.arr, m.canc ? 'canc' : '']); }
@@ -1110,9 +1065,7 @@ export class Store extends DurableObject {
   }
   async waDebug() { const s = this.ctx.storage; return { lastIn: await s.get('wa:lastIn'), lastErr: await s.get('wa:lastErr'), jobs: ((await s.get('bambi:jobs')) || []).slice(-5), convs: [...(await s.list({ prefix: 'docs:conv:' })).entries()] }; }
   async schedLog() { return Object.fromEntries(await this.ctx.storage.list({ prefix: 'sched:' })); }
-  async cron() { if (this.ro && Date.now() - this.ro < 20 * 60e3) return; // write quota hit: no automatic sends (they could repeat)
-    try { await this.ctx.storage.put('cron:probe', Date.now()); } catch (e) {} if (this.ro && Date.now() - this.ro < 5e3) return;
-    try { await this.mayNdaOnce(); } catch (e) {} try { await this.remindersTick(); } catch (e) {} try { await this.lateMor1612(); } catch (e) {} try { await this.shmuelDup(); } catch (e) {} try { await this.apiJobs(); } catch (e) {}  try { const st = this.ctx.storage; if (!(await st.get('once:benLeads1712'))) { await st.put('once:benLeads1712', 1); const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'so', status: 'pending', at: new Date().toISOString(), action: 'set-owner', uid: '69869', toName: 'בן בן', toChat: '972' + ((await this.all())['reps/rgu6k9f']?.phone || '').replace(/\D/g, '').replace(/^0/, '') + '@c.us', cids: ['1135375420', '1135100631', '1135344053'], names: { '1135375420': 'דולב', '1135100631': 'ברודסקי ליובוב', '1135344053': 'ברנדט ניסים' } }); await st.put('bambi:jobs', jobs.slice(-200)); } } catch (e) {} try { await this.loginCheck(); } catch (e) { await this.ctx.storage.put('catchup:err', 'login ' + String(e && e.stack || e).slice(0, 300)); } try { const st = this.ctx.storage; if (!(await st.get('once:comboTest1612'))) { await st.put('once:comboTest1612', 1); await this.queueCombo(ilNow().date, true); } } catch (e) {} try { await this.yashaFix1612(); } catch (e) { await this.ctx.storage.put('catchup:err', 'yasha ' + String(e && e.stack || e).slice(0, 300)); } try { await this.yamitFix1612(); } catch (e) { await this.ctx.storage.put('catchup:err', String(e && e.stack || e).slice(0, 300)); } try { await this.catchup1612(); } catch (e) { await this.ctx.storage.put('catchup:err', String(e && e.stack || e).slice(0, 300)); } try { await this.j2Nightly(); } catch (e) { await this.ctx.storage.put('j2:revErr', String(e && e.stack || e).slice(0, 300)); } try { await this.shmulikMsg(); } catch (e) {} try { await this.anomalyTick(); } catch (e) { await this.ctx.storage.put('anom:err', String(e && e.stack || e).slice(0, 300)); } try { await this.statusOnce(); } catch (e) {} try { await this.askMichal(); } catch (e) {} try { await this.verifyOneOff(); } catch (e) { await this.ctx.storage.put('vfy:err', String(e && e.stack || e).slice(0, 400)); } try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { await this.twosignTick(); } catch (e) {} try { await this.reviewTick(); } catch (e) { await this.ctx.storage.put('review:lastErr', String(e && e.stack || e).slice(0, 400)); } try { const I = await import('./invites.mjs'), { isAgent } = await import('./johnny.mjs'); await I.agentAfterMeeting({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), isAgent }); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
+  async cron() { try { await this.mayNdaOnce(); } catch (e) {} try { await this.remindersTick(); } catch (e) {} try { await this.lateMor1612(); } catch (e) {} try { await this.shmuelDup(); } catch (e) {} try { const st = this.ctx.storage; if (!(await st.get('once:benLeads1712'))) { await st.put('once:benLeads1712', 1); const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'so', status: 'pending', at: new Date().toISOString(), action: 'set-owner', uid: '69869', toName: 'בן בן', toChat: '972' + ((await this.all())['reps/rgu6k9f']?.phone || '').replace(/\D/g, '').replace(/^0/, '') + '@c.us', cids: ['1135375420', '1135100631', '1135344053'], names: { '1135375420': 'דולב', '1135100631': 'ברודסקי ליובוב', '1135344053': 'ברנדט ניסים' } }); await st.put('bambi:jobs', jobs.slice(-200)); } } catch (e) {} try { await this.loginCheck(); } catch (e) { await this.ctx.storage.put('catchup:err', 'login ' + String(e && e.stack || e).slice(0, 300)); } try { const st = this.ctx.storage; if (!(await st.get('once:comboTest1612'))) { await st.put('once:comboTest1612', 1); await this.queueCombo(ilNow().date, true); } } catch (e) {} try { await this.yashaFix1612(); } catch (e) { await this.ctx.storage.put('catchup:err', 'yasha ' + String(e && e.stack || e).slice(0, 300)); } try { await this.yamitFix1612(); } catch (e) { await this.ctx.storage.put('catchup:err', String(e && e.stack || e).slice(0, 300)); } try { await this.catchup1612(); } catch (e) { await this.ctx.storage.put('catchup:err', String(e && e.stack || e).slice(0, 300)); } try { await this.j2Nightly(); } catch (e) { await this.ctx.storage.put('j2:revErr', String(e && e.stack || e).slice(0, 300)); } try { await this.shmulikMsg(); } catch (e) {} try { await this.anomalyTick(); } catch (e) { await this.ctx.storage.put('anom:err', String(e && e.stack || e).slice(0, 300)); } try { await this.statusOnce(); } catch (e) {} try { await this.askMichal(); } catch (e) {} try { await this.verifyOneOff(); } catch (e) { await this.ctx.storage.put('vfy:err', String(e && e.stack || e).slice(0, 400)); } try { await this.oneOffCanc(); } catch (e) {} try { await this.absenceMsg(); } catch (e) {} try { await this.cancSeed(); } catch (e) {} try { await this.agentsMorning(); } catch (e) {} try { await this.fallenDaily(); } catch (e) {} try { await this.sweepOnce(); } catch (e) {} try { await this.twosignTick(); } catch (e) {} try { await this.reviewTick(); } catch (e) { await this.ctx.storage.put('review:lastErr', String(e && e.stack || e).slice(0, 400)); } try { const I = await import('./invites.mjs'), { isAgent } = await import('./johnny.mjs'); await I.agentAfterMeeting({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), isAgent }); } catch (e) {} try { const { inviteTicks } = await import('./invites.mjs'); await inviteTicks({ docs: await this.all(), st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t) }); const dd = await this.all(); const { emailTicks } = await import('./invites.mjs'); await emailTicks({ docs: dd, st: this.ctx.storage, send: (to, t) => waSend(this.env, to, t), waGroup: (dd['config/main'] || {}).waGroup }); } catch (e) { await this.ctx.storage.put('inv:lastErr', String(e && e.stack || e).slice(0, 500)); } try { await this.agentsOneOff(); } catch (e) {} try { await this.undoOdelya(); } catch (e) {} try { await this.mgrGroupTasks(); } catch (e) {} const log = await runSchedule(await this.all(), this.ctx.storage, (to, text) => waSend(this.env, to, text)); if (log.length) await this.ctx.storage.put('sched:last', { at: Date.now(), log }); return log; }
   async bambiJobs(peek) { // robot takes the pending meeting jobs
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], out = jobs.filter(j => j.status === 'pending');
     if (peek || !out.length) return { n: out.length, jobs: peek ? [] : out };
@@ -1383,8 +1336,7 @@ const SKIP_REPS = ['יבגני', 'אייל', 'בן ראובני', 'עידו', '�
 const repList = docs => Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && r.active !== false && !SKIP_REPS.some(n => n.includes(' ') ? String(r.name || '').includes(n) : String(r.name || '').split(' ')[0] === n));
 export default {
   async scheduled(event, env, ctx) { ctx.waitUntil(env.DB.get(env.DB.idFromName('main')).cron()); },
-  async fetch(req, env) { try { return await this.fetch0(req, env); } catch (e) { return new Response('ERR ' + String(e && (e.stack || e.message) || e).slice(0, 800), { status: 500 }); } },
-  async fetch0(req, env) {
+  async fetch(req, env) {
     const url = new URL(req.url), p = url.pathname;
     if (p === '/tv') return Response.redirect(url.origin + '/#tv', 302);
     const db = env.DB.get(env.DB.idFromName('main'));
@@ -1403,7 +1355,7 @@ export default {
       return json(r, r.error ? 400 : 200);
     }
     if (p === '/api/peek' && env.ADMIN_CODE && url.searchParams.get('code') === env.ADMIN_CODE) { // temporary read-only view for the 16.12 catch-up (robot was down 10:31–15:16)
-      return json(await db.peek(url.searchParams.get('what') || 'conv', url.searchParams.get('since') || '', Object.fromEntries(url.searchParams)));
+      return json(await db.peek(url.searchParams.get('what') || 'conv', url.searchParams.get('since') || ''));
     }
     if (p === '/api/login') {
       if (req.method !== 'POST') return json({ error: 'method' }, 405);
