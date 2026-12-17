@@ -1018,6 +1018,26 @@ async function runQueue(page, ctx) {
       } catch (e) { res.error = e.message; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
+    if (j.action === 'done-note') { // documentation only (Haim 17.12): a task in the client file with the text, saved as "completed" – never pops up
+      res = { ok: false };
+      try {
+        const uid = bambiId(j.repName || '') || '66216', n = await taskForm(ctx, `https://www.bmby.com/CRMTasks/TaskEdit.php?ClientID=${j.clientId}&TaskID=0`);
+        const now = new Date(Date.now() + 2 * 36e5); await setDate(n, now.toISOString().slice(0, 10)); await setTime(n, String(now.getUTCHours()).padStart(2, '0'), String(Math.floor(now.getUTCMinutes() / 15) * 15).padStart(2, '0'), 15);
+        await n.selectOption('select[name=CRM_TaskOwnerUserID]', uid).catch(e => log('owner select', e.message));
+        await n.fill('input[name=CRM_Subject]', j.subject || 'תיעוד');
+        await addNote(n, j.text);
+        if (await n.locator('input[name=CRM_Status][value=completed]').count()) { await n.check('input[name=CRM_Status][value=completed]'); await n.waitForTimeout(800); }
+        res.created = await formVals(n); await pressOK(n, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-note`));
+        const c = await clientPage(ctx, j.clientId);
+        const rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].map(tr => ({ id: tr.id.replace('trTask_', ''), open: !!tr.querySelector('input[name="yy"]'), text: tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 200) })));
+        await c.p.close();
+        const mine = rows.filter(r => r.text.includes(String(j.text).slice(0, 20)));
+        for (const r of mine.filter(r => r.open)) { // still open -> close it
+          const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + r.id); await t.check('input[name=CRM_Status][value=completed]'); await t.waitForTimeout(800); await pressOK(t, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-close`)); }
+        res = { ok: mine.length > 0, found: mine.length, wasOpen: mine.filter(r => r.open).length };
+      } catch (e) { res = { ok: false, error: e.message.slice(0, 150) }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
     if (j.action === 'agent-tasks') { // agent's short answers about his files -> close old open tasks, new follow-up task (or "not interested" status)
       res = { ok: true, items: [] };
       const uid = bambiId(j.agentName || '');
