@@ -163,6 +163,13 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     await send(ph, er?.ok ? 'תודה! 🙏 שלחתי לך זימון מסודר למייל.' : 'תודה! 🙏 אוציא לך זימון מסודר למייל.'); return true;
   }
   const isReaction = md?.typeMessage === 'reactionMessage';
+  if (!isReaction && /\d/.test(t) && /(מיקום|כתובת|רחוב|רח['׳]|שד['׳]|שדרות|דירה|קומה|מגורי|אצלי|בבית)/.test(t) && !/[?？]/.test(t)) { // the client gave an address for the meeting (Haim 17.12)
+    inv.address = t.slice(0, 200); await st.put('inv:' + tid, inv);
+    await send(ph, 'קיבלתי את הכתובת שלך ✅\nעדכנתי את המתאם/ת של הפגישה 🙏');
+    const cfg = docs['config/main'] || {}, msg = `📍 *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) שלח/ה כתובת לפגישה:\n"${t.slice(0, 200)}"\n\nלעדכן בבמבי שהפגישה בבית הלקוח (מיקום + סטטוס) 🙏`;
+    await toParties(docs, inv, send, msg); for (const m of [cfg.mgrPhone, cfg.idoPhone].filter(Boolean)) await send(m, msg);
+    return true;
+  }
   { const r = await clientMove({ env, docs, st, send, ph, t, inv, rep, who, when, waGroup }); if (r) return true; }
   if (/^[23]$/.test(t)) { // invite buttons: 2 = change the time, 3 = call me back (Haim 16.12)
     const two = t === '2'; inv.change = two ? 'לחץ/ה: צריך לשנות מועד' : 'לחץ/ה: שיחזרו אליי'; await st.put('inv:' + tid, inv);
