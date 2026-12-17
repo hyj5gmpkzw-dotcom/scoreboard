@@ -342,3 +342,6 @@ export async function unanswered(env, docs, send, owner) {
   for (const [c, t] of Object.entries(seen)) if (now - t > 864e5) delete seen[c];
   await ST.put('nr:seen', seen);
 }
+
+export async function lastUser(chat) { const a = (await ST.get('c2:' + chat)) || []; for (let i = a.length - 1; i >= 0; i--) if (a[i].r === 'u') return a[i]; return null; }
+export async function miniDocs() { const o = { 'config/main': (await ST.get('doc:config/main')) || {} }; for (const [k, v] of await ST.list({ prefix: 'doc:reps/' })) o[k.slice(4)] = v; return o; }

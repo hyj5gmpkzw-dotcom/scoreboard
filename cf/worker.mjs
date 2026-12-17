@@ -66,7 +66,24 @@ function toButtons(message) {
   return { ...(header ? { header } : {}), body, footer: 'לחץ על אחת האפשרויות 👇', buttons: btn };
 }
 const BRAND = '[[brand]]', BRAND_IMG = 'https://scoreboard.haimarko-live.workers.dev/brand/derechertz.jpg';
+// Johnny promised "I'm passing it to Haim / Ido / the managers" -> it really goes there (Ben Ben 17.12: "לא העברת לי")
+const PROMISE = /(מעביר|אעביר|העברתי|מעבירה)\s+(את\s+)?(ה?בקשה\s+|זה\s+|ה?שאלה\s+)?(ל|אל\s+)(חיים|עידו|מנהלים|ההנהלה|בן ראובני)|בדקתי עם (עידו|חיים)|אבדוק עם (עידו|חיים)|אני צריך לבדוק עם (עידו|חיים)/;
 async function waSend(env, to, message, quotedMessageId) {
+  const r = await waSend0(env, to, message, quotedMessageId);
+  try {
+    const chatId = waChat(to);
+    if (r?.ok && typeof message === 'string' && chatId !== OWNER && chatId.endsWith('@c.us') && PROMISE.test(message)) {
+      const db = await J2.miniDocs(), cfg = db['config/main'] || {}, mg = [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone].filter(Boolean).map(waChat);
+      if (!mg.includes(chatId)) {
+        const rep = Object.entries(db).find(([k, v]) => k.startsWith('reps/') && v.phone && waChat(v.phone) === chatId)?.[1], u = await J2.lastUser(chatId);
+        const t = `📨 *${rep?.name || chatId.replace('@c.us', '')}* ביקש/ה:\n"${String(u?.t || '').slice(0, 500)}"\n\n🤖 ג'וני ענה לו/ה שזה מועבר אליכם – מחכה להחלטה שלכם 🙏\n(אפשר לענות לי כאן מה לעשות)`;
+        await waSend0(env, OWNER, t); if (/עידו/.test(message) && cfg.idoPhone) await waSend0(env, cfg.idoPhone, t);
+      }
+    }
+  } catch (e) {}
+  return r;
+}
+async function waSend0(env, to, message, quotedMessageId) {
   if (typeof message === 'string' && !message.includes('\n') && message.length > 110 && !/https?:/.test(message)) message = message.replace(/([.!?…])\s+(?=\S)/g, '$1\n').replace(/\s+–\s+/g, '\n– '); // Haim 15.12: no walls of text
   if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
   const chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };
@@ -879,6 +896,7 @@ export class Store extends DurableObject {
     if (what === 'conv') { const out = {}; for (const [k, a] of await s.list({ prefix: 'c2:' })) { const t = (a || []).filter(x => x.at >= t0); if (t.some(x => x.r === 'u')) out[nameOf(k.slice(3))] = t.map(x => `${new Date(x.at + 2 * 36e5).toISOString().slice(11, 16)} ${x.r === 'u' ? '👤' : '🤖'} ${x.q ? '[ציטט: ' + String(x.q).slice(0, 80) + '] ' : ''}${String(x.t).slice(0, 400)}`); } return out; }
     if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
+    if (what === 'fallen') { const f = (await s.get('doc:fallen/latest')) || {}; const c = {}; for (const x of f.list || []) c[x.user] = (c[x.user] || 0) + 1; return { at: f.at, users: c, reps: Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => k.slice(5) + ':' + r.name), sample: (f.list || []).filter(x => /דולב|ליובוב|ברנדט/.test(x.name)) }; }
     if (what === 'cal') { const d = docs['days/' + since] || {}; return (d.cal || []).map(m => [m.taskId, m.clientId, m.time, m.client, m.rep, (m.users || []).join(','), m.phone, m.conf ? 'conf' : '', m.arr, m.canc ? 'canc' : '']); }
     if (what === 'state') return { combo: Object.fromEntries([...(await s.list({ prefix: 'combo:' })).entries()].map(([k, v]) => [k, { sent: v.sent, test: v.test, per: v.per ? Object.keys(v.per).length : null, fallen: v.fallen ? v.fallen.noFuture + '/' + (v.fallen.list || []).length + ' red:' + (v.fallen.list || []).filter(x => x.red).length : v.fallen }])), todo: await s.get('audit:todo'), confirmErr: await s.get('confirm:err'), catchup: await s.get('once:catchup1612'), err: await s.get('catchup:err'), offers: Object.fromEntries((await s.list({ prefix: 'offer:' })).entries()), reminders: await s.get('reminders') };
     if (what === 'robot') { const d = docs['days/' + ilNow().date] || {}; return { robot: docs['config/robot'], updated: d.updatedTime, robotAt: d.robotAt, cal: (d.cal || []).length, entries: Object.keys(d.entries || {}).length }; }
