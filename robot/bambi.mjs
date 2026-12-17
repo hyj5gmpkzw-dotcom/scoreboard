@@ -913,6 +913,16 @@ async function runQueue(page, ctx) {
       res = { ok: true, out };
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message)); continue;
     }
+    if (j.action === 'set-owner') { // Haim approved: these leads go to one handler only (never a "חתם על חוזה" / "מרגל" lead) – 17.12
+      const out = [];
+      for (const cid of j.cids || []) {
+        try { const c0 = await clientPage(ctx, cid); const st = c0.statusText; await c0.p.close(); if (/מרגל|חוזה/.test(st)) { out.push({ cid, ok: false, error: st }); continue; }
+          const c = await soleOwner(ctx, cid, j.uid); out.push({ cid, ok: c.owners.length === 1 && c.owners[0].id === j.uid, owners: c.owners.map(o => clean(o.name)).join(', ') }); }
+        catch (e) { out.push({ cid, ok: false, error: e.message }); }
+      }
+      res = { ok: true, out };
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message)); continue;
+    }
     if (j.action === 'fallen') {
       try { res = { ok: true, fallen: await readFallen(page) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message));
