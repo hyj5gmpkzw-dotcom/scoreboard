@@ -6,14 +6,16 @@ const dm = d => `${d.slice(8, 10)}.${d.slice(5, 7)}`;
 const first = n => String(n || '').trim().split(/\s+/)[0];
 const fem = n => /^(ימית|מאי|מיכל)$/.test(first(n));
 const norm = s => String(s || '').replace(/["'׳״]/g, '').replace(/\s+/g, ' ').trim();
-const MGR = /^(בן ראובני|עידו|חיים)/;
+const MGR = /^(בן ראובני|עידו|חיים|אייל|יבגני)/;
 const taskD = t => { const m = /(\d{1,2})\/(\d{1,2})/.exec(t || ''); return m ? `${m[1].padStart(2, '0')}.${m[2].padStart(2, '0')}` : ''; };
 const ph5 = p => String(p || '').replace(/\D/g, '').slice(-7);
 
 export function repOf(docs, holder) {
-  const reps = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.name && r.active !== false).map(([k, r]) => ({ id: k.slice(5), ...r }));
-  const h = norm(holder); if (!h) return null;
-  return reps.find(r => norm(r.name) === h) || (() => { const c = reps.filter(r => h.startsWith(norm(r.name)) || norm(r.name).startsWith(h) || first(r.name) === first(h)); return c.length === 1 ? c[0] : null; })();
+  const reps = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.name).map(([k, r]) => ({ id: k.slice(5), ...r })); // inactive too, so "בן ראובני" never falls to "בן בן" (17.12)
+  const h = norm(String(holder || '').split(',')[0]); if (!h) return null; // "בן ראובני, קובי ולך" -> the first holder
+  const ex = reps.find(r => norm(r.name) === h); if (ex) return ex;
+  if (h.includes(' ')) return null; // a full name that is not a rep – never guess by first name
+  const c = reps.filter(r => first(r.name) === h); return c.length === 1 ? c[0] : null;
 }
 const leadLine = (x, i) => `${i + 1}. *${x.name}* · ${x.status || '—'}${x.red ? ` · 🔴 משימה אדומה${taskD(x.task) ? ' ' + taskD(x.task) : ''}` : ' · אין משימה'}`;
 export function leadsMsg(name, leads, alone = true) {
