@@ -242,8 +242,11 @@ export function tomorrowMsgs(docs, d, opts = {}) {
     if (!rep.phone) continue;
     const G = g(rep.name, rep), ms = cal.filter(m => m.rep === rep.id && !m.canc).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
     if (!ms.length) { if (opts.empty) out.push({ to: rep.phone, name: rep.name, text: `היי ${first(rep.name)}, אין לך פגישות למחר! חבל מאוד. להגיע מחר מוקדם ולמלא יומן!!!` }); continue; }
-    out.push({ to: rep.phone, name: rep.name, text: [`היי ${first(rep.name)} 👋 הפגישות שלך ב${heDay(d)}:`, ...ms.map(m => `• ${m.time} ${m.client}${m.ph5 ? ' …' + m.ph5 : ''}`), '',
-      `${G('תוודא', 'תוודאי')} הגעה עם כל אחד ${opts.groupAndIdo ? `${G('ותעדכן', 'ותעדכני')} בקבוצה או את עידו` : `${G('ותעדכן', 'ותעדכני')} בבקשה`} 🙏`].join('\n') });
+    const ok = ms.filter(m => m.conf), wait = ms.filter(m => !m.conf); // only the unconfirmed ones need a call (Haim 18.12)
+    out.push({ to: rep.phone, name: rep.name, text: [`היי ${first(rep.name)} 👋 הפגישות שלך ב${heDay(d)}:`, '',
+      ...ms.map(m => `${m.conf ? '✅' : '⏳'} *${m.time}* · ${m.client}${m.ph5 ? ' …' + m.ph5 : ''}${m.conf ? ' · אישר/ה הגעה' : ' · עוד לא אישר/ה'}`), '',
+      wait.length ? `📞 ${G('תוודא', 'תוודאי')} הגעה רק עם ${wait.length === 1 ? 'מי שמסומן' : `${wait.length} המסומנים`} ⏳ ${opts.groupAndIdo ? `${G('ותעדכן', 'ותעדכני')} בקבוצה או את עידו` : `${G('ותעדכן', 'ותעדכני')} אותי כאן`} 🙏`
+        : `🎉 כולם כבר אישרו הגעה – אין צורך לעשות כלום 👍`].join('\n') });
   }
   return out;
 }
