@@ -28,11 +28,17 @@ const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) 
 // "…\n1. כן\n2. לא" -> header + body + up to 3 big reply buttons (ids "1".."3", so every existing flow keeps working)
 // The robot's key: the Cloudflare secret, or a second key Haim makes from WhatsApp for a new robot computer (16.12, home PC down)
 async function robotOk(k, env, db) { if (!k) return false; if (env.ROBOT_TOKEN && k === env.ROBOT_TOKEN) return true; const t2 = await db.robotKey2(); return !!t2 && k === t2; }
-const offerText = it => `${it.q}\n\n1. כן\n2. לא`;
+const offerText = it => it.kind === 'approve' ? `${it.q}\n\n1. ✅ מאושר\n2. ❌ לא מאושר` : `${it.q}\n\n1. כן\n2. לא`;
 async function runOffer(env, store, docs, chat, it) {
   const d = it.data || {};
   if (it.kind === 'remind') { const r = (await store.get('reminders')) || []; r.push({ at: d.at, chat, text: d.text }); await store.put('reminders', r); return waSend(env, chat, d.ok || '⏰ סגור, אזכיר לך'); }
   if (it.kind === 'msg') return waSend(env, chat, d.text);
+  if (it.kind === 'approve') { // Haim pressed "מאושר" on an employee's request -> it runs as that employee's request, approved (19.12)
+    await waSend(env, d.repChat, `✅ חיים אישר את הבקשה שלך:\n"${String(d.text).slice(0, 300)}"\nמטפל בזה עכשיו ⏳`);
+    await waSend(env, chat, `👍 מבצע את הבקשה של ${d.repFirst} באישורך – ${d.repFirst} מקבל/ת עדכון`);
+    const sb = { typeWebhook: 'incomingMessageReceived', idMessage: 'appr-' + Date.now(), timestamp: Math.floor(Date.now() / 1000), senderData: { chatId: d.repChat, sender: d.repChat, senderName: d.repName }, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: `${d.text}\n\n(✅ חיים מרקו אישר את הבקשה הזו – לבצע עכשיו בבמבי, בלי לשאול שוב)` } } };
+    return waIncoming(env, docs, sb, store);
+  }
   if (it.kind === 'todo') { const t = (await store.get('audit:todo')) || []; t.push({ at: Date.now(), text: d.text }); await store.put('audit:todo', t.slice(-100)); return waSend(env, chat, '📝 נכנס לרשימת התיקונים – אטפל בזה בשיחה הבאה שלנו'); }
   if (it.kind === 'fix') { // daily audit fix Haim approved
     const out = [];
@@ -77,7 +83,9 @@ async function waSend(env, to, message, quotedMessageId) {
       if (!mg.includes(chatId)) {
         const rep = Object.entries(db).find(([k, v]) => k.startsWith('reps/') && v.phone && waChat(v.phone) === chatId)?.[1], u = await J2.lastUser(chatId);
         const t = `📨 *${rep?.name || chatId.replace('@c.us', '')}* ביקש/ה:\n"${String(u?.t || '').slice(0, 500)}"\n\n🤖 ג'וני ענה לו/ה שזה מועבר אליכם – מחכה להחלטה שלכם 🙏\n(אפשר לענות לי כאן מה לעשות)`;
-        await waSend0(env, OWNER, t); if (/עידו/.test(message) && cfg.idoPhone) await waSend0(env, cfg.idoPhone, t);
+        const item = { q: t.replace(/\n\n🤖[\s\S]*$/, '\n\n🤖 ג\'וני ענה לו/ה שזה מחכה לאישור שלך'), kind: 'approve', data: { repChat: chatId, repName: rep?.name || '', repFirst: String(rep?.name || '').split(' ')[0], text: String(u?.t || '').slice(0, 800) } };
+        const of = await J2.offerPush(OWNER, item); if (of.items.length === 1) await waSend0(env, OWNER, offerText(item)); // buttons: מאושר / לא מאושר (19.12)
+        if (/עידו/.test(message) && cfg.idoPhone) await waSend0(env, cfg.idoPhone, t);
       }
     }
   } catch (e) {}
@@ -259,7 +267,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
   { const of = await store.get('offer:' + chat); // a yes/no question Johnny asked (buttons) – handled before anything else (16.12 catch-up)
     if (of && of.items?.length && Date.now() - of.at < 36 * 36e5 && /^\s*(1|2|כן|לא)[\s!.]*$/.test(text)) {
       const yes = /^\s*(1|כן)/.test(text), it = of.items.shift();
-      if (yes) await runOffer(env, store, docs, chat, it); else await waSend(env, chat, '👍 בסדר, לא נוגע בזה');
+      if (yes) await runOffer(env, store, docs, chat, it); else { await waSend(env, chat, '👍 בסדר, לא נוגע בזה'); if (it.kind === 'approve' && it.data?.repChat) await waSend(env, it.data.repChat, `ℹ️ חיים לא אישר את הבקשה:\n"${String(it.data.text).slice(0, 200)}"`); }
       if (of.items.length) { of.at = Date.now(); await store.put('offer:' + chat, of); await waSend(env, chat, offerText(of.items[0])); } else await store.delete('offer:' + chat);
       return;
     } }
