@@ -198,6 +198,20 @@ async function waIncoming(env, docs, body, store, approveFn) {
   }
   if (chat.endsWith('@g.us') && chat === (docs['config/main'] || {}).mgrGroup) return;
   let text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
+  if (chat === OWNER && text) { // Haim answers a forwarded request ("📨 X ביקש/ה: ...") with "תעשה מה שהיא אמרה" -> it runs as that employee's request, approved (19.12)
+    const qt = String(md.quotedMessage?.textMessage || md.quotedMessage?.extendedTextMessage?.text || md.extendedTextMessageData?.quotedMessage?.textMessage || '');
+    const fm = /📨\s*\*?([^*\n]+?)\*?\s+ביקש\/ה:\s*\n?"([\s\S]+?)"\s*(\n|$)/.exec(qt);
+    if (fm && /תעשה|תבצע|בצע|מאשר|אשר|כן|סבבה|יאללה|קדימה|לבצע|אוקי|ok/i.test(text) && !/^\s*(לא|אל ת)/.test(text)) {
+      const rp = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.name && r.phone && (r.name === fm[1].trim() || r.name.startsWith(fm[1].trim().split(' ')[0])))?.[1];
+      if (rp) {
+        await waSend(env, OWNER, `👍 מבצע את הבקשה של ${fm[1].trim().split(' ')[0]} באישורך – ${fm[1].trim().split(' ')[0]} תקבל/יקבל עדכון כשזה בוצע`);
+        const rc = waChat(rp.phone);
+        await waSend(env, rc, `✅ חיים אישר את הבקשה שלך:\n"${fm[2].slice(0, 300)}"\nמטפל בזה עכשיו ⏳`);
+        const sb = { ...body, idMessage: 'appr-' + (body.idMessage || Date.now()), senderData: { ...body.senderData, chatId: rc, sender: rc, senderName: rp.name }, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: `${fm[2]}\n\n(✅ חיים מרקו אישר את הבקשה הזו – לבצע עכשיו בבמבי, בלי לשאול שוב)` } } };
+        return waIncoming(env, docs, sb, store, approveFn);
+      }
+    }
+  }
   if (chat === OWNER && text) {
     const ok = /(?:מפתח|key)\s*(?:תמלול|openai)?\s*[:\-]\s*(sk-[\w\-]{20,})/i.exec(text);
     if (ok && /תמלול|openai/i.test(text)) { await store.put('openai', { key: ok[1], at: Date.now() }); return waSend(env, OWNER, '🔐 שמרתי את מפתח התמלול (רק בזיכרון המאובטח שלי).\nמעכשיו אפשר לשלוח לי הודעות קוליות 🎙️\nכדאי למחוק עכשיו את ההודעה עם המפתח מהצ\'אט 🙏'); }
