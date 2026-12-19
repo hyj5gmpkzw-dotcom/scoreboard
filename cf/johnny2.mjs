@@ -346,3 +346,14 @@ export async function unanswered(env, docs, send, owner) {
 export async function lastUser(chat) { const a = (await ST.get('c2:' + chat)) || []; for (let i = a.length - 1; i >= 0; i--) if (a[i].r === 'u') return a[i]; return null; }
 export async function miniDocs() { const o = { 'config/main': (await ST.get('doc:config/main')) || {} }; for (const [k, v] of await ST.list({ prefix: 'doc:reps/' })) o[k.slice(4)] = v; return o; }
 export async function offerPush(chat, item) { const of = (await ST.get('offer:' + chat)) || { items: [] }; of.items.push(item); of.at = Date.now(); await ST.put('offer:' + chat, of); return of; }
+// A meeting of this rep, named in Johnny's own message, still waiting for the client's answer -> buttons "אישרה / ביטלה" (Haim 19.12)
+export async function waitingMeeting(chat, message) {
+  const reps = await miniDocs(), repE = Object.entries(reps).find(([k, v]) => k.startsWith('reps/') && v.phone && ('972' + String(v.phone).replace(/\D/g, '').replace(/^0/, '') + '@c.us') === chat); if (!repE) return null;
+  const id = repE[0].slice(5), now = new Date(Date.now() + 2 * 36e5), list = [];
+  for (let i = 0; i < 8; i++) { const d = new Date(now.getTime() + i * 864e5).toISOString().slice(0, 10), day = await ST.get('doc:days/' + d);
+    for (const m of day?.cal || []) if ((m.rep === id || (m.users || []).includes(id)) && !m.canc && !m.conf) list.push({ ...m, date: d }); }
+  const { matchLine } = await import('./confirm.mjs'); const names = [...String(message).matchAll(/\*([^*\n]{2,40})\*/g)].map(x => x[1]);
+  for (const n of names) { const m = matchLine(n, list); if (m) return { m, fem: /^(ימית|מאי|מיכל)/.test(repE[1].name || '') }; }
+  return null;
+}
+export async function setKV(k, v) { await ST.put(k, v); }

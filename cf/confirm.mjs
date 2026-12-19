@@ -17,7 +17,7 @@ function upcoming(docs, rep, today, days = 2) {
   for (let i = 0; i <= days; i++) { const d = addD(today, i); for (const m of docs['days/' + d]?.cal || []) if (!m.canc && mine(m, rep)) out.push({ ...m, date: d }); }
   return out;
 }
-function matchLine(line, list) {
+export function matchLine(line, list) {
   const L = norm(line), t = (line.match(/\b(\d{1,2})[:.](\d{2})\b/) || []);
   const time = t[1] ? `${t[1].padStart(2, '0')}:${t[2]}` : '';
   const byName = list.filter(m => { const w = norm(m.client).split(' ').filter(x => x.length > 1); return w.length && (w.every(x => L.includes(x)) || (w[0].length > 2 && L.includes(w[0]) && (!time || m.time === time))); });

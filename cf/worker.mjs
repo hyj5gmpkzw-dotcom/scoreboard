@@ -88,6 +88,11 @@ async function waSend(env, to, message, quotedMessageId) {
         if (/עידו/.test(message) && cfg.idoPhone) await waSend0(env, cfg.idoPhone, t);
       }
     }
+    if (r?.ok && typeof message === 'string' && chatId !== OWNER && chatId.endsWith('@c.us') && !/\n\s*1\.\s/.test(message) && /(כשה(יא|וא) (תענה|יענה|תאשר|יאשר|יחזיר|תחזיר)|מחכה לעדכון|עוד לא אישר|תכתוב לי ואסמן|תכתבי לי ואסמן|תעדכן אותי כש|תעדכני אותי כש)/.test(message)) {
+      const w = await J2.waitingMeeting(chatId, message);
+      if (w) { const { m } = w, ask = `👇 כש${w.fem ? 'תדברי' : 'תדבר'} עם *${m.client}* (${m.date.slice(8, 10)}.${m.date.slice(5, 7)} ${m.time}) – ${w.fem ? 'לחצי' : 'לחץ'}:\n\n1. ✅ אישר/ה הגעה\n2. ❌ ביטל/ה`;
+        await J2.setKV('mst:' + chatId, { m, at: Date.now() }); await waSend0(env, to, ask); }
+    }
   } catch (e) {}
   return r;
 }
@@ -264,6 +269,13 @@ async function waIncoming(env, docs, body, store, approveFn) {
   }
   if (chat.endsWith('@c.us') && text && !/סוד(י)?ות/.test(text) && await ndaChoice(env, store, chat, text)) return;
   if (text && /סוד(י)?ות/.test(text)) text = text.replace(/\+?972[\s-]*/g, '0').replace(/\b0(0\d)/g, '$1');
+  { const ms = await store.get('mst:' + chat); // "אישר/ה הגעה / ביטל/ה" buttons on a meeting waiting for the client (19.12)
+    if (ms && Date.now() - ms.at < 3 * 864e5 && /^\s*(1|2)[\s!.]*$/.test(text)) {
+      await store.delete('mst:' + chat); const m = ms.m;
+      if (/^\s*1/.test(text)) { const { markConf } = await import('./confirm.mjs'); await markConf(store, m); return waSend(env, chat, `✅ סימנתי – *${m.client}* אישר/ה הגעה (${m.date.slice(8, 10)}.${m.date.slice(5, 7)} ${m.time}) 👍`); }
+      text = `${m.client} ביטל/ה את הפגישה של ${m.date.split('-').reverse().slice(0, 2).join('.')} בשעה ${m.time}`; // -> the normal cancel flow (asks before doing it)
+    }
+  }
   { const of = await store.get('offer:' + chat); // a yes/no question Johnny asked (buttons) – handled before anything else (16.12 catch-up)
     if (of && of.items?.length && Date.now() - of.at < 36 * 36e5 && /^\s*(1|2|כן|לא)[\s!.]*$/.test(text)) {
       const yes = /^\s*(1|כן)/.test(text), it = of.items.shift();
