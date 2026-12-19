@@ -36,27 +36,27 @@ const fullDay = d => `${DAYS[dow(d)]} | ${d.slice(8, 10)}.${d.slice(5, 7)}.${d.s
 // Agents show as "מנהל/ת הפרויקט" (more weight with the client); Golan calls himself אלאור (Haim 17.12)
 const AGENTS = ['ימית', 'שמוליק', 'יאשה', 'בן בן'], SHOW = { 'גולן': 'אלאור' };
 const isAgentRep = rep => AGENTS.some(a => a.includes(' ') ? String(rep?.name || '').startsWith(a) : repFirst(rep) === a);
-const coordLine = rep => `📞 \n${isAgentRep(rep) ? (isFem(rep) ? 'מנהלת הפרויקט' : 'מנהל הפרויקט') : (isFem(rep) ? 'מתאמת' : 'מתאם') + ' הפגישה'} | ${SHOW[repFirst(rep)] || repFirst(rep)}: ${fmtPhone(rep?.phone)}`;
+const coordLine = rep => `📞 ${isAgentRep(rep) ? (isFem(rep) ? 'מנהלת הפרויקט' : 'מנהל הפרויקט') : (isFem(rep) ? 'מתאמת' : 'מתאם') + ' הפגישה'} | ${SHOW[repFirst(rep)] || repFirst(rep)}: ${fmtPhone(rep?.phone)}`;
 const PLACE = {
-  office: ['📍 מיקום:', "מגדל H חג׳ג׳ – My Tower, קומה 9", 'משרדי ח.מ דרך ארץ', '', '🅿️ ', 'יש לנו הסדר עם פנגו בחניון הצמוד לבניין. ', 'נא לשמור ולהביא את פתק החניה.', '', '🚗 ', 'ניווט ב-Waze לחניון בר כוכבא 2, בני ברק', 'https://waze.com/ul/hsv8y8'],
+  office: ['📍 מגדל H חג׳ג׳ (My Tower), קומה 9, בני ברק', '🅿️ חניה בהסדר פנגו – חניון בר כוכבא 2 (לשמור את פתק החניה)', '', '🚗 ניווט ב-Waze:', 'https://waze.com/ul/hsv8y8'],
 };
 // Haim's template (14.12)
 const BTNS = ['', 'נשמח שתאשר/י הגעה 👇', '1. ✅ מאשר הגעה', '2. 🔄 צריך לשנות מועד', '3. 📞 שיחזרו אליי']; // Haim 16.12
 export function inviteText(m, rep, today) {
   const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
   const head = m.kind === 'zoom' ? '*פגישת הזום שלך נקבעה לגבי הקרקע למגורים*' : m.kind === 'home' ? '*הפגישה שלך בביתך נקבעה לגבי הקרקע למגורים*' : '*הפגישה שלך נקבעה לגבי הקרקע למגורים*';
-  const L = [hi, '📅 ', head, `ליום ${fullDay(m.date)}`, `🕰️ *בשעה ${m.time}*`, ''];
+  const L = [hi, '', `📅 ${head}`, `🗓️ יום ${fullDay(m.date).replace(' | ', ' ')}`, `🕐 *${m.time}*`];
   if (m.kind === 'home') L.push('🏠 ', 'נציג מטעם ח.מ דרך ארץ יגיע אליך.', 'רק כדי לוודא שהכל מדויק – מה הכתובת המלאה שלך? (עיר, רחוב, מספר בית וקומה)');
   else if (m.kind === 'zoom') L.push('💻 ', m.zoom || ZOOM_NOLINK);
   else L.push(...PLACE.office);
   L.push('', coordLine(rep));
-  if (m.date !== today) L.push('', '🔔 ', 'נשלח לך תזכורת בערב שלפני הפגישה');
+  if (m.date !== today) L.push('', '🔔 נשלח לך תזכורת בערב שלפני הפגישה');
   if (m.kind !== 'home') L.push(...BTNS);
   return L.join('\n');
 }
 export function reminderText(m, rep) {
   const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
-  const L = [hi, '🔔 ', '*תזכורת: מחר נפגשים לגבי הקרקע למגורים*', `ליום ${fullDay(m.date)}`, `🕰️ *בשעה ${m.time}*`, ''];
+  const L = [hi, '', '🔔 *תזכורת: מחר נפגשים לגבי הקרקע למגורים*', `🗓️ יום ${fullDay(m.date).replace(' | ', ' ')}`, `🕐 *${m.time}*`];
   if (m.kind === 'home') L.push('🏠 ', 'נציג מטעם ח.מ דרך ארץ יגיע אליך הביתה.');
   else if (m.kind === 'zoom') L.push('💻 ', m.zoom || ZOOM_NOLINK);
   else L.push(...PLACE.office);
@@ -225,8 +225,9 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     if (first) {
       await markConfirmed(st, inv);
       if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) אישר/ה הגעה בוואטסאפ – אין צורך לוודא שוב 😇`);
-      if (!inv.email && !inv.askedEmail) { inv.askedEmail = Date.now(); await st.put('inv:' + tid, inv); await send(ph, 'מעולה, נתראה! 😇\nאני רואה שלא הוצאתי לך זימון במייל 🤓\nאשמח אם תשלח/י לי לפה את המייל שלך ואוציא לנו זימון מסודר'); }
-      else if (!isReaction) await send(ph, 'מעולה, נתראה! 😇');
+      const card = inv.kind !== 'home' && inv.kind !== 'zoom' && await confirmCard(env, ph, inv); // "הפגישה אושרה ✅" card with ניווט / הוספה ליומן / שינוי מועד (Haim 19.12)
+      if (!inv.email && !inv.askedEmail) { inv.askedEmail = Date.now(); await st.put('inv:' + tid, inv); await send(ph, `${card ? '' : 'מעולה, נתראה! 😇\n'}אני רואה שלא הוצאתי לך זימון במייל 🤓\nאשמח אם תשלח/י לי לפה את המייל שלך ואוציא לנו זימון מסודר`); }
+      else if (!isReaction && !card) await send(ph, 'מעולה, נתראה! 😇');
     }
     return true;
   }
@@ -445,4 +446,27 @@ async function clientMove({ env, docs, st, send, ph, t, inv, rep, who, when, waG
     await send(ph, `אין בעיה 🙏\nלהעביר את הפגישה ל*${heWhen(j.date)}*?\nבאיזו שעה? 👇\n\n1. 🕙 ${slots[0]}\n2. 🕐 ${slots[1]}\n3. 🕓 ${slots[2]}`);
   }
   return true;
+}
+
+// The confirmation card (Haim's design, 19.12): reply + link buttons together (Green "mixed" buttons, max 3)
+const WAZE = 'https://waze.com/ul/hsv8y8', SITE = 'https://scoreboard.haimarko-live.workers.dev';
+export async function confirmCard(env, ph, inv) {
+  if (!env?.GREEN_ID) return false;
+  const chatId = '972' + String(ph).replace(/\D/g, '').replace(/^0/, '') + '@c.us', first = inv.first || String(inv.client || '').split(' ')[0];
+  const body = [`${first ? first + ', ' : ''}מחכים לפגוש אותך! 😇`, '', `📅 יום ${fullDay(inv.date).replace(' | ', ' ')}`, `🕐 ${inv.time}`, '📍 מגדל H חג׳ג׳, קומה 9, בני ברק', '🅿️ חניה בהסדר פנגו (חניון בר כוכבא 2)'].join('\n');
+  const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
+  try {
+    const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendInteractiveButtons/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chatId, header: 'הפגישה אושרה ✅', body, footer: 'ח.מ דרך ארץ', buttons: [
+        { type: 'url', buttonId: '1', buttonText: '🚗 ניווט לחניון', url: WAZE },
+        { type: 'url', buttonId: '2', buttonText: '📅 הוספה ליומן', url: `${SITE}/cal/${inv.taskId}.ics` },
+        { type: 'reply', buttonId: '2', buttonText: '🔄 שינוי מועד' }] }) });
+    const j = await r.json().catch(() => ({})); return !!(r.ok && j.idMessage);
+  } catch (e) { return false; }
+}
+export function ics(inv) { // add-to-calendar file: time + place only (no personal details)
+  const st = `${inv.date.replace(/-/g, '')}T${inv.time.replace(':', '')}00`, [h, m] = inv.time.split(':').map(Number), e = `${inv.date.replace(/-/g, '')}T${String(h + 1).padStart(2, '0')}${String(m).padStart(2, '0')}00`;
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//derech-eretz//invite//HE', 'BEGIN:VEVENT', `UID:${inv.taskId}@hmde.co.il`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
+    `DTSTART;TZID=Asia/Jerusalem:${st}`, `DTEND;TZID=Asia/Jerusalem:${e}`, 'SUMMARY:פגישה – ח.מ דרך ארץ', 'LOCATION:מגדל H חג׳ג׳ (My Tower)\, קומה 9\, בני ברק', `DESCRIPTION:חניה: חניון בר כוכבא 2 (הסדר פנגו)\nניווט: ${WAZE}`,
+    'BEGIN:VALARM', 'TRIGGER:-PT2H', 'ACTION:DISPLAY', 'DESCRIPTION:פגישה – ח.מ דרך ארץ', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
 }
