@@ -128,6 +128,23 @@ export async function assist({ env, docs, store, send, body, owner }) {
     if (chat !== cfg.waGroup || !INTENT.test(text)) return true;
     const rep = repByChat(docs, sd.sender || '');
     if (!rep) return true;
+    // Haim 20.12: a clear cancellation of the rep's own meeting, written in the group -> just do it (cancel + task to re-set) and update the group
+    if (/ביטל|בוטל|מבוטל|לא מגיע|לא יגיע|לא יוכל(ה)? להגיע|שלא מגיע/.test(text) && !/להזיז|להעביר|לדחות|לשנות/.test(text)) {
+      const day = parseDay(text, today) || today, tm = parseTime(text);
+      const words = text.replace(/[\d:.\-/,]+/g, ' ').split(/\s+/).filter(w => w.length >= 3 && !/^(הפגישה|פגישה|הודיע|הודיעה|שלא|מגיע|מגיעה|ביטל|ביטלה|בוטל|בוטלה|היום|מחר|בשעה|לקוח|הלקוח|של|את)$/.test(w));
+      const cand = (docs['days/' + day]?.cal || []).filter(m => (m.rep === rep.id || (m.users || []).includes(rep.id)) && (tm ? m.time === tm : words.some(w => String(m.client || '').includes(w))));
+      if (cand.length === 1) {
+        const m = cand[0], jobs = (await store.get('bambi:jobs')) || [];
+        if (!jobs.some(j => j.action === 'cancel' && String(j.meeting?.taskId) === String(m.taskId) && Date.now() - Date.parse(j.at) < 864e5)) {
+          let td = addD(today, 1); while (dow(td) > 4) td = addD(td, 1);
+          const q = text.slice(0, 200).replace(/\s+/g, ' ');
+          jobs.push({ id: Date.now().toString(36) + 'gc', status: 'pending', at: new Date().toISOString(), rep: rep.id, repName: rep.name, chat: sd.sender || '', groupChat: chat, action: 'cancel', meeting: { ...m, date: day }, taskDate: td, taskTime: '10:30', notes: `הלקוח ביטל (${first(rep.name)} עדכן/ה בקבוצה): "${q}"`, taskNote: `ביטל פגישה – "${q}" – לתאם אותו מחדש`, what: 'ביטול הפגישה + משימה לתאם מחדש', by: 'ג׳וני' });
+          await store.put('bambi:jobs', jobs.slice(-200));
+          await send(chat, `${first(rep.name)}, מטפל בזה 👍\n❌ מבטל בבמבי את הפגישה של *${m.client}* (${m.time})\n📝 ושם משימה לתאם מחדש\nאעדכן כאן כשבוצע.`, body.idMessage);
+        }
+        return true;
+      }
+    }
     const k = 'assist:offer:' + rep.id;
     const last = await store.get(k);
     if (last && Date.now() - last < 30 * 60 * 1000) return true;
@@ -344,6 +361,7 @@ export async function jobResult(docs, j, send) {
   }
   if (j.status === 'done') {
     if (j.chat) await send(j.chat, `בוצע בבמבי ✅\n📌 ${line}\n✏️ ${j.what}\n\nבהצלחה! 💪`);
+    if (j.groupChat) await send(j.groupChat, `✅ *בוצע בבמבי*\n❌ הפגישה של *${j.meeting?.client || ''}* (${j.meeting?.time || ''}) בוטלה\n📝 נפתחה משימה לתאם מחדש ל־${String(j.taskDate || '').split('-').reverse().slice(0, 2).join('.')} ${j.taskTime || ''} (${j.repName})`);
     for (const [nm, ph] of mgrs) await send(ph, `היי ${nm} 👋\n✅ ביצעתי בבמבי ${/הלקוח ביטל/.test(j.by || '') ? `(הלקוח ביטל בווטסאפ, מתאם/ת: ${j.repName})` : `לבקשת ${j.repName}`}:\n📌 ${line}\n✏️ ${j.what || (j.action === 'cancel' ? `סימנתי "בוטל", פתחתי שיחה לתיאום מחדש ל־${String(j.taskDate || '').split('-').reverse().slice(0, 2).join('.')} ${j.taskTime || ''} וסטטוס "לתאם מחדש"` : '')}\n📝 הערות: ${j.notes || '-'}`);
   } else {
     if (j.chat) await send(j.chat, `לא הצלחתי לבצע את זה אוטומטית 🙏 העברתי לעידו והוא יטפל.\n📌 ${line}`);

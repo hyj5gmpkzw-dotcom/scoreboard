@@ -1089,6 +1089,15 @@ export class Store extends DurableObject {
       const I = await import('./invites.mjs'); await new Promise(r => setTimeout(r, 2500)); await I.sendOneButton(this.env, '0528284022', '✅ אני מגיע/ה', '*ממתינים לאישור שלך* 🙏');
       return { found: true, type: m.typeMessage, n: mine.length, fwd: f.status, body: (await f.text()).slice(0, 150) };
     }
+    if (what === 'kobi2012') { // Haim 13:46: Kobi wrote in the group that Eyal (17:45) is not coming -> cancel + task to re-set, update the group
+      if (await s.get('once:kobi2012')) return { already: true }; await s.put('once:kobi2012', 1);
+      const m = (docs['days/2026-12-20']?.cal || []).find(x => String(x.taskId) === '198821983'); if (!m) return { found: false };
+      const rep = docs['reps/r1p0h5zq'] || {}, cfg = docs['config/main'] || {}, jobs = (await s.get('bambi:jobs')) || [];
+      jobs.push({ id: Date.now().toString(36) + 'gc', status: 'pending', at: new Date().toISOString(), rep: 'r1p0h5zq', repName: rep.name || 'קובי', chat: rep.phone ? '972' + String(rep.phone).replace(/\D/g, '').replace(/^0/, '') + '@c.us' : '', groupChat: cfg.waGroup, action: 'cancel', meeting: { ...m, date: '2026-12-20' }, taskDate: '2026-12-21', taskTime: '10:30', notes: 'הלקוח הודיע שלא מגיע (קובי עדכן בקבוצה)', taskNote: 'ביטל פגישה – הודיע שלא מגיע – לתאם אותו מחדש', what: 'ביטול הפגישה + משימה לתאם מחדש', by: 'ג׳וני' });
+      await s.put('bambi:jobs', jobs.slice(-200));
+      if (cfg.waGroup) await waSend(this.env, cfg.waGroup, `קובי, מטפל בזה 👍\n❌ מבטל בבמבי את הפגישה של *${m.client}* (${m.time})\n📝 ושם משימה לתאם מחדש\nאעדכן כאן כשבוצע.`);
+      return { queued: true, client: m.client, group: !!cfg.waGroup };
+    }
     if (what === 'gif2') { await s.delete('once:gifBtn2b'); await this.gifBtn2b(); return { sent: true }; } // Haim asked for the sample now
     if (what === 'j3') { const l = (await s.get('j3:shadow')) || []; return { n: l.length, answered: l.filter(x => x.j3).length, errors: l.filter(x => x.err).map(x => String(x.err).slice(0, 120)).slice(-5), withActs: l.filter(x => x.acts?.length).length, byDay: Object.entries(l.reduce((a, x) => { const d = new Date(x.at + 72e5).toISOString().slice(0, 10); a[d] = (a[d] || 0) + 1; return a; }, {})) }; }
     if (what === 'tc') { const d = docs['days/' + ilNow().date] || {}; return { tc: d.tc, tcActive: d.tcActive, tcError: d.tcError, unmatched: d.unmatched, login: Object.fromEntries(Object.entries(d.login || {}).map(([k, v]) => [k, [v.first, v.last]])) }; }
