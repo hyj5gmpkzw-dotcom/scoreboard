@@ -12,6 +12,7 @@ const TOOLS = [
 ];
 
 function fmtMeet(m, d) { return `${d} ${m.time} · ${m.client} · ${m.phone || ''} · taskId ${m.taskId} · clientId ${m.clientId || ''}${m.conf ? ' · ✅ אישר' : ''}${m.canc ? ' · בוטל' : ''}${m.arr === 1 ? ' · הגיע' : ''}`; }
+const wf = t => String(t).replace(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/g, ''); // no broken emoji halves (they made the request invalid JSON)
 const addD = (d, n) => new Date(Date.parse(d + 'T12:00:00Z') + n * 864e5).toISOString().slice(0, 10);
 
 export async function run(env, { docs, sender, chat, text, quoted, history, now, oldReply }) {
@@ -32,17 +33,17 @@ export async function run(env, { docs, sender, chat, text, quoted, history, now,
   };
   const who = sender.rep ? `${sender.rep.name} (${sender.role})` : sender.owner ? 'חיים מרקו (מנכ"ל – הסמכות היחידה)' : sender.client ? `לקוח: ${sender.client.client} – פגישה ${sender.client.date} ${sender.client.time} אצל ${sender.client.repName || ''}${sender.client.conf ? ' (אישר הגעה)' : ''} taskId ${sender.client.taskId}` : `מספר לא מוכר ${chat}`;
   const sys = `${RULES}\n\n---\nהיום ${now.date} (${['ראשון','שני','שלישי','רביעי','חמישי','שישי','שבת'][new Date(now.date + 'T12:00:00Z').getUTCDay()]}) ${now.time}.\nהשולח: ${who}\n${sender.rep ? `הפגישות של השולח (היום–עוד 7 ימים):\n${(await tool('meetings', { from: now.date, to: addD(now.date, 7) })).toString().replace(/,/g, '\n')}` : ''}\n\nעבוד עם הכלים, ובסוף קרא ל-reply (פעם אחת). אל תמציא נתונים – שלוף.`;
-  const msgs = [{ role: 'user', content: `היסטוריה (אחרונות):\n${history || '(אין)'}\n\nההודעה החדשה${quoted ? ` (ציטט: "${quoted}")` : ''}:\n${text}` }];
+  const msgs = [{ role: 'user', content: wf(`היסטוריה (אחרונות):\n${history || '(אין)'}\n\nההודעה החדשה${quoted ? ` (ציטט: "${quoted}")` : ''}:\n${text}`) }];
   let reply = null;
   for (let i = 0; i < 6 && !reply; i++) {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: env.J3_MODEL || 'claude-sonnet-5-5', max_tokens: 4000, system: sys, tools: TOOLS, messages: msgs }) });
+      body: JSON.stringify({ model: env.J3_MODEL || 'claude-sonnet-5-5', max_tokens: 4000, system: wf(sys), tools: TOOLS, messages: msgs }) });
     if (!r.ok) return { error: 'api ' + r.status + ' ' + (await r.text()).slice(0, 200), log };
     const j = await r.json(); msgs.push({ role: 'assistant', content: j.content });
     const uses = (j.content || []).filter(c => c.type === 'tool_use'); if (!uses.length) { reply = { text: (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n') }; break; }
     const results = [];
     for (const u of uses) { if (u.name === 'reply') { reply = u.input; results.push({ type: 'tool_result', tool_use_id: u.id, content: 'נשלח' }); continue; }
-      const out = await tool(u.name, u.input || {}); if (!/^(act|notify)$/.test(u.name)) log.push({ tool: u.name, in: u.input, out: typeof out === 'string' ? out.slice(0, 200) : `${(out || []).length} rows` }); results.push({ type: 'tool_result', tool_use_id: u.id, content: JSON.stringify(out).slice(0, 6000) }); }
+      const out = await tool(u.name, u.input || {}); if (!/^(act|notify)$/.test(u.name)) log.push({ tool: u.name, in: u.input, out: typeof out === 'string' ? out.slice(0, 200) : `${(out || []).length} rows` }); results.push({ type: 'tool_result', tool_use_id: u.id, content: wf(typeof out === 'string' ? out : JSON.stringify(out, null, 0)).slice(0, 6000).replace(/[\uD800-\uDBFF]$/, '') }); }
     msgs.push({ role: 'user', content: results });
   }
   return { reply, log };
