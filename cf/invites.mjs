@@ -141,7 +141,7 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
     }
     if (!inv.conf && !inv.nudged && !inv.noWa && cal && !cal.canc && cal.arr !== 1 && workMins(inv.sentAt, Date.now()) >= 180 && dow(today) <= 4 && time >= '08:00' && time < '19:00' && (inv.date > today || hm(inv.time) > hm(time))) {
       inv.nudged = Date.now(); await st.put(k, inv);
-      if (!inv.noGif) await sendMedia(env0, inv.phone, STEP_GIF[2], 'step2.gif'); // the client gets the 'ממתינים לאישור שלך' GIF – no text (Haim 20.12)
+      if (!inv.noGif) { await sendMedia(env0, inv.phone, STEP_GIF[2], 'step2.gif'); await new Promise(r => setTimeout(r, 2500)); await sendOneButton(env0, inv.phone, '✅ אני מגיע/ה'); } // step 2: the GIF + one button, no text (Haim 20.12)
       if (rep.phone) await send(rep.phone, `${inv.client} לא הגיב/ה לזימון שלי בוואטסאפ או במייל (פגישה ${fmtDay(inv.date)} ${inv.time}).\nמציע לך להתקשר לוודא ${isFem({ name: inv.client }) ? '' : ''}שראה/תה את ההודעה ששלחו מהחברה, ושיסמן/תסמן שם שמגיע/ה או לייק 👍`);
     }
     if (inv.date === today && !inv.conf && !inv.sameDayAlert && hm(inv.time) - hm(time) <= 120 && hm(inv.time) > hm(time)) { // 2h before – every meeting, also those that got the evening alert
@@ -479,4 +479,11 @@ export async function sendMedia(env, ph, url, fileName, caption = '') {
   if (!env?.GREEN_ID || !url) return false;
   const chatId = '972' + String(ph).replace(/\D/g, '').replace(/^0/, '') + '@c.us', base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
   try { const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendFileByUrl/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, urlFile: url, fileName, ...(caption ? { caption } : {}) }) }); return r.ok; } catch (e) { return false; }
+}
+
+// one reply button under the GIF; pressing it arrives as "1" = confirmation (same as "מאשר הגעה")
+export async function sendOneButton(env, ph, label) {
+  if (!env?.GREEN_ID) return false;
+  const chatId = '972' + String(ph).replace(/\D/g, '').replace(/^0/, '') + '@c.us', base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
+  try { const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendInteractiveButtonsReply/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, body: '👇', buttons: [{ buttonId: '1', buttonText: label }] }) }); return r.ok; } catch (e) { return false; }
 }
