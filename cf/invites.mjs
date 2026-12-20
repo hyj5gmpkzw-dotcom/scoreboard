@@ -110,7 +110,8 @@ export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
 }
 
 // Every cron tick: 19:00 reminder for tomorrow + "client didn't answer" to the coordinator; same-day: 2h before.
-export async function inviteTicks({ docs, st, send }) { st0 = st;
+let env0 = null;
+export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = env;
   const mode = (await st.get('inv:mode')) || 'test'; if (mode !== 'live') return;
   const { date: today, time } = ilNowLocal(), tomorrow = addD(today, 1);
   const reps = Object.fromEntries(Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => [k.slice(5), r]));
@@ -140,6 +141,7 @@ export async function inviteTicks({ docs, st, send }) { st0 = st;
     }
     if (!inv.conf && !inv.nudged && !inv.noWa && cal && !cal.canc && cal.arr !== 1 && workMins(inv.sentAt, Date.now()) >= 180 && dow(today) <= 4 && time >= '08:00' && time < '19:00' && (inv.date > today || hm(inv.time) > hm(time))) {
       inv.nudged = Date.now(); await st.put(k, inv);
+      if (!inv.noGif) await sendMedia(env0, inv.phone, STEP_GIF[2], 'step2.gif'); // the client gets the 'ממתינים לאישור שלך' GIF – no text (Haim 20.12)
       if (rep.phone) await send(rep.phone, `${inv.client} לא הגיב/ה לזימון שלי בוואטסאפ או במייל (פגישה ${fmtDay(inv.date)} ${inv.time}).\nמציע לך להתקשר לוודא ${isFem({ name: inv.client }) ? '' : ''}שראה/תה את ההודעה ששלחו מהחברה, ושיסמן/תסמן שם שמגיע/ה או לייק 👍`);
     }
     if (inv.date === today && !inv.conf && !inv.sameDayAlert && hm(inv.time) - hm(time) <= 120 && hm(inv.time) > hm(time)) { // 2h before – every meeting, also those that got the evening alert
@@ -469,4 +471,12 @@ export function ics(inv) { // add-to-calendar file: time + place only (no person
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//derech-eretz//invite//HE', 'BEGIN:VEVENT', `UID:${inv.taskId}@hmde.co.il`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
     `DTSTART;TZID=Asia/Jerusalem:${st}`, `DTEND;TZID=Asia/Jerusalem:${e}`, 'SUMMARY:פגישה – ח.מ דרך ארץ', 'LOCATION:מגדל H חג׳ג׳ (My Tower)\, קומה 9\, בני ברק', `DESCRIPTION:חניה: חניון בר כוכבא 2 (הסדר פנגו)\nניווט: ${WAZE}`,
     'BEGIN:VALARM', 'TRIGGER:-PT2H', 'ACTION:DISPLAY', 'DESCRIPTION:פגישה – ח.מ דרך ארץ', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+}
+
+// GIFs by step (Haim uploads them by number)
+export const STEP_GIF = { 2: 'https://scoreboard.haimarko-live.workers.dev/brand/step2-waiting.gif' };
+export async function sendMedia(env, ph, url, fileName, caption = '') {
+  if (!env?.GREEN_ID || !url) return false;
+  const chatId = '972' + String(ph).replace(/\D/g, '').replace(/^0/, '') + '@c.us', base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
+  try { const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendFileByUrl/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, urlFile: url, fileName, ...(caption ? { caption } : {}) }) }); return r.ok; } catch (e) { return false; }
 }
