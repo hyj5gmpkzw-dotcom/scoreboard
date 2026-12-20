@@ -1072,8 +1072,10 @@ export class Store extends DurableObject {
   }
   async loginCheck() { // Sun–Thu 10:20 to the group: who has not logged in to Bambi / ToChat yet today (Haim 17.12)
     const { date, time } = ilNow(), s = this.ctx.storage;
-    if (new Date(date + 'T12:00:00Z').getUTCDay() > 4 || time < '10:20' || time > (date === '2026-12-17' ? '11:30' : '10:50') || await s.get('logincheck:' + date)) return;
-    await s.put('logincheck:' + date, Date.now());
+    // Sun–Thu at 10:00 and again at 10:30 (Haim 20.12)
+    const slot = time >= '10:00' && time < '10:25' ? '10' : time >= '10:30' && time < '10:55' ? '1030' : null;
+    if (new Date(date + 'T12:00:00Z').getUTCDay() > 4 || !slot || await s.get('logincheck:' + date + ':' + slot)) return;
+    await s.put('logincheck:' + date + ':' + slot, Date.now());
     const docs = await this.all(), cfg = docs['config/main'] || {}, day = docs['days/' + date] || {}, login = day.login || {}, tc = day.tcActive || {};
     const skip = cfg.noAlert || ['יבגני', 'אייל', 'בן ראובני', 'עידו', 'חיים מרקו'];
     const reps = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.name && r.active !== false && !r.noAlert).map(([k, r]) => ({ id: k.slice(5), ...r }))
