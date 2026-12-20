@@ -141,7 +141,7 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
     }
     if (!inv.conf && !inv.nudged && !inv.noWa && cal && !cal.canc && cal.arr !== 1 && workMins(inv.sentAt, Date.now()) >= 180 && dow(today) <= 4 && time >= '08:00' && time < '19:00' && (inv.date > today || hm(inv.time) > hm(time))) {
       inv.nudged = Date.now(); await st.put(k, inv);
-      if (!inv.noGif) { await sendMedia(env0, inv.phone, STEP_GIF[2], 'step2.mp4'); await new Promise(r => setTimeout(r, 2500)); await sendOneButton(env0, inv.phone, '✅ אני מגיע/ה', '*ממתינים לאישור שלך* 🙏'); } // step 2: the GIF + one button, no text (Haim 20.12)
+      if (!inv.noGif) { if (!(await fwdGif(env0, st0, inv.phone, 2))) await sendMedia(env0, inv.phone, STEP_GIF[2], 'step2.mp4'); await new Promise(r => setTimeout(r, 2500)); await sendOneButton(env0, inv.phone, '✅ אני מגיע/ה', '*ממתינים לאישור שלך* 🙏'); } // step 2: the GIF + one button, no text (Haim 20.12)
       if (rep.phone) await send(rep.phone, `${inv.client} לא הגיב/ה לזימון שלי בוואטסאפ או במייל (פגישה ${fmtDay(inv.date)} ${inv.time}).\nמציע לך להתקשר לוודא ${isFem({ name: inv.client }) ? '' : ''}שראה/תה את ההודעה ששלחו מהחברה, ושיסמן/תסמן שם שמגיע/ה או לייק 👍`);
     }
     if (inv.date === today && !inv.conf && !inv.sameDayAlert && hm(inv.time) - hm(time) <= 120 && hm(inv.time) > hm(time)) { // 2h before – every meeting, also those that got the evening alert
@@ -475,6 +475,13 @@ export function ics(inv) { // add-to-calendar file: time + place only (no person
 
 // GIFs by step (Haim uploads them by number)
 export const STEP_GIF = { 2: 'https://scoreboard.haimarko-live.workers.dev/brand/step2-waiting.mp4' };
+// a real GIF: forward the GIF message Haim sent Johnny from his own app (Green API can't create GIFs, but a forward keeps it); false -> caller falls back to the video
+export async function fwdGif(env, st, ph, step) {
+  try { const g = await st.get('gif:step' + step + 'msg'); if (!g?.id || !env?.GREEN_ID) return false;
+    const chatId = '972' + String(ph).replace(/\D/g, '').replace(/^0/, '') + '@c.us', base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
+    const r = await fetch(`${base}/waInstance${env.GREEN_ID}/forwardMessages/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, chatIdFrom: g.from, messages: [g.id] }) });
+    return r.ok; } catch (e) { return false; }
+}
 export async function sendMedia(env, ph, url, fileName, caption = '') {
   if (!env?.GREEN_ID || !url) return false;
   const chatId = '972' + String(ph).replace(/\D/g, '').replace(/^0/, '') + '@c.us', base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
