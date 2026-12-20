@@ -227,7 +227,7 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     if (first) {
       await markConfirmed(st, inv);
       if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) אישר/ה הגעה בוואטסאפ – אין צורך לוודא שוב 😇`);
-      const card = inv.kind !== 'home' && inv.kind !== 'zoom' && await confirmCard(env, ph, inv); // "הפגישה אושרה ✅" card with ניווט / הוספה ליומן / שינוי מועד (Haim 19.12)
+      const card = inv.kind !== 'home' && inv.kind !== 'zoom' && await confirmCard(env, ph, inv); // "הפגישה אושרה ✅" card with ניווט / הוספה ליומן – NO reschedule button after a confirmation (Haim 20.12)
       if (!inv.email && !inv.askedEmail) { inv.askedEmail = Date.now(); await st.put('inv:' + tid, inv); await send(ph, `${card ? '' : 'מעולה, נתראה! 😇\n'}אני רואה שלא הוצאתי לך זימון במייל 🤓\nאשמח אם תשלח/י לי לפה את המייל שלך ואוציא לנו זימון מסודר`); }
       else if (!isReaction && !card) await send(ph, 'מעולה, נתראה! 😇');
     }
@@ -461,8 +461,7 @@ export async function confirmCard(env, ph, inv) {
     const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendInteractiveButtons/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chatId, header: 'הפגישה אושרה ✅', body, footer: 'ח.מ דרך ארץ', buttons: [
         { type: 'url', buttonId: '1', buttonText: '🚗 ניווט לחניון', url: WAZE },
-        { type: 'url', buttonId: '2', buttonText: '📅 הוספה ליומן', url: `${SITE}/cal/${inv.taskId}.ics` },
-        { type: 'reply', buttonId: '2', buttonText: '🔄 שינוי מועד' }] }) });
+        { type: 'url', buttonId: '2', buttonText: '📅 הוספה ליומן', url: `${SITE}/cal/${inv.taskId}.ics` }] }) });
     const j = await r.json().catch(() => ({})); return !!(r.ok && j.idMessage);
   } catch (e) { return false; }
 }
