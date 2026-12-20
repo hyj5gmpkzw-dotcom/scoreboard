@@ -42,7 +42,7 @@ export async function closeOurOpen(env, clientId, sinceStamp, userId) {
 
 // ---------- reads for Johnny 3 ----------
 export const ph10 = p => { let d = String(p || '').replace(/\D/g, ''); if (d.startsWith('972')) d = '0' + d.slice(3); return d.length >= 9 ? d.slice(-10).replace(/^(?!0)/, '0') : ''; };
-const compactC = r => ({ id: r.client_id, n: [r.fname, r.lname].filter(Boolean).join(' ').trim() || r.name, ph: ph10(r.phone_mobile), ph2: ph10(r.phone_home || r.phone_work), st: r.status_translate || r.status, owner: r.name || r.user_name, med: r.media, rem: (r.remark || '').slice(0, 300), last: r.last_comment_date, cd: r.client_date });
+const compactC = r => r.ClientID ? { id: String(r.ClientID), n: [r.Fname, r.Lname].filter(Boolean).join(' ').trim(), ph: ph10(r.Phone_Mobile), ph2: ph10(r.Phone_Home), owner: String(r.ClientUsers || '').replace(/^(\S+) \1$/, '$1'), ownerId: r.ClientUsersID, cd: r.Date, project: r.Project } : ({ id: r.client_id, n: [r.fname, r.lname].filter(Boolean).join(' ').trim() || r.name, ph: ph10(r.phone_mobile), ph2: ph10(r.phone_home || r.phone_work), st: r.status_translate || r.status, owner: r.name || r.user_name, med: r.media, rem: (r.remark || '').slice(0, 300), last: r.last_comment_date, cd: r.client_date });
 const compactT = r => ({ id: r.task_id, type: r.type, cl: r.client_id, sub: r.subject, msg: (r.message || '').slice(0, 300), st: r.status, start: r.start_date, user: r.user_id });
 export async function liveClient(env, { phone, id }) {
   const t = await call(env, 'clients', 'GetClient', id ? { client_id: id } : { phone_mobile: ph10(phone) });
@@ -54,3 +54,13 @@ const USERS = Object.fromEntries(Object.entries(USER_ID).map(([n, i]) => [i, n])
 const TYPE = { Appointment: 'פגישה', Task: 'משימה', LID: 'ליד', Comments: 'הערה' };
 const dmy = s => s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(2, 4)} ${s.slice(11, 16)}` : '';
 export function taskLine(t) { return `${t.st === 'new' ? '[פתוחה] ' : ''}${dmy(t.start)} · ${TYPE[t.type] || t.type} · ${USERS[t.user] || ''} · ${t.st === 'canceled' ? 'בוטל · ' : ''}${(t.msg || t.sub || '').replace(/\s+/g, ' ').slice(0, 140)}`; }
+
+// add a new lead ("הוספת מתעניין"). Never creates a duplicate: returns { exists } when the phone is already in Bambi.
+export async function addLead(env, { name, phone }) {
+  const ph = ph10(phone); if (!ph) return { error: 'טלפון לא תקין' };
+  const ex = await liveClient(env, { phone: ph }); if (ex.length && ex[0].id) return { exists: ex[0] };
+  const [fname, ...rest] = String(name || '').trim().split(/\s+/);
+  const r = String(await call(env, 'clients', 'Insert', { Data: JSON.stringify({ project_id: +env.BMBY_PROJECT, fname: fname || '', lname: rest.join(' '), phone_mobile: ph, status: 5910 }) }));
+  const now = await liveClient(env, { phone: ph }); if (now.length && now[0].id) return { added: now[0] };
+  return { error: r.slice(0, 200) };
+}
