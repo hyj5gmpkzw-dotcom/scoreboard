@@ -1108,6 +1108,7 @@ export class Store extends DurableObject {
       if (cfg.waGroup) await waSend(this.env, cfg.waGroup, `קובי, מטפל בזה 👍\n❌ מבטל בבמבי את הפגישה של *${m.client}* (${m.time})\n📝 ושם משימה לתאם מחדש\nאעדכן כאן כשבוצע.`);
       return { queued: true, client: m.client, group: !!cfg.waGroup };
     }
+    if (what === 'chenfile') { if (await s.get('once:chenfile')) return { already: true }; await s.put('once:chenfile', 1); await s.put('bambi:jobs', [...((await s.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'cf', status: 'pending', at: new Date().toISOString(), action: 'client-file', chat: OWNER, q: '0547677787', fileName: 'חן' }].slice(-200)); return { queued: true }; }
     if (what === 'gif2') { await s.delete('once:gifBtn2b'); await this.gifBtn2b(); return { sent: true }; } // Haim asked for the sample now
     if (what === 'j3') { const l = (await s.get('j3:shadow')) || []; return { n: l.length, answered: l.filter(x => x.j3).length, errors: l.filter(x => x.err).map(x => String(x.err).slice(0, 120)).slice(-5), withActs: l.filter(x => x.acts?.length).length, byDay: Object.entries(l.reduce((a, x) => { const d = new Date(x.at + 72e5).toISOString().slice(0, 10); a[d] = (a[d] || 0) + 1; return a; }, {})) }; }
     if (what === 'tc') { const d = docs['days/' + ilNow().date] || {}; return { tc: d.tc, tcActive: d.tcActive, tcError: d.tcError, unmatched: d.unmatched, login: Object.fromEntries(Object.entries(d.login || {}).map(([k, v]) => [k, [v.first, v.last]])) }; }
