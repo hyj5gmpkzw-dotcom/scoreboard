@@ -1098,6 +1098,10 @@ export class Store extends DurableObject {
       if (cfg.waGroup) await waSend(this.env, cfg.waGroup, `קובי, מטפל בזה 👍\n❌ מבטל בבמבי את הפגישה של *${m.client}* (${m.time})\n📝 ושם משימה לתאם מחדש\nאעדכן כאן כשבוצע.`);
       return { queued: true, client: m.client, group: !!cfg.waGroup };
     }
+    if (what === 'addprobe') { const B = await import('./bmby.mjs'); const out = {}; try { out.exists = (await B.liveClient(this.env, { phone: '0547677787' })).map(c => ({ id: c.id, st: c.st, owner: c.owner })); } catch (e) { out.existsErr = String(e.message || e); }
+      try { out.fields = String(await B.call(this.env, 'clients', 'GetFields', {})).slice(0, 6000); } catch (e) { out.fieldsErr = String(e.message || e); }
+      try { const r = await fetch('https://www.bmby.com/WebServices/srv/v3/?wsdl'); out.wsdl = (await r.text()).replace(/\s+/g, ' ').match(/<(?:xsd:)?element name="[^"]+"[^>]*>/g)?.join(' ').slice(0, 5000); } catch (e) { out.wsdlErr = String(e.message || e); }
+      return out; }
     if (what === 'gif2') { await s.delete('once:gifBtn2b'); await this.gifBtn2b(); return { sent: true }; } // Haim asked for the sample now
     if (what === 'j3') { const l = (await s.get('j3:shadow')) || []; return { n: l.length, answered: l.filter(x => x.j3).length, errors: l.filter(x => x.err).map(x => String(x.err).slice(0, 120)).slice(-5), withActs: l.filter(x => x.acts?.length).length, byDay: Object.entries(l.reduce((a, x) => { const d = new Date(x.at + 72e5).toISOString().slice(0, 10); a[d] = (a[d] || 0) + 1; return a; }, {})) }; }
     if (what === 'tc') { const d = docs['days/' + ilNow().date] || {}; return { tc: d.tc, tcActive: d.tcActive, tcError: d.tcError, unmatched: d.unmatched, login: Object.fromEntries(Object.entries(d.login || {}).map(([k, v]) => [k, [v.first, v.last]])) }; }
