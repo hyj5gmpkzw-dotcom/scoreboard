@@ -57,7 +57,8 @@ function arrivalRate(docs, id, today) {
 function weekCal(docs, id, from, to) {
   const out = { n: 0, a: 0, c: 0, open: 0, canc: [] };
   for (let d = from; d <= to; d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) if (m.rep === id) {
-    out.n++; if (m.arr === 1) out.a++; else if (m.canc) { out.c++; out.canc.push(m); } else out.open++;
+    const skip = docs['reps/' + id]?.cancSkip || {}; // clients the rep asked to drop from the cancellations list (20.12)
+    out.n++; if (m.arr === 1) out.a++; else if (m.canc) { out.c++; if (!skip[m.ph5] && !skip[m.client]) out.canc.push(m); } else out.open++;
   }
   return out;
 }
@@ -370,7 +371,7 @@ export function cancMorning(docs, repId, today, skip) {
   for (let d = today; d <= addD(today, 30); d = addD(d, 1)) for (const m of docs['days/' + d]?.cal || []) if (m.rep === repId && !m.canc) later.add(m.ph5 || m.client);
   const seen = new Set(), list = [];
   for (let d = addD(today, -1); d >= addD(today, -14); d = addD(d, -1)) for (const m of docs['days/' + d]?.cal || []) {
-    if (m.rep !== repId || !m.canc) continue; const k = m.ph5 || m.client; if (seen.has(k) || later.has(k) || (skip && skip[k])) continue; seen.add(k); list.push({ ...m, date: d });
+    if (m.rep !== repId || !m.canc) continue; const k = m.ph5 || m.client; if (seen.has(k) || later.has(k) || (skip && skip[k]) || rep.cancSkip?.[m.ph5] || rep.cancSkip?.[m.client]) continue; seen.add(k); list.push({ ...m, date: d });
   }
   if (!list.length) return null;
   // arrival rate: last 30 days, meetings that already happened (arrived / (arrived + canceled + no-show))
