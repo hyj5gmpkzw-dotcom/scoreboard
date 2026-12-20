@@ -775,7 +775,7 @@ export class Store extends DurableObject {
   async gifBtn2b() { // Haim 11:30: image alone, then text + button in one bubble – sample
     const st = this.ctx.storage; if (await st.get('once:gifBtn2b')) return; await st.put('once:gifBtn2b', 1);
     const I = await import('./invites.mjs'); await waSend(this.env, OWNER, '🧪 *שלב 2 – גרסה חדשה* 👇');
-    await I.sendMedia(this.env, '0528284022', I.STEP_GIF[2], 'step2.jpg'); await new Promise(r => setTimeout(r, 1200)); await I.sendOneButton(this.env, '0528284022', '✅ אני מגיע/ה', '*ממתינים לאישור שלך* 🙏');
+    await I.sendMedia(this.env, '0528284022', I.STEP_GIF[2], 'step2.mp4'); await new Promise(r => setTimeout(r, 2500)); await I.sendOneButton(this.env, '0528284022', '✅ אני מגיע/ה', '*ממתינים לאישור שלך* 🙏');
   }
   async gifTest2012() { // show Haim how the step-2 GIF arrives on WhatsApp (GIF file and MP4)
     const st = this.ctx.storage; if (await st.get('once:gifTest2012')) return; await st.put('once:gifTest2012', 1);
