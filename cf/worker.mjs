@@ -808,6 +808,57 @@ export class Store extends DurableObject {
     if (!ms.length) L.push('לא הגיעה אף הודעה 👍');
     const t = L.join('\n'); for (let i = 0; i < t.length; i += 3800) await waSend(this.env, OWNER, t.slice(i, i + 3800));
   }
+  async j3Live(rep, chat, text0, quoted, docs) { // Johnny 3 LIVE for the pilot reps (Haim 20.12: מאי + ימית). false -> today's Johnny handles the message
+    const s = this.ctx.storage, cfg = (await s.get('j3:cfg')) || {}; if (!(cfg.live || []).includes(rep.id) || !this.env.ANTHROPIC_API_KEY || !text0) return false;
+    let text = text0; const pb = await s.get('j3:btn:' + chat);
+    if (/^\s*[123]\s*$/.test(text)) { if (pb && Date.now() - pb.at < 6 * 36e5 && pb.b[+text - 1]) { text = pb.b[+text - 1]; await s.delete('j3:btn:' + chat); } else return false; } // a button of today's Johnny
+    else if (/^\s*(כן|לא)[\s.!]*$/.test(text) && !pb) return false;
+    if (/סוד(י)?ות/.test(text)) return false; // NDA flow stays with today's Johnny (permissions + signing flow)
+    const cv = await s.get('assist:conv:' + chat); if (cv && Date.now() - (cv.at || 0) < 40 * 60e3) return false; // in the middle of a flow of today's Johnny
+    const oa = await s.get('offask:' + chat); if (oa && Date.now() - oa.at < 3 * 36e5) return false;
+    const dc = await s.get('docs:conv:' + chat); if (dc && Date.now() - (dc.at || 0) < 60 * 60e3) return false;
+    const now = ilNow(), dayK = 'j3:n:' + now.date, n = (await s.get(dayK)) || 0; if (n >= (cfg.max || 150)) return false; await s.put(dayK, n + 1);
+    const { isAgent } = await import('./johnny.mjs'), B = await import('./bmby.mjs'), env = this.env, first = String(rep.name || '').split(' ')[0];
+    const c2 = (await s.get('c2:' + chat)) || [];
+    const hist = c2.slice(-16, -1).map(x => `${new Date(x.at + 2 * 36e5).toISOString().slice(11, 16)} ${x.r === 'j' ? "ג'וני" : 'הוא'}: ${String(x.t).slice(0, 300)}`).join('\n');
+    const findM = id => { for (const [k, d] of Object.entries(docs)) if (k.startsWith('days/')) { const m = (d.cal || []).find(x => String(x.taskId) === String(id)); if (m) return { ...m, date: k.slice(5) }; } return null; };
+    const own = m => m.rep === rep.id || (m.users || []).includes(rep.id);
+    const NOT_OWN = 'אסור: הפגישה/הליד לא על שם העובד. אל תבצע. ענה לעובד: "אני צריך לבדוק עם עידו או חיים כי הליד לא עליך. מאשר איתם את זה ומעדכן אותך" וקרא ל-notify haim.';
+    let toldHaim = false, acted = false;
+    const queue = async job => { const jobs = (await s.get('bambi:jobs')) || []; if (jobs.some(j => j.action === job.action && String(j.meeting?.taskId) === String(job.meeting.taskId) && j.status === 'pending')) return false; jobs.push({ id: Date.now().toString(36) + 'j3', status: 'pending', at: new Date().toISOString(), rep: rep.id, repName: rep.name, chat, by: "ג׳וני", ...job }); await s.put('bambi:jobs', jobs.slice(-200)); return true; };
+    const exec = async (name, a) => {
+      if (name === 'old_johnny') { const sb = { typeWebhook: 'incomingMessageReceived', idMessage: 'j3-' + Date.now(), timestamp: Math.floor(Date.now() / 1000), senderData: { chatId: chat, sender: chat, senderName: rep.name }, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: String(a.text || text).slice(0, 800) } } }; await waIncoming(env, docs, sb, s, (c, x, w) => this.approve(c, x, w)); acted = true; return 'הועבר – המנוע הישן עונה לעובד ישירות.'; }
+      if (name === 'notify') { const cfgm = docs['config/main'] || {};
+        if (a.to === 'haim') { if (toldHaim) return 'כבר הועבר לחיים'; toldHaim = true; const item = { q: `📨 *${rep.name}* ביקש/ה:\n"${text.slice(0, 500)}"\n\n🤖 ${String(a.text || '').slice(0, 400)}`, kind: 'approve', data: { repChat: chat, repName: rep.name, repFirst: first, text: text.slice(0, 800) } }; const of = await J2.offerPush(OWNER, item); if (of.items.length === 1) await waSend0(env, OWNER, offerText(item)); return 'הועבר לחיים עם כפתורי מאושר / לא מאושר'; }
+        if (a.to === 'ido') { if (cfgm.idoPhone) await waSend0(env, cfgm.idoPhone, `📨 *${rep.name}*: ${String(a.text || '').slice(0, 600)}`); return 'נשלח לעידו'; }
+        if (a.to === 'managers') { for (const ph of mgrTargets(docs, [cfgm.mgrPhone, cfgm.idoPhone, cfgm.partnerPhone])) await waSend0(env, ph, `🤖 ג'וני 3 · ${rep.name}:\n${String(a.text || '').slice(0, 600)}`); return 'נשלח למנהלים'; }
+        return 'לא רלוונטי לשולח הזה'; }
+      const k = a.kind, x = a.args || {};
+      if (['confirm_arrival', 'cancel_meeting', 'move_meeting'].includes(k)) {
+        const m = findM(x.taskId); if (!m) return 'לא נמצאה פגישה עם taskId כזה ביומן. שלוף שוב עם meetings.'; if (!own(m)) return NOT_OWN;
+        if (k === 'confirm_arrival') { const { markConf } = await import('./confirm.mjs'); await markConf(s, m); acted = true; return `סומן אישור הגעה ל-${m.client} (${m.date} ${m.time}) ✅`; }
+        if (m.date < now.date) return 'הפגישה כבר עברה – לא מבטלים/מזיזים פגישה מהעבר.';
+        if (k === 'cancel_meeting') { let td = new Date(Date.parse(now.date + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10); while (new Date(td + 'T12:00:00Z').getUTCDay() > 4) td = new Date(Date.parse(td + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
+          const ok = await queue({ action: 'cancel', meeting: m, taskDate: td, taskTime: '10:30', notes: String(x.notes || 'הלקוח ביטל').slice(0, 300), taskNote: `ביטל פגישה – ${String(x.notes || '').slice(0, 200)} – לתאם אותו מחדש`, what: 'ביטול הפגישה + משימה לתאם מחדש' }); acted = true;
+          return ok ? `נשלח לרובוט: ביטול הפגישה של ${m.client} (${m.date} ${m.time}) + משימה לתאם מחדש ל-${td} 10:30. כתוב לעובד שאתה מבצע ושתעדכן כשבוצע.` : 'כבר יש ביטול בביצוע לפגישה הזו.'; }
+        if (!/^\d{4}-\d\d-\d\d$/.test(x.date || '') || !/^\d{1,2}:\d\d$/.test(x.time || '')) return 'חסר date (YYYY-MM-DD) או time (HH:MM) תקינים.'; if (x.date < now.date) return 'אי אפשר להזיז לתאריך שעבר.';
+        const nt = String(x.time).padStart(5, '0'), same = x.date === m.date; if (same && nt === m.time) return 'זה כבר המועד של הפגישה.';
+        const ok = await queue({ action: same ? 'time' : 'day', meeting: m, newDate: x.date, newTime: nt, notes: String(x.notes || '').slice(0, 300), what: `להזיז את הפגישה ל-${x.date.split('-').reverse().join('.')} ${nt}` }); acted = true;
+        return ok ? `נשלח לרובוט: הזזת הפגישה של ${m.client} מ-${m.date} ${m.time} ל-${x.date} ${nt}. כתוב לעובד שאתה מבצע ושתעדכן כשבוצע.` : 'כבר יש הזזה בביצוע לפגישה הזו.'; }
+      if (k === 'give_phone') { const uid = B.USER_ID[rep.name] || B.USER_ID[first]; const c = (await B.liveClient(env, { id: x.client_id }))[0]; if (!c || !c.id) return 'הלקוח לא נמצא בבמבי.'; if (!uid || String(c.ownerId) !== String(uid)) return NOT_OWN; return `טלפון של ${c.n}: ${c.ph || c.ph2 || 'אין טלפון בתיק'}`; }
+      return 'אין ביצוע ישיר ל-kind הזה. השתמש ב-old_johnny עם ניסוח מלא של הבקשה.';
+    };
+    const J3 = await import('./j3/brain.mjs'); const r = await J3.run(env, { docs, sender: { rep, role: isAgent(rep) ? 'סוכן' : 'מתאם פגישות' }, chat, text, quoted, history: hist, now, exec });
+    const item = { at: Date.now(), live: 1, who: rep.name, text: text.slice(0, 400), old: '', j3: r.reply ? { t: String(r.reply.text || '').slice(0, 800), b: r.reply.buttons } : null, acts: (r.log || []).filter(x => /^(act|notify|old_johnny)$/.test(x.tool)).map(x => x.tool === 'act' ? `⚙️ ${x.kind} ${JSON.stringify(x.args || {}).slice(0, 100)} → ${x.res || ''}` : x.tool === 'notify' ? `📣 ל${x.to}: ${String(x.text).slice(0, 120)}` : `↪️ לג'וני הישן: ${String(x.text).slice(0, 120)}`), err: r.error };
+    const list = (await s.get('j3:shadow')) || []; list.push(item); await s.put('j3:shadow', list.slice(-300));
+    if (r.handed) return true;
+    const rt = String(r.reply?.text || '').trim();
+    if (r.error || !rt) { if (acted || toldHaim) { await waSend0(env, chat, toldHaim ? 'העברתי לחיים לאישור 🙏 אעדכן אותך' : '👍 מטפל בזה, אעדכן'); return true; } return false; }
+    const bs = (r.reply.buttons || []).map(x => String(x).slice(0, 25)).filter(Boolean).slice(0, 3);
+    if (bs.length >= 2) { await s.put('j3:btn:' + chat, { at: Date.now(), b: bs }); await (toldHaim ? waSend0 : waSend)(env, chat, `${rt}\n\n${bs.map((x, i) => `${i + 1}. ${x}`).join('\n')}`); }
+    else { await s.delete('j3:btn:' + chat); await (toldHaim ? waSend0 : waSend)(env, chat, rt); }
+    return true;
+  }
   async j3Shadow(chat, text, quoted, b) { // Johnny 3 in shadow mode: answers only into a log; Haim gets a digest (17.12)
     if (!text || b?.typeWebhook !== 'incomingMessageReceived' || !chat.endsWith('@c.us') || !this.env.ANTHROPIC_API_KEY) return;
     const s = this.ctx.storage, cfg0 = (await s.get('j3:cfg')) || {}; if (cfg0.off) return;
@@ -832,7 +883,7 @@ export class Store extends DurableObject {
     const slot = date + ':' + Math.floor(+time.slice(0, 2) / 2); if (await s.get('j3:dg:' + slot)) return;
     const last = (await s.get('j3:dgAt')) || Date.now() - 2 * 36e5, items = ((await s.get('j3:shadow')) || []).filter(x => x.at > last); if (!items.length) return;
     await s.put('j3:dg:' + slot, 1); await s.put('j3:dgAt', Date.now());
-    const t = [`🧪 *ג'וני 3 – מצב צל* (${items.length} הודעות)`, 'מה ג׳וני 3 *היה* עונה – לא נשלח לאף אחד', ...items.map(x => `\n━━━━━━━━\n👤 *${x.who}* (${new Date(x.at + 2 * 36e5).toISOString().slice(11, 16)}):\n"${x.text}"\n\n🤖 *היום:* ${x.old || '(לא ענה)'}\n\n🆕 *ג׳וני 3:* ${x.err ? '⚠️ ' + x.err : (x.j3?.t || '(לא ענה)') + (x.j3?.b?.length ? `\n[${x.j3.b.join(' | ')}]` : '')}${x.acts.length ? '\n' + x.acts.join('\n') : ''}`)].join('\n');
+    const t = [`🧪 *ג'וני 3 – מצב צל* (${items.length} הודעות)`, 'מה ג׳וני 3 *היה* עונה – לא נשלח לאף אחד', ...items.map(x => `\n━━━━━━━━\n👤 *${x.who}* (${new Date(x.at + 2 * 36e5).toISOString().slice(11, 16)}):\n"${x.text}"\n\n🤖 *היום:* ${x.live ? '— 🟢 *חי:* ג׳וני 3 ענה בפועל' : (x.old || '(לא ענה)')}\n\n🆕 *ג׳וני 3:* ${x.err ? '⚠️ ' + x.err : (x.j3?.t || '(לא ענה)') + (x.j3?.b?.length ? `\n[${x.j3.b.join(' | ')}]` : '')}${x.acts.length ? '\n' + x.acts.join('\n') : ''}`)].join('\n');
     for (let i = 0; i < t.length; i += 3800) await waSend(this.env, OWNER, t.slice(i, i + 3800));
   }
   async icsFor(taskId) { const inv = await this.ctx.storage.get('inv:' + taskId); if (!inv?.date || !inv.time) return null; const { ics } = await import('./invites.mjs'); return ics(inv); }
@@ -874,6 +925,7 @@ export class Store extends DurableObject {
     const q = md.quotedMessage ? String(md.quotedMessage.textMessage || md.quotedMessage.extendedTextMessage?.text || md.quotedMessage.caption || md.quotedMessage.text || '') : '';
     const rep2 = b?.typeWebhook === 'incomingMessageReceived' && chat.endsWith('@c.us') && chat !== OWNER && txt ? Object.entries(docs0).filter(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat).map(([k, r]) => ({ ...r, id: k.slice(5) }))[0] : null;
     if (b?.typeWebhook === 'incomingMessageReceived' && chat.endsWith('@c.us') && txt) { try { await J2.logMsg(chat, 'u', txt, q); } catch (e) {} }
+    if (rep2) { let done = false; try { done = await this.j3Live(rep2, chat, txt, q, docs0); } catch (er) { await s.put('j3:liveErr', { at: new Date().toISOString(), err: String(er && er.stack || er).slice(0, 500) }); } if (done) return; }
     if (rep2) OUTCAP.set(chat, { out: [], held: [] });
     try { return await waIncoming(this.env, docs0, b, s, (c, a, w) => this.approve(c, a, w)); }
     catch (e) { await s.put('wa:lastErr', { at: new Date().toISOString(), err: String(e && e.stack || e).slice(0, 800) }); throw e; }
@@ -1109,6 +1161,9 @@ export class Store extends DurableObject {
       return { queued: true, client: m.client, group: !!cfg.waGroup };
     }
     if (what === 'chenfile') { if (await s.get('once:chenfile')) return { already: true }; await s.put('once:chenfile', 1); await s.put('bambi:jobs', [...((await s.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'cf', status: 'pending', at: new Date().toISOString(), action: 'client-file', chat: OWNER, q: '0547677787', fileName: 'חן' }].slice(-200)); return { queued: true }; }
+    if (what === 'j3pilot') { const c = (await s.get('j3:cfg')) || {}; c.live = ['r1j6q2em', 'r1bvnxjz']; await s.put('j3:cfg', c); return { live: c.live.map(id => docs['reps/' + id]?.name), key: !!this.env.ANTHROPIC_API_KEY }; }
+    if (what === 'j3off') { const c = (await s.get('j3:cfg')) || {}; c.live = []; await s.put('j3:cfg', c); return { live: [] }; }
+    if (what === 'j3live') { return { cfg: await s.get('j3:cfg'), err: await s.get('j3:liveErr'), last: ((await s.get('j3:shadow')) || []).filter(x => x.live).slice(-8) }; }
     if (what === 'gif2') { await s.delete('once:gifBtn2b'); await this.gifBtn2b(); return { sent: true }; } // Haim asked for the sample now
     if (what === 'j3') { const l = (await s.get('j3:shadow')) || []; return { n: l.length, answered: l.filter(x => x.j3).length, errors: l.filter(x => x.err).map(x => String(x.err).slice(0, 120)).slice(-5), withActs: l.filter(x => x.acts?.length).length, byDay: Object.entries(l.reduce((a, x) => { const d = new Date(x.at + 72e5).toISOString().slice(0, 10); a[d] = (a[d] || 0) + 1; return a; }, {})) }; }
     if (what === 'tc') { const d = docs['days/' + ilNow().date] || {}; return { tc: d.tc, tcActive: d.tcActive, tcError: d.tcError, unmatched: d.unmatched, login: Object.fromEntries(Object.entries(d.login || {}).map(([k, v]) => [k, [v.first, v.last]])) }; }
