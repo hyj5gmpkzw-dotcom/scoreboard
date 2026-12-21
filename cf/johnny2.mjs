@@ -345,7 +345,8 @@ export async function unanswered(env, docs, send, owner) {
 
 export async function lastUser(chat) { const a = (await ST.get('c2:' + chat)) || []; for (let i = a.length - 1; i >= 0; i--) if (a[i].r === 'u') return a[i]; return null; }
 export async function miniDocs() { const o = { 'config/main': (await ST.get('doc:config/main')) || {} }; for (const [k, v] of await ST.list({ prefix: 'doc:reps/' })) o[k.slice(4)] = v; return o; }
-export async function offerPush(chat, item) { const of = (await ST.get('offer:' + chat)) || { items: [] }; of.items.push(item); of.at = Date.now(); await ST.put('offer:' + chat, of); return of; }
+export async function offerPush(chat, item) { // Haim 21.12 "לא העביר לי שום בקשה": a stale/unanswered queue used to swallow new requests. Now: stale (>36h) dropped, the new one goes FIRST and is always sent, so the buttons Haim taps answer the message he just got
+  const of0 = (await ST.get('offer:' + chat)) || { items: [] }, of = { items: Date.now() - (of0.at || 0) < 36 * 36e5 ? (of0.items || []) : [] }; of.items.unshift(item); of.at = Date.now(); await ST.put('offer:' + chat, of); return of; }
 // A meeting of this rep, named in Johnny's own message, still waiting for the client's answer -> buttons "אישרה / ביטלה" (Haim 19.12)
 export async function waitingMeeting(chat, message) {
   const reps = await miniDocs(), repE = Object.entries(reps).find(([k, v]) => k.startsWith('reps/') && v.phone && ('972' + String(v.phone).replace(/\D/g, '').replace(/^0/, '') + '@c.us') === chat); if (!repE) return null;
