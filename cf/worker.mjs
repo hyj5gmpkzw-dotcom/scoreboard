@@ -28,6 +28,14 @@ const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) 
 // "…\n1. כן\n2. לא" -> header + body + up to 3 big reply buttons (ids "1".."3", so every existing flow keeps working)
 // The robot's key: the Cloudflare secret, or a second key Haim makes from WhatsApp for a new robot computer (16.12, home PC down)
 async function robotOk(k, env, db) { if (!k) return false; if (env.ROBOT_TOKEN && k === env.ROBOT_TOKEN) return true; const t2 = await db.robotKey2(); return !!t2 && k === t2; }
+const offerId = it => (it.id ||= Date.now().toString(36) + Math.random().toString(36).slice(2, 6), it.id);
+async function sendOffer(env, chat, it) { // Haim 21.12: every approval carries its own buttons (ok_<id> / no_<id>) – a tap can never run a different request
+  const id = offerId(it), ap = it.kind === 'approve';
+  try { const r = await fetch(`${greenBase(env)}/sendInteractiveButtonsReply/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ chatId: waChat(chat), body: String(it.q).slice(0, 1000), footer: 'לחץ על אחת האפשרויות 👇', buttons: [{ buttonId: 'ok_' + id, buttonText: ap ? '✅ מאושר' : '✅ כן' }, { buttonId: 'no_' + id, buttonText: ap ? '❌ לא מאושר' : '❌ לא' }] }) });
+    const j = await r.json().catch(() => ({})); if (r.ok && j.idMessage) return { ok: true }; } catch (e) {}
+  return waSend0(env, chat, offerText(it));
+}
 const offerText = it => it.kind === 'approve' ? `${it.q}\n\n1. ✅ מאושר\n2. ❌ לא מאושר` : `${it.q}\n\n1. כן\n2. לא`;
 async function runOffer(env, store, docs, chat, it) {
   const d = it.data || {};
@@ -84,7 +92,7 @@ async function waSend(env, to, message, quotedMessageId) {
         const rep = Object.entries(db).find(([k, v]) => k.startsWith('reps/') && v.phone && waChat(v.phone) === chatId)?.[1], u = await J2.lastUser(chatId);
         const t = `📨 *${rep?.name || chatId.replace('@c.us', '')}* ביקש/ה:\n"${String(u?.t || '').slice(0, 500)}"\n\n🤖 ג'וני ענה לו/ה שזה מועבר אליכם – מחכה להחלטה שלכם 🙏\n(אפשר לענות לי כאן מה לעשות)`;
         const item = { q: t.replace(/\n\n🤖[\s\S]*$/, '\n\n🤖 ג\'וני ענה לו/ה שזה מחכה לאישור שלך'), kind: 'approve', data: { repChat: chatId, repName: rep?.name || '', repFirst: String(rep?.name || '').split(' ')[0], text: String(u?.t || '').slice(0, 800) } };
-        await J2.offerPush(OWNER, item); await waSend0(env, OWNER, offerText(item)); // buttons: מאושר / לא מאושר (19.12)
+        await J2.offerPush(OWNER, item); await sendOffer(env, OWNER, item); // buttons: מאושר / לא מאושר (19.12)
         if (/עידו/.test(message) && cfg.idoPhone) await waSend0(env, cfg.idoPhone, t);
       }
     }
@@ -287,10 +295,13 @@ async function waIncoming(env, docs, body, store, approveFn) {
     }
   }
   { const of = await store.get('offer:' + chat); // a yes/no question Johnny asked (buttons) – handled before anything else (16.12 catch-up)
-    if (of && of.items?.length && Date.now() - of.at < 36 * 36e5 && /^\s*(1|2|כן|לא)[\s!.]*$/.test(text)) {
-      const yes = /^\s*(1|כן)/.test(text), it = of.items.shift();
+    const mm = /^\s*(ok|no)_([a-z0-9]+)\s*$/.exec(text || ''), typed = /^\s*(1|2|כן|לא)[\s!.]*$/.test(text || '');
+    if (mm && !(of?.items || []).some(x => x.id === mm[2])) { await waSend0(env, chat, 'ℹ️ הבקשה הזו כבר טופלה – לא עשיתי כלום'); return; }
+    if (of && of.items?.length && (mm || (typed && Date.now() - of.at < 36 * 36e5))) {
+      if (!mm && of.items.length > 1) { await waSend0(env, chat, '👇 יש כמה בקשות פתוחות – לחץ על הכפתור שמתחת לבקשה עצמה, כדי שלא אבצע בקשה אחרת בטעות'); return; } // Haim 21.12
+      const idx = mm ? of.items.findIndex(x => x.id === mm[2]) : 0, yes = mm ? mm[1] === 'ok' : /^\s*(1|כן)/.test(text), it = of.items.splice(idx, 1)[0];
       if (yes) await runOffer(env, store, docs, chat, it); else { await waSend(env, chat, '👍 בסדר, לא נוגע בזה'); if (it.kind === 'approve' && it.data?.repChat) await waSend(env, it.data.repChat, `ℹ️ חיים לא אישר את הבקשה:\n"${String(it.data.text).slice(0, 200)}"`); }
-      if (of.items.length) { of.at = Date.now(); await store.put('offer:' + chat, of); await waSend(env, chat, offerText(of.items[0])); } else await store.delete('offer:' + chat);
+      if (of.items.length) { of.at = Date.now(); await store.put('offer:' + chat, of); } else await store.delete('offer:' + chat); // no automatic re-send of old requests (Haim 21.12: stale ones surfaced and ran)
       return;
     } }
   if (chat !== OWNER && chat.endsWith('@c.us') && text) { // arrival confirmations + corrections ("לא משימה") – before any other flow (Haim 16.12)
@@ -701,7 +712,7 @@ export class Store extends DurableObject {
     if (Date.now() > Date.parse('2026-12-21T16:00:00Z')) return;
     const chat = '972559955589@c.us', t = 'תבדוק אם נטע נעמי 0523454066 אישרה את הפגישה. הליד על שם מאי – אני מנהלת המכירות שצריכה להיפגש איתה';
     const item = { q: `📨 *ימית* ביקשה (08:22):\n"${t}"\n\n🤖 הליד על שם מאי – ג'וני ענה לה שזה מחכה לאישור שלך\n(סליחה, הבקשה נתקעה ולא הגיעה אליך)`, kind: 'approve', data: { repChat: chat, repName: 'ימית', repFirst: 'ימית', text: t } };
-    await J2.offerPush(OWNER, item); await waSend0(this.env, OWNER, offerText(item));
+    await J2.offerPush(OWNER, item); await sendOffer(this.env, OWNER, item);
   }
   async yamitRon1712() { // Haim 19:17 "לשלוח סודיות ולהעלות סודיות": Yamit's requests from the outage for רון גולן 054-3325388
     const st = this.ctx.storage; if (await st.get('once:yamitRon1712')) return; await st.put('once:yamitRon1712', 1);
@@ -836,7 +847,7 @@ export class Store extends DurableObject {
     const exec = async (name, a) => {
       if (name === 'old_johnny') { const sb = { typeWebhook: 'incomingMessageReceived', idMessage: 'j3-' + Date.now(), timestamp: Math.floor(Date.now() / 1000), senderData: { chatId: chat, sender: chat, senderName: rep.name }, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: String(a.text || text).slice(0, 800) } } }; await waIncoming(env, docs, sb, s, (c, x, w) => this.approve(c, x, w)); acted = true; return 'הועבר – המנוע הישן עונה לעובד ישירות.'; }
       if (name === 'notify') { const cfgm = docs['config/main'] || {};
-        if (a.to === 'haim') { if (toldHaim) return 'כבר הועבר לחיים'; toldHaim = true; const item = { q: `📨 *${rep.name}* ביקש/ה:\n"${text.slice(0, 500)}"\n\n🤖 ${String(a.text || '').slice(0, 400)}`, kind: 'approve', data: { repChat: chat, repName: rep.name, repFirst: first, text: text.slice(0, 800) } }; await J2.offerPush(OWNER, item); await waSend0(env, OWNER, offerText(item)); return 'הועבר לחיים עם כפתורי מאושר / לא מאושר'; }
+        if (a.to === 'haim') { if (toldHaim) return 'כבר הועבר לחיים'; toldHaim = true; const item = { q: `📨 *${rep.name}* ביקש/ה:\n"${text.slice(0, 500)}"\n\n🤖 ${String(a.text || '').slice(0, 400)}`, kind: 'approve', data: { repChat: chat, repName: rep.name, repFirst: first, text: text.slice(0, 800) } }; await J2.offerPush(OWNER, item); await sendOffer(env, OWNER, item); return 'הועבר לחיים עם כפתורי מאושר / לא מאושר'; }
         if (a.to === 'ido') { if (cfgm.idoPhone) await waSend0(env, cfgm.idoPhone, `📨 *${rep.name}*: ${String(a.text || '').slice(0, 600)}`); return 'נשלח לעידו'; }
         if (a.to === 'managers') { for (const ph of mgrTargets(docs, [cfgm.mgrPhone, cfgm.idoPhone, cfgm.partnerPhone])) await waSend0(env, ph, `🤖 ג'וני 3 · ${rep.name}:\n${String(a.text || '').slice(0, 600)}`); return 'נשלח למנהלים'; }
         return 'לא רלוונטי לשולח הזה'; }
@@ -927,7 +938,6 @@ export class Store extends DurableObject {
       }
     }
     // Johnny 2 shadow: remember the conversation, then decide in parallel to old Johnny (logged only)
-    try { this.ctx.waitUntil(this.yamitNeta2112().catch(() => {})); } catch (e) {} // send it on the first incoming message, not only on the 15-min cron
     const docs0 = await this.all(), chat = b?.senderData?.chatId || '', md = b?.messageData || {};
     const txt = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
     const q = md.quotedMessage ? String(md.quotedMessage.textMessage || md.quotedMessage.extendedTextMessage?.text || md.quotedMessage.caption || md.quotedMessage.text || '') : '';
@@ -1257,7 +1267,7 @@ export class Store extends DurableObject {
       '972506904454@c.us': [{ q: 'מאי, היי 👋\n🔧 *השלמה ממה שנתקע היום*\n\n📝 ביקשת הסכם סודיות ל*נטע נעמי* (052-3454066)\nחיים אישר ✅\n\nלשלוח לה עכשיו?', kind: 'nda', data: { phone: '0523454066', name: 'נטע נעמי', repId: 'r1j6q2em', repName: 'מאי' } }],
       '972526434741@c.us': [{ q: 'יאשה, היי 👋\n🔧 *השלמה ממה שנתקע היום*\n\n⏰ ביקשת בבוקר תזכורת להתקשר ל*פבל טיטוב* ב-18:30\n\nלהזכיר לך כאן ב-18:30?', kind: 'remind', data: { at: '2026-12-16T18:30', text: '⏰ תזכורת: להתקשר עכשיו ל*פבל טיטוב* 📞\n(יש לו פגישה מחר, חמישי 17.12 בשעה 17:30)', ok: '⏰ סגור – אזכיר לך ב-18:30' } }],
     };
-    for (const [chat, items] of Object.entries(offers)) { await s.put('offer:' + chat, { at: Date.now(), items }); await waSend(this.env, chat, offerText(items[0])); }
+    for (const [chat, items] of Object.entries(offers)) { items.forEach(offerId); await s.put('offer:' + chat, { at: Date.now(), items }); await sendOffer(this.env, chat, items[0]); }
     await waSend(this.env, '972559955589@c.us', 'ימית, לשאלה שלך מקודם 🙏\n\n🕖 אישור הגעה ללקוחות של מחר יוצא *כל ערב ב-19:00*\n⏳ מי שלא אישר תוך 3 שעות עבודה מהזימון – את מקבלת ממני תזכורת להתקשר\n⏰ ובאותו יום – התראה שעתיים לפני הפגישה אם עדיין לא אישר');
   }
   async j2Nightly() { // weekly audit (Haim 16.12): Friday 22:00, the whole week (Sat–Fri); the daily audit was cancelled
@@ -1266,7 +1276,7 @@ export class Store extends DurableObject {
     if (new Date(date + 'T12:00:00Z').getUTCDay() !== 5 || time < '22:00' || time > '23:45' || await s.get('audit:week:' + date)) return; await s.put('audit:week:' + date, Date.now());
     const r = await J2.audit(this.env, await this.all(), { since: Date.now() - 7 * 864e5 }); if (!r) return;
     for (let i = 0; i < r.text.length; i += 3800) await waSend(this.env, OWNER, r.text.slice(i, i + 3800));
-    if (r.items.length) { const of = (await s.get('offer:' + OWNER)) || { items: [] }; const fresh = !of.items.length; of.items.push(...r.items); of.at = Date.now(); await s.put('offer:' + OWNER, of); if (fresh) await waSend(this.env, OWNER, offerText(of.items[0])); }
+    if (r.items.length) { const of = (await s.get('offer:' + OWNER)) || { items: [] }; const fresh = !of.items.length; r.items.forEach(offerId); of.items.push(...r.items); of.at = Date.now(); await s.put('offer:' + OWNER, of); if (fresh) await sendOffer(this.env, OWNER, of.items[0]); }
   }
   async anomalyTick() { // Sun–Thu 13:00 – Haim + Ido, private
     const { date, time } = ilNow(), st = this.ctx.storage; if (new Date(date + 'T12:00:00Z').getUTCDay() > 4 || time < '13:00' || time > '14:00' || await st.get('anom:' + date)) return; await st.put('anom:' + date, 1);
