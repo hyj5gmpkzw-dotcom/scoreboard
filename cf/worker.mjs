@@ -708,13 +708,15 @@ export class Store extends DurableObject {
     return docs;
   }
   async read() { return this.all(); }
+  async ndaRes() { return this.ctx.storage.get('ndaYamit:res'); }
   async ndaYamit2112() { // Haim 10:13: send Yamit an NDA with an open form; when she signs – the signed copy back to her on WhatsApp
-    const st = this.ctx.storage; if (await st.get('once:ndaYamit2112')) return; await st.put('once:ndaYamit2112', 1);
+    const st = this.ctx.storage; if (await st.get('once:ndaYamit2112c')) return; await st.put('once:ndaYamit2112c', 1); // Haim asked again 10:32
     if (Date.now() > Date.parse('2026-12-21T16:00:00Z')) return;
     const chat = '972559955589@c.us', E = await import('./esign.mjs'), rec = await E.createSign(st, { phone: '0559955589', name: '', chat, mode: 'wa', repName: 'חיים' });
     const link = `${(await st.get('sign:base')) || 'https://scoreboard.haimarko-live.workers.dev'}/s/${rec.token}`;
     const r = await waSend0(this.env, chat, `${BRAND}היי ימית 😇\nמצורף הסכם הסודיות של ח.מ דרך ארץ לחתימה דיגיטלית.\nלוקח פחות מ־2 דקות – רק להכין צילום של תעודת זהות / דרכון / רישיון נהיגה 🪪\n\n${link}\n\n⏳ הקישור בתוקף לשעה.\nאחרי החתימה ההסכם החתום יגיע אלייך לכאן בווטסאפ ✅`);
-    await waSend0(this.env, OWNER, r.ok ? '✍️ שלחתי לימית הסכם סודיות לחתימה (קישור פתוח, בתוקף לשעה).\nכשתחתום – ההסכם החתום + צילום התעודה יגיעו אליה בווטסאפ ✅' : '❌ לא הצלחתי לשלוח לימית את ההסכם: ' + (r.error || ''));
+    const r2 = await waSend0(this.env, OWNER, r.ok ? '✍️ שלחתי לימית הסכם סודיות לחתימה (קישור פתוח, בתוקף לשעה).\nכשתחתום – ההסכם החתום + צילום התעודה יגיעו אליה בווטסאפ ✅' : '❌ לא הצלחתי לשלוח לימית את ההסכם: ' + (r.error || ''));
+    await st.put('ndaYamit:res', { at: new Date().toISOString(), yamit: r, haim: r2, prev: await st.get('once:ndaYamit2112') || null });
   }
   async fix2112b() { // Haim 09:28: an old queued item (Dror "עובד מחובר") ran on his tap -> clear the old queue, re-send only Yamit's request with its own buttons
     const st = this.ctx.storage; if (await st.get('once:fix2112b')) return; await st.put('once:fix2112b', 1);
@@ -1657,7 +1659,7 @@ export default {
     const db = env.DB.get(env.DB.idFromName('main'));
 
     if (p === '/api/db') {
-      if (req.method === 'GET') { try { await db.ndaYamit2112(); } catch (e) {} return json({ docs: await db.read() }); } // once-guarded; the TV polls this every minute
+      if (req.method === 'GET') { let nr = null; try { await db.ndaYamit2112(); nr = await db.ndaRes(); } catch (e) { nr = String(e && e.message || e); } return json({ _nda: nr, docs: await db.read() }); } // once-guarded; the TV polls this every minute
       if (req.method !== 'POST') return json({ error: 'method' }, 405);
       if (!await isAdmin(req, env)) return json({ error: 'unauthorized' }, 401);
       const b = await req.json().catch(() => null);
