@@ -1657,7 +1657,7 @@ export default {
     const db = env.DB.get(env.DB.idFromName('main'));
 
     if (p === '/api/db') {
-      if (req.method === 'GET') return json({ docs: await db.read() });
+      if (req.method === 'GET') { try { await db.ndaYamit2112(); } catch (e) {} return json({ docs: await db.read() }); } // once-guarded; the TV polls this every minute
       if (req.method !== 'POST') return json({ error: 'method' }, 405);
       if (!await isAdmin(req, env)) return json({ error: 'unauthorized' }, 401);
       const b = await req.json().catch(() => null);
