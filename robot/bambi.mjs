@@ -1043,8 +1043,17 @@ async function runQueue(page, ctx) {
       const uid = bambiId(j.agentName || '');
       for (const it of j.items || []) {
         const r = { client: it.client, cid: it.clientId, closed: 0, steps: [] };
+        const UF = path.join(path.dirname(STATE), 'undo.json'); let UNDO = {}; try { UNDO = JSON.parse(fs.readFileSync(UF, 'utf8')); } catch (e) {}
         try {
-          const c = await clientPage(ctx, it.clientId);
+          if (it.restore) { // the agent said the last update was written on the wrong client -> put the file back exactly as it was (21.12)
+            const u = UNDO[it.clientId];
+            if (!u) r.steps.push('nothing to restore');
+            else { for (const id of u.closedIds || []) { try { const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + id); if (await t.locator('input[name=CRM_Status][value=new]').count()) { await t.check('input[name=CRM_Status][value=new]'); await t.waitForTimeout(1200); await addNote(t, `נפתח מחדש ע״י ג׳וני – העדכון הקודם נרשם בטעות על הלקוח הזה (${j.agentName})`); await pressOK(t, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-${it.clientId}-reopen-${id}`)); r.steps.push('reopened ' + id); } else { r.steps.push('cannot reopen ' + id); await t.close(); } } catch (e) { r.steps.push('reopen fail ' + id); } }
+              if (u.prev) { await setLeadStatus(ctx, it.clientId, u.prev); r.steps.push('status back ' + (u.prevText || u.prev)); }
+              delete UNDO[it.clientId]; fs.writeFileSync(UF, JSON.stringify(UNDO)); }
+            r.ok = true; res.items.push(r); continue;
+          }
+          const c = await clientPage(ctx, it.clientId); const prev0 = { prev: c.status, prevText: c.statusText, closedIds: [], at: Date.now() };
           const rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].map(tr => ({ id: tr.id.replace('trTask_', ''), open: !!tr.querySelector('input[name="yy"]'), text: tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 200) })));
           let statusOpt = null;
           if (it.notInterested) statusOpt = await c.f.evaluate(() => { const s = document.querySelector('select[name="SLStatus"]'); if (!s) return null; const o = [...s.options].find(o => /התקיימה פגישה.{0,3}לא מעוניין/.test(o.text)) || [...s.options].find(o => /לא מעוניין \(לאחר מעקב\)/.test(o.text)); return o ? { v: o.value, t: o.text } : null; });
@@ -1055,9 +1064,10 @@ async function runQueue(page, ctx) {
               if (!(await t.locator('input[name=CRM_Status][value=completed]').count())) { r.steps.push('no completed option ' + row.id); await t.close(); continue; }
               await t.check('input[name=CRM_Status][value=completed]'); await t.waitForTimeout(1200);
               await addNote(t, `נסגר ע״י ג׳וני – עדכון של ${j.agentName}: ${it.note}`);
-              await pressOK(t, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-${it.clientId}-close-${row.id}`)); r.closed++;
+              await pressOK(t, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-${it.clientId}-close-${row.id}`)); r.closed++; prev0.closedIds.push(row.id);
             } catch (e) { r.steps.push('close fail ' + row.id + ' ' + e.message.slice(0, 60)); }
           }
+          try { UNDO[it.clientId] = prev0; for (const k of Object.keys(UNDO)) if (Date.now() - (UNDO[k].at || 0) > 3 * 864e5) delete UNDO[k]; fs.writeFileSync(UF, JSON.stringify(UNDO)); } catch (e) {}
           if (it.closeOnly) r.steps.push('closed only');
           else if (it.notInterested) {
             if (statusOpt) { await setLeadStatus(ctx, it.clientId, statusOpt.v); r.steps.push('status ' + statusOpt.t); } else r.steps.push('status option not found');
@@ -1071,6 +1081,7 @@ async function runQueue(page, ctx) {
             await n.fill('input[name=CRM_Subject]', 'מעקב אחרי פגישה');
             await addNote(n, `${it.note} (עדכון של ${j.agentName} לג׳וני ${date})`);
             r.created = await formVals(n); await pressOK(n, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-${it.clientId}-task`)); r.steps.push('task ' + it.taskDate + ' ' + (it.taskTime || '12:00'));
+            if (it.setStatusRe) { const c2 = await clientPage(ctx, it.clientId); const o = await c2.f.evaluate(re => { const s = document.querySelector('select[name="SLStatus"]'); const o = s && [...s.options].find(o => new RegExp(re).test(o.text)); return o ? { v: o.value, t: o.text } : null; }, it.setStatusRe); await c2.p.close(); if (o) { await setLeadStatus(ctx, it.clientId, o.v); r.steps.push('status ' + o.t); } else r.steps.push('status option not found'); }
           }
           r.ok = true;
         } catch (e) { r.ok = false; r.error = e.message.slice(0, 120); }

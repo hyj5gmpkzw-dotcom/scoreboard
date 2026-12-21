@@ -63,8 +63,9 @@ export async function agentFiles({ env, docs, store, chat, text, quoted, rep, to
   if (!text || text.length < 4) return null;
   const list = await filesFor(store, docs, chat); if (!list.length) return null;
   let last = await store.get('af:last:' + chat); if (last && Date.now() - last.at > 6 * 36e5) last = null;
-  const items = await understandFiles(env, list, text, quoted, today, last); if (!items || !items.length) return null;
-  return applyItems({ store, chat, rep, items, last, text });
+  const items0 = await understandFiles(env, list, text, quoted, today, last); if (!items0 || !items0.length) return null;
+  const items = items0.filter(x => named(x.client, text, quoted, last, x.clientId)); if (!items.length) return UNSURE.trim();
+  const r0 = await applyItems({ store, chat, rep, items, last, text }); return items.length < items0.length ? r0 + UNSURE : r0;
 }
 
 // Johnny 2 first (sees the last 15 messages): file updates are executed here; a focused question is sent as is. null -> old flow.
@@ -84,30 +85,37 @@ export async function agentViaJ2({ env, docs, store, chat, text, quoted, rep, to
   const list = await filesFor(store, docs, chat), items = [];
   let last = await store.get('af:last:' + chat); if (last && Date.now() - last.at > 6 * 36e5) last = null;
   const undo = [...(d.action === 'undo_update' ? [d.args?.taskId] : []), ...(d.args?.undo || [])].filter(Boolean);
-  const undone = [];
+  const undone = [], restoring = []; let unsure = 0;
   if (undo.length) { // close the follow-up task Johnny opened by mistake (+ forget it)
     const jobs = (await store.get('bambi:jobs')) || [];
     for (const tid of undo) { const f = list.find(y => String(y.taskId) === String(tid)); if (!f) continue;
       const prev = last?.items.find(y => y.clientId === f.clientId);
-      const pj = prev && jobs.find(j => j.id === prev.job && j.status === 'pending'); if (pj) pj.items = pj.items.filter(i => i.clientId !== f.clientId);
-      else jobs.push({ id: Date.now().toString(36) + 'un' + f.clientId, status: 'pending', at: new Date().toISOString(), action: 'agent-tasks', chat, agentName: rep.name, agentId: rep.id,
+      const pj = prev && jobs.find(j => j.id === prev.job && j.status === 'pending'); if (pj) { pj.items = pj.items.filter(i => i.clientId !== f.clientId); undone.push(f.client); }
+      else if (prev) { jobs.push({ id: Date.now().toString(36) + 'rs' + f.clientId, status: 'pending', at: new Date().toISOString(), action: 'agent-tasks', chat, agentName: rep.name, agentId: rep.id, items: [{ client: f.client, clientId: f.clientId, meetTaskId: f.taskId, restore: true }] }); restoring.push(f.client); }
+      else if (!pj) jobs.push({ id: Date.now().toString(36) + 'un' + f.clientId, status: 'pending', at: new Date().toISOString(), action: 'agent-tasks', chat, agentName: rep.name, agentId: rep.id,
         items: [{ client: f.client, clientId: f.clientId, meetTaskId: f.taskId, note: `בוטל – ${rep.name} כתב שהעדכון הקודם נרשם בטעות על הלקוח הזה`, closeOnly: true, closeDue: prev?.taskDate ? [prev.taskDate] : [] }] });
-      if (last) last.items = last.items.filter(y => y.clientId !== f.clientId); undone.push(f.client); }
+      if (!undone.includes(f.client) && !restoring.includes(f.client)) undone.push(f.client);
+      if (last) last.items = last.items.filter(y => y.clientId !== f.clientId); }
     await store.put('bambi:jobs', jobs); if (last) await store.put('af:last:' + chat, last);
   }
-  if (d.action !== 'file_update') return undone.length ? `👌 ביטלתי את העדכון על *${undone.join(', ')}*\n\nעל איזה לקוח הסיכום? תכתוב לי את השם 🙏` : null;
+  const UND = () => [undone.length ? `👌 ביטלתי את העדכון על *${undone.join(', ')}* – לא נרשם כלום בבמבי` : '', restoring.length ? `↩️ מחזיר את *${restoring.join(', ')}* למצב הקודם בבמבי (סטטוס + משימות) ⏳` : ''].filter(Boolean).join('\n');
+  if (d.action !== 'file_update') return (undone.length || restoring.length) ? `${UND()}\n\nעל איזה לקוח הסיכום? תכתוב לי את השם המלא 🙏` : null;
   for (const x of d.args?.items || []) {
     let f = list.find(y => String(y.taskId) === String(x.taskId));
     if (!f) for (const [k, dd] of Object.entries(docs)) { if (!k.startsWith('days/')) continue; const m = (dd.cal || []).find(y => y.taskId === String(x.taskId) && (y.rep === rep.id || (y.users || []).includes(rep.id))); if (m?.clientId) { f = { client: m.client, clientId: m.clientId, taskId: m.taskId, date: k.slice(5) }; break; } }
     if (!f || !['followup', 'not_interested'].includes(x.kind)) continue;
+    if (!named(f.client, text, quoted, last, f.clientId)) { unsure++; continue; }
     let dd = /^\d{4}-\d{2}-\d{2}$/.test(x.date || '') && x.date >= today ? x.date : work(addD(today, 1)); // 'היום' is allowed (16.12)
     items.push({ ...f, action: x.kind, note: String(x.note || text).slice(0, 400), taskDate: dd, taskTime: /^\d{1,2}:\d{2}$/.test(x.time || '') ? x.time.padStart(5, '0') : '12:00' });
   }
-  if (!items.length) return undone.length ? `👌 ביטלתי את העדכון על *${undone.join(', ')}*` : `🤔 לא מצאתי אצלך את הפגישה הזו\nעל איזה לקוח מדובר? תכתוב לי את השם המלא 🙏`; // never let an old flow claim 'רשמתי' without doing it
+  if (!items.length) return (undone.length || restoring.length) ? UND() + (unsure ? UNSURE : '') : unsure ? UNSURE.trim() : `🤔 לא מצאתי אצלך את הפגישה הזו\nעל איזה לקוח מדובר? תכתוב לי את השם המלא 🙏`; // never let an old flow claim 'רשמתי' without doing it
   const r = await applyItems({ store, chat, rep, items, last, text });
-  return undone.length ? r.replace('👍 עודכן בבמבי', `👍 עודכן בבמבי\n\n✖️ *${undone.join(', ')}* – ביטלתי את העדכון שנרשם בטעות`) : r;
+  return ((undone.length || restoring.length) ? r + '\n\n' + UND() : r) + (unsure ? UNSURE : '');
 }
 
+// never write on a client the agent did not name: a word of the client's name must appear in his message / the quoted message (or it is the client he just wrote about) – Yasha 21.12: "שלום מכלוף" was written on "טל"
+const named = (client, text, quoted, last, clientId) => { const hay = ` ${String(text || '')} ${String(quoted || '')} `.replace(/[^\u0590-\u05FFa-zA-Z0-9]+/g, ' '); return String(client || '').split(/\s+/).filter(w => w.length >= 2).some(w => hay.includes(` ${w} `) || hay.includes(` ל${w} `) || hay.includes(` ו${w} `) || hay.includes(` של${w} `)) || !!(last && last.items.some(y => y.clientId === clientId) && !/[\u0590-\u05FF]{2,} [\u0590-\u05FF]{2,}.*\n/.test(String(text || ''))); };
+const UNSURE = '\n\n🤔 חלק מההודעה לא הצלחתי לשייך בוודאות ללקוח ברשימה שלך – *לא נגעתי בו*.\nעל מי מדובר? תכתוב לי שם מלא 🙏';
 async function applyItems({ store, chat, rep, items, last, text }) {
   const jobs = (await store.get('bambi:jobs')) || [], id = Date.now().toString(36) + 'af', fresh = [], L = [];
   for (const x of items) {
@@ -117,8 +125,8 @@ async function applyItems({ store, chat, rep, items, last, text }) {
       if (pi) { pi.taskDate = x.taskDate; pi.taskTime = x.taskTime; pi.notInterested = x.action === 'not_interested'; pi.note = `${pi.note} | ${x.note}`.slice(0, 500); }
       else if (x.action === 'not_interested') fresh.push(x);
       else jobs.push({ id: id + 'm' + x.clientId, status: 'pending', at: new Date().toISOString(), action: 'move-task', clientId: x.clientId, match: prev.taskDate ? `${prev.taskDate.slice(8, 10)}/${prev.taskDate.slice(5, 7)}/${prev.taskDate.slice(2, 4)}` : 'מעקב', taskDateOld: prev.taskDate || '', taskDate: x.taskDate, taskTime: x.taskTime, label: `משימת המעקב של ${x.client} (${rep.name})` });
-      L.push(x.action === 'not_interested' ? `✖️ *${x.client}* – לא מעוניין\n📝 נרשם בבמבי: ${String(x.note || '').slice(0, 160)}` : `🔄 *${x.client}* – העברתי את המשימה ל${DAYS[dow(x.taskDate)]} ${dm(x.taskDate)} ${x.taskTime}`);
-    } else { fresh.push(x); L.push(x.action === 'not_interested' ? `✖️ *${x.client}* – לא מעוניין\n📝 נרשם בבמבי: ${String(x.note || '').slice(0, 160)}` : `📌 *${x.client}* – משימה ל${DAYS[dow(x.taskDate)]} ${dm(x.taskDate)} ${x.taskTime}`); }
+      L.push(x.action === 'not_interested' ? `✖️ *${x.client}* – לא מעוניין\n📝 הערה: ${String(x.note || '').slice(0, 160)}` : `🔄 *${x.client}* – העברתי את המשימה ל${DAYS[dow(x.taskDate)]} ${dm(x.taskDate)} ${x.taskTime}`);
+    } else { fresh.push(x); L.push(x.action === 'not_interested' ? `✖️ *${x.client}* – לא מעוניין\n📝 הערה: ${String(x.note || '').slice(0, 160)}` : `📌 *${x.client}* – משימה ל${DAYS[dow(x.taskDate)]} ${dm(x.taskDate)} ${x.taskTime}`); }
   }
   if (fresh.length) jobs.push({ id, status: 'pending', at: new Date().toISOString(), action: 'agent-tasks', chat, agentName: rep.name, agentId: rep.id,
     items: fresh.map(x => ({ client: x.client, clientId: x.clientId, meetTaskId: x.taskId, note: x.note, taskDate: x.taskDate, taskTime: x.taskTime, notInterested: x.action === 'not_interested' })) });
@@ -127,5 +135,5 @@ async function applyItems({ store, chat, rep, items, last, text }) {
   await store.put('af:last:' + chat, { at: Date.now(), text: text.slice(0, 300), items: [...keep, ...items.map(x => ({ client: x.client, clientId: x.clientId, taskDate: x.taskDate, job: (!fresh.includes(x) && last?.items.find(y => y.clientId === x.clientId)?.job) || id }))] });
   const log = (await store.get('af:log')) || []; log.push({ at: Date.now(), rep: rep.name, text: text.slice(0, 300), items: items.map(x => [x.client, x.action, x.taskDate]) }); await store.put('af:log', log.slice(-100));
   await store.put('lastact:' + chat, { at: Date.now(), kind: 'tasks', text: String(text || '').slice(0, 300), items: items.filter(x => x.action !== 'not_interested').map(x => ({ client: x.client, clientId: x.clientId, meetTaskId: x.taskId, date: x.taskDate, time: x.taskTime, job: id })) }); // for "לא משימה / טעות" (16.12)
-  return `👍 עודכן בבמבי\n\n${L.join('\n')}`;
+  return `👍 מעדכן בבמבי ⏳\n\n${L.join('\n')}`;
 }
