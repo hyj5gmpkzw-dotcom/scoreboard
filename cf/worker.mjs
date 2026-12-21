@@ -927,6 +927,7 @@ export class Store extends DurableObject {
       }
     }
     // Johnny 2 shadow: remember the conversation, then decide in parallel to old Johnny (logged only)
+    try { this.ctx.waitUntil(this.yamitNeta2112().catch(() => {})); } catch (e) {} // send it on the first incoming message, not only on the 15-min cron
     const docs0 = await this.all(), chat = b?.senderData?.chatId || '', md = b?.messageData || {};
     const txt = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim();
     const q = md.quotedMessage ? String(md.quotedMessage.textMessage || md.quotedMessage.extendedTextMessage?.text || md.quotedMessage.caption || md.quotedMessage.text || '') : '';
