@@ -478,3 +478,14 @@ export function leadsByRep(docs, d) {
     ...rows.flatMap(([k, o]) => [`▫️ *${short(k)}: ${o.n}*${prev[k] != null ? ` (${prev[k]})` : ''}`, '      ' + Object.entries(o.st).sort((a, b) => b[1] - a[1]).map(([t, c]) => `${t} ${c}`).join(' · ')]),
     ...(by['בן ראובני'] ? ['', `ℹ️ ${by['בן ראובני'].n} עדיין על בן ראובני = לא חולקו למתאם`] : [])].join('\n');
 }
+
+// Haim 21.12 "כמה לידים נכנסו החודש": sum of the daily lists (each lead counted once: Sunday's list holds the weekend) by current handler; vs the same days last month
+export function leadsRange(docs, from, to, title) {
+  const nm = s => String(s || '—').replace(/\s+/g, ' ').trim(), short = s => { const w = nm(s).split(' '); return w[0] === w[1] && w[0] !== 'בן' ? w[0] : nm(s); };
+  const sum = (a, b) => { const by = {}; let n = 0, days = 0, miss = []; for (let d = a; d <= b; d = addD(d, 1)) { const L = docs['leadslist/' + d]; if (!L?.rows) { if (dow(d) <= 4) miss.push(d); continue; } days++; for (const r of L.rows) { n++; const k = nm(r.rep); by[k] = (by[k] || 0) + 1; } } return { by, n, days, miss }; };
+  const cur = sum(from, to), back = x => { const t = new Date(x + 'T12:00:00Z'); t.setUTCMonth(t.getUTCMonth() - 1); return t.toISOString().slice(0, 10); }, prev = sum(back(from), back(to));
+  const f = x => `${+x.slice(8)}.${+x.slice(5, 7)}`;
+  return [`📥 *${title}* (${f(from)}–${f(to)})`, '', `סה"כ: *${cur.n} לידים*`, prev.days ? `📅 באותם ימים בחודש שעבר: ${prev.n} ${cur.n > prev.n ? '⬆️' : cur.n < prev.n ? '⬇️' : ''}` : '', '',
+    '👤 *אצל מי הם עכשיו:*', ...Object.entries(cur.by).sort((a, b) => b[1] - a[1]).map(([k, c]) => `▫️ ${short(k)}: *${c}*`),
+    ...(cur.miss.length ? ['', `⚠️ חסרה רשימה מבמבי ל-${cur.miss.length} ימי עבודה (${cur.miss.map(f).join(', ')}) – הם לא בספירה`] : [])].filter((x, i, a) => x !== '' || a[i - 1] !== '').join('\n');
+}
