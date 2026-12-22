@@ -1168,7 +1168,7 @@ export class Store extends DurableObject {
     jobs.push({ id: Date.now().toString(36) + 'sg', status: 'pending', at: new Date().toISOString(), action: 'docs', ...(rec.target?.clientId ? { clientId: rec.target.clientId, clientName: rec.target.name } : {}),
  rep: rec.repId || 'owner', repName: rec.repName || 'חיים', chat: rec.chat, phone: rec.phone, client: rec.signers[0].name, files, what: 'להעלות לתיק הלקוח: הסכם סודיות חתום + צילום תעודה מזהה', meeting: { client: rec.signers[0].name, ph5: '', date: '', time: '' } });
     await st.put('bambi:jobs', jobs.slice(-200));
-    await waSend(this.env, rec.phone, `תודה ${rec.signers[0].name.split(' ')[0]}! ✅ הסכם הסודיות נחתם בהצלחה.\nלעותק החתום:\n${pub}/doc?k=${rec.k}`).catch(() => {});
+    await waSend(this.env, rec.sentTo || rec.phone, `תודה ${rec.signers[0].name.split(' ')[0]}! ✅ הסכם הסודיות נחתם בהצלחה.\nלעותק החתום:\n${pub}/doc?k=${rec.k}`).catch(() => {});
     const msg = `✍️ *${who}* חתם/ה על הסכם הסודיות ✅ (${rec.signers.length > 1 ? 'שני חותמים, ' : ''}עם צילום תעודה מזהה)\n📄 ${pub}/doc?k=${rec.k}\n${rec.mode === 'wa' ? 'שולח את ההסכם החתום + התעודה בווטסאפ.' : `מעלה עכשיו לתיק בבמבי${rec.target?.name ? ' של ' + rec.target.name : ''} ואעדכן.`}`;
     const to = new Set([rec.chat, c.mgrPhone && waChat(c.mgrPhone)].filter(Boolean)); for (const x of to) await waSend(this.env, x, msg).catch(() => {});
     return { ok: true };
@@ -1251,6 +1251,8 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'nda1917') { if (await s.get('once:nda1917')) return { already: true }; await s.put('once:nda1917', 1); // Haim 22.12 11:30: blank NDA to +1 917…, signed copy back to Haim on WhatsApp
+      await ndaSend(this.env, s, { phone: '19172752014', name: '', chat: OWNER, repName: 'חיים', mode: 'wa', blank: true }); return { sent: true }; }
     if (what === 'asaf2212') { if (await s.get('once:asaf2212')) return { already: true }; const ph = '0505337783'; const tid = await s.get('inv:chat:' + ph); const inv = tid && await s.get('inv:' + tid); if (!inv) return { found: false };
       await s.put('once:asaf2212', 1); delete inv.conf; await s.put('inv:' + tid, inv); await s.delete('conf:' + tid); await s.put('autoreply:' + tid, Date.now());
       const k = 'doc:days/' + inv.date, day = await s.get(k), m = day?.cal?.find(y => String(y.taskId) === String(tid)); if (m) { delete m.conf; await s.put(k, day); }

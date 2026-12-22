@@ -78,7 +78,7 @@ const page = (title, body) => `<!doctype html><html lang="he" dir="rtl"><head><m
 
 export async function createSign(st, o) {
   const token = rnd(22), k = rnd(20);
-  const rec = { token, k, phone: String(o.phone || '').replace(/\D/g, ''), name: (o.name || '').trim(), gush: o.gush || '', chelka: o.chelka || '', repId: o.repId || '', repName: o.repName || '', chat: o.chat || '', target: o.target || null, mode: o.mode || 'bambi', at: Date.now(), status: 'sent', version: VERSION };
+  const rec = { token, k, phone: String(o.phone || '').replace(/\D/g, ''), name: (o.name || '').trim(), gush: o.gush || '', chelka: o.chelka || '', repId: o.repId || '', repName: o.repName || '', chat: o.chat || '', target: o.target || null, mode: o.mode || 'bambi', blank: !!o.blank, sentTo: o.blank ? String(o.phone || '').replace(/\D/g, '') : '', at: Date.now(), status: 'sent', version: VERSION };
   await st.put('sg:' + token, rec); await st.put('sg:phone:' + rec.phone, token);
   return rec;
 }
@@ -94,8 +94,8 @@ export function signPageHtml(rec, origin) {
 <div class="doc" id="doc">${agreement({ date: today, phone: fmtPhone(rec.phone), gush: rec.gush, chelka: rec.chelka, s1: { name: rec.name } })}</div></div>
 <form class="card" id="f" autocomplete="on" onsubmit="return false">
  <h2>פרטי החותם/ת</h2>
- <div class="row"><div><label>שם מלא</label><input type="text" id="n1" value="${esc(rec.name)}" required></div><div><label>מספר ת״ז</label><input type="tel" id="i1" inputmode="numeric" maxlength="9" required></div></div>
- <label>טלפון</label><input type="tel" value="${esc(fmtPhone(rec.phone))}" disabled>
+ <div class="row"><div><label>שם מלא</label><input type="text" id="n1" value="${esc(rec.name)}" required></div><div><label>${rec.blank ? 'מספר ת״ז / דרכון' : 'מספר ת״ז'}</label><input type="${rec.blank ? 'text' : 'tel'}" id="i1" ${rec.blank ? 'maxlength="12"' : 'inputmode="numeric" maxlength="9"'} required></div></div>
+ <label>טלפון</label>${rec.blank ? '<input type="tel" id="ph1" inputmode="tel" placeholder="מספר טלפון (כולל קידומת מדינה אם בחו״ל)" required>' : `<input type="tel" value="${esc(fmtPhone(rec.phone))}" disabled>`}
  <label>צילום תעודה מזהה (ת״ז / דרכון / רישיון נהיגה) – חובה</label>
  <label class="photo" for="p1"><img id="pv1" alt=""><div class="t"><b>📷 צילום / בחירת תמונה</b><br>יש לוודא שהפרטים והתמונה ברורים</div><input type="file" id="p1" accept="image/*"></label>
  <label>חתימה</label><canvas class="pad" id="c1"></canvas><div class="padbar"><span>חתמו באצבע בתוך המסגרת</span><a onclick="clr(1)">ניקוי</a></div>
@@ -120,14 +120,15 @@ function clr(n){const p=pads[n];p.x.clearRect(0,0,p.c.width,p.c.height);p.ink=0}
 function sec2(on=1){two=!!on;$('s2').style.display=two?'block':'none';$('add2').style.display=two?'none':'block';if(two&&!pads[2])pad(2)}
 function photo(n){$('p'+n).addEventListener('change',e=>{const f=e.target.files[0];if(!f)return;const im=new Image();im.onload=()=>{const m=1600,s=Math.min(1,m/Math.max(im.width,im.height)),cv=document.createElement('canvas');cv.width=im.width*s;cv.height=im.height*s;cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);img[n]=cv.toDataURL('image/jpeg',.78);$('pv'+n).src=img[n];$('pv'+n).style.display='block'};im.src=URL.createObjectURL(f)})}
 const validId=id=>{id=String(id||'').replace(/\\D/g,'');if(id.length<5||id.length>9)return false;id=id.padStart(9,'0');let s=0;for(let i=0;i<9;i++){let d=+id[i]*((i%2)+1);s+=d>9?d-9:d}return s%10===0};
-function signer(n){const name=$('n'+n).value.trim(),id=$('i'+n).value.replace(/\\D/g,'');
+const BLANK=${rec.blank ? 1 : 0};const okId=id=>BLANK?/^[A-Za-z0-9]{5,12}$/.test(id):validId(id);
+function signer(n){const name=$('n'+n).value.trim(),id=BLANK?$('i'+n).value.replace(/[^A-Za-z0-9]/g,''):$('i'+n).value.replace(/\\D/g,'');
  if(name.split(/\\s+/).length<2)throw 'נא למלא שם מלא (שם פרטי ומשפחה)'+(n>1?' לחותם הנוסף':'');
- if(!validId(id))throw 'מספר ת״ז לא תקין'+(n>1?' (חותם נוסף)':'');
+ if(!okId(id))throw 'מספר '+(BLANK?'ת״ז / דרכון':'ת״ז')+' לא תקין'+(n>1?' (חותם נוסף)':'');
  if(!img[n])throw 'חובה לצרף צילום תעודה מזהה'+(n>1?' לחותם הנוסף':'');
  if(pads[n].ink<8)throw 'נא לחתום בתוך המסגרת'+(n>1?' (חותם נוסף)':'');
  return{name,id,photo:img[n],sig:pads[n].c.toDataURL('image/png')}}
 async function send(){const er=$('err');er.textContent='';let body;
- try{body={s1:signer(1),s2:two?signer(2):null};if(!$('ok').checked)throw 'יש לאשר שקראת את ההסכם'}catch(m){er.textContent=m;return}
+ try{body={s1:signer(1),s2:two?signer(2):null};if(BLANK){const p=$('ph1').value.replace(/\\D/g,'');if(p.length<9)throw 'נא למלא מספר טלפון';body.phone=p}if(!$('ok').checked)throw 'יש לאשר שקראת את ההסכם'}catch(m){er.textContent=m;return}
  const b=$('go');b.disabled=true;b.textContent='שולח…';
  try{const r=await fetch('/api/sign/${rec.token}',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const j=await r.json();
   if(!r.ok||!j.ok)throw j.error||'שגיאה';location.reload()}catch(m){er.textContent='לא הצלחנו לשלוח: '+m+'. נסו שוב.';b.disabled=false;b.textContent='חתימה ושליחה'}}
@@ -143,7 +144,10 @@ export async function submitSign(st, token, b, meta) {
   const S = [b?.s1, b?.s2].filter(Boolean);
   for (const s of S) {
     if (!s.name || String(s.name).trim().split(/\s+/).length < 2) return { ok: false, error: 'שם מלא חסר' };
-    if (!validId(s.id)) return { ok: false, error: 'ת״ז לא תקינה' };
+    if (rec.blank ? !/^[A-Za-z0-9]{5,12}$/.test(String(s.id || '').replace(/[^A-Za-z0-9]/g, '')) : !validId(s.id)) return { ok: false, error: rec.blank ? 'מספר ת״ז / דרכון לא תקין' : 'ת״ז לא תקינה' };
+  }
+  if (rec.blank) { const p = String(b?.phone || '').replace(/\D/g, ''); if (p.length < 9 || p.length > 15) return { ok: false, error: 'טלפון חסר' }; rec.phone = p; }
+  for (const s of S) {
     if (!/^data:image\/jpeg;base64,/.test(s.photo || '') || s.photo.length > 1.8e6) return { ok: false, error: 'צילום תעודה חסר או גדול מדי' };
     if (!/^data:image\/png;base64,/.test(s.sig || '') || s.sig.length > 4e5) return { ok: false, error: 'חתימה חסרה' };
   }
@@ -152,7 +156,7 @@ export async function submitSign(st, token, b, meta) {
   for (const [i, s] of S.entries()) {
     const bytes = Uint8Array.from(atob(s.photo.split(',')[1]), c => c.charCodeAt(0));
     await st.put(`sgimg:${token}:${i + 1}`, s.photo);
-    signers.push({ name: String(s.name).trim().slice(0, 60), id: String(s.id).replace(/\D/g, '').padStart(9, '0'), sig: s.sig, photoHash: await sha(bytes) });
+    signers.push({ name: String(s.name).trim().slice(0, 60), id: rec.blank && /[A-Za-z]|^\d{10,}$/.test(String(s.id)) ? String(s.id).replace(/[^A-Za-z0-9]/g, '').toUpperCase() : String(s.id).replace(/\D/g, '').padStart(9, '0'), sig: s.sig, photoHash: await sha(bytes) });
   }
   const seal = await sha(JSON.stringify({ v: rec.version, token, phone: rec.phone, gush: rec.gush, chelka: rec.chelka, signedAt, signers: signers.map(s => [s.name, s.id, s.photoHash, s.sig.length]) }));
   Object.assign(rec, { status: 'signed', signedAt, signers, seal, ip: meta.ip || '', ua: String(meta.ua || '').slice(0, 160), country: meta.country || '' });
@@ -176,7 +180,7 @@ body{background:#fff}.sheet{max-width:800px;margin:0 auto;padding:28px 34px}.doc
 <div class="doc">${agreement({ date: d, phone: fmtPhone(rec.phone), gush: rec.gush, chelka: rec.chelka, s1, s2 })}</div>
 <table class="sigs"><tr><td><b>${COMPANY} ח.פ ${HP}</b></td><td class="sgc"><b>חתימה:</b> <span class="blank" style="min-width:9em"></span></td></tr>${sigLine(s1, '')}${s2 ? sigLine(s2, '') : sigLine(null, '<span class="blank" style="min-width:9em"></span> <b>ת״ז</b> <span class="blank" style="min-width:6em"></span>')}</table>
 <div class="audit"><b>אישור חתימה דיגיטלית</b><br>
-נחתם ב־${esc(ilTime(rec.signedAt))} (שעון ישראל) באמצעות קישור אישי שנשלח בווטסאפ למספר ${esc(fmtPhone(rec.phone))}.<br>
+נחתם ב־${esc(ilTime(rec.signedAt))} (שעון ישראל) באמצעות קישור אישי שנשלח בווטסאפ למספר ${esc(fmtPhone(rec.sentTo || rec.phone))}${rec.sentTo && rec.sentTo !== rec.phone ? ` · טלפון שמילא/ה החותם/ת: ${esc(fmtPhone(rec.phone))}` : ''}.<br>
 ${(rec.signers || []).map((s, i) => `חותם/ת ${i + 1}: ${esc(s.name)}, ת״ז ${esc(s.id)} – צורף צילום תעודה מזהה (SHA-256: ${esc(s.photoHash.slice(0, 16))}…)`).join('<br>')}<br>
 כתובת IP: ${esc(rec.ip || '—')}${rec.country ? ' (' + esc(rec.country) + ')' : ''} · מכשיר: ${esc((rec.ua || '').slice(0, 90))}<br>
 חותמת מסמך (SHA-256): <span style="font-family:monospace">${esc(rec.seal)}</span> · גרסת הסכם: ${esc(rec.version)}</div>
