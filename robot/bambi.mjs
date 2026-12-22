@@ -539,7 +539,7 @@ async function calShot(to, d) {
   const day = d || nextWork(date), browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   try {
     const page = await browser.newPage({ viewport: { width: 1200, height: 1500 }, deviceScaleFactor: 1 });
-    await page.goto(process.env.SITE_URL.replace(/\/$/, '') + '/?cal=' + day + '#tv', { waitUntil: 'networkidle' });
+    await page.goto(process.env.SITE_URL.replace(/\/$/, '') + '/?cal=' + day + '#tv', { waitUntil: 'load', timeout: 60000 });
     await page.waitForTimeout(5000);
     const h = await page.evaluate(() => Math.min(3000, Math.max(700, (document.querySelector('.tvm')?.scrollHeight || 900) + 40)));
     await page.setViewportSize({ width: 1200, height: h }); await page.waitForTimeout(800);
@@ -553,7 +553,7 @@ async function boardShot(adhoc) {
   const browser = await chromium.launch({ headless: !process.env.HEADED, ...(process.env.BROWSER_CHANNEL ? { channel: process.env.BROWSER_CHANNEL } : {}) });
   try {
     const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1 });
-    await page.goto(process.env.SITE_URL.replace(/\/$/, '') + '/tv', { waitUntil: 'networkidle' });
+    await page.goto(process.env.SITE_URL.replace(/\/$/, '') + '/tv', { waitUntil: 'load', timeout: 60000 });
     await page.waitForTimeout(4000);
     await page.getByText('לוח התוצאות', { exact: true }).first().click().catch(() => {});
     await page.waitForTimeout(3000);
