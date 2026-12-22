@@ -47,7 +47,7 @@ async function runOffer(env, store, docs, chat, it) {
     const sb = { typeWebhook: 'incomingMessageReceived', idMessage: 'appr-' + Date.now(), timestamp: Math.floor(Date.now() / 1000), senderData: { chatId: d.repChat, sender: d.repChat, senderName: d.repName }, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: `${d.text}\n\n(✅ חיים מרקו אישר את הבקשה הזו – לבצע עכשיו בבמבי, בלי לשאול שוב)` } } };
     return waIncoming(env, docs, sb, store);
   }
-  if (it.kind === 'todo') { const t = (await store.get('audit:todo')) || []; t.push({ at: Date.now(), text: d.text }); await store.put('audit:todo', t.slice(-100)); return waSend(env, chat, '📝 נכנס לרשימת התיקונים – אטפל בזה בשיחה הבאה שלנו'); }
+  if (it.kind === 'todo') { const t = (await store.get('audit:todo')) || []; t.push({ id: Date.now().toString(36), at: Date.now(), text: d.text, st: 'open' }); await store.put('audit:todo', t.slice(-100)); return waSend(env, chat, '📝 אושר – המפקח יתקן את זה הלילה (22:30) ויעדכן אותך מה בוצע 🛠️'); }
   if (it.kind === 'fix') { // daily audit fix Haim approved
     const out = [];
     if (d.task) { const dd = d.date && docs['days/' + d.date]; const m = (dd?.cal || []).find(x => x.taskId === String(d.task)); if (m) { const { markConf } = await import('./confirm.mjs'); await markConf(store, { ...m, date: d.date }); out.push(`✅ סימנתי אישור הגעה – ${m.client}`); } }
@@ -1251,6 +1251,12 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'todo') { const t = (await s.get('audit:todo')) || []; return t.filter(x => x.st !== 'done' && x.st !== 'skip').map(x => ({ id: x.id || String(x.at), at: new Date(x.at + 2 * 36e5).toISOString().slice(0, 16), text: x.text, st: x.st || 'open' })); }
+    if (what.startsWith('tododone:')) { // tododone:<id>:<done|skip>:<short note>  (the nightly coding session)
+      const [, id, st, ...rest] = what.split(':'), note = rest.join(':').slice(0, 300), t = (await s.get('audit:todo')) || []; const x = t.find(y => (y.id || String(y.at)) === id); if (!x) return { found: false };
+      x.st = st === 'skip' ? 'skip' : 'done'; x.note = note; x.doneAt = Date.now(); await s.put('audit:todo', t);
+      const q = (await s.get('sup:report')) || []; q.push(`${x.st === 'done' ? '✅' : '⏭️'} ${String(x.text).slice(0, 120)}${note ? `\n   ↳ ${note}` : ''}`); await s.put('sup:report', q); return { ok: true }; }
+    if (what === 'supsend') { const q = (await s.get('sup:report')) || []; if (!q.length) return { none: true }; await s.delete('sup:report'); await waSend(this.env, OWNER, `🛠️ *המפקח – תיקונים שבוצעו הלילה*\n\n${q.join('\n')}\n\nעולה לאוויר תוך כ-2 דקות.`); return { sent: q.length }; }
     if (what === 'ben2212b') { if (await s.get('once:ben2212b')) return { already: true }; await s.put('once:ben2212b', 1);
       const inv = await s.get('inv:198880732'); if (inv?.conf) { delete inv.conf; await s.put('inv:198880732', inv); } // Tamara Liberman did NOT confirm (Yamit 21.12) – the mark was Johnny's mistake
       const c = docs['config/main'] || {}; await waSend(this.env, c.partnerPhone, 'בן, סליחה – הדוח הקודם שלי היה שגוי (הראה 0 אישורים). זה הנכון 👇');
@@ -1362,6 +1368,14 @@ export class Store extends DurableObject {
   async j2Nightly() { // weekly audit (Haim 16.12): Friday 22:00, the whole week (Sat–Fri); the daily audit was cancelled
     const { date, time } = ilNow(), s = this.ctx.storage;
     if (time >= '08:00' && time < '21:00') { try { await J2.unanswered(this.env, await this.all(), (to, t) => waSend(this.env, to, t), OWNER); } catch (e) {} }
+    if (new Date(date + 'T12:00:00Z').getUTCDay() <= 4 && time >= '21:00' && time < '22:00' && !(await s.get('audit:day:' + date))) { await s.put('audit:day:' + date, Date.now()); // Haim 22.12: the daily supervisor
+      const since = Date.now() - 864e5, jobs = ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) > since), bad = jobs.filter(j => j.status === 'failed' || j.error || (j.items || []).some(i => i.ok === false));
+      const j3 = ((await s.get('j3:shadow')) || []).filter(x => x.at > since).slice(-60).map(x => `${x.live ? '[חי]' : '[צל]'} ${x.who}: "${String(x.text).slice(0, 140)}" | ג'וני2: ${String(x.old || '—').slice(0, 160)} | ג'וני3: ${String(x.j3?.t || x.err || '—').slice(0, 160)}${(x.acts || []).length ? ' | ' + x.acts.join('; ').slice(0, 160) : ''}`).join('\n');
+      const extra = [`פעולות במבי היום: ${jobs.length}, נכשלו: ${bad.length}`, ...bad.slice(0, 20).map(j => `❌ ${j.action} ${j.repName || j.agentName || ''} ${j.meeting?.client || j.q || ''}: ${String(j.error || (j.items || []).filter(i => i.ok === false).map(i => i.client + ' ' + (i.error || '')).join(', ')).slice(0, 160)}`), '', 'ג׳וני 3 מול ג׳וני 2:', j3 || '(אין)'].join('\n');
+      const r = await J2.audit(this.env, await this.all(), { since, daily: true, extra });
+      if (r) { for (let i = 0; i < r.text.length; i += 3800) await waSend(this.env, OWNER, r.text.slice(i, i + 3800));
+        if (r.items.length) { const of = (await s.get('offer:' + OWNER)) || { items: [] }; const fresh = !of.items.length; r.items.forEach(offerId); of.items.push(...r.items); of.at = Date.now(); await s.put('offer:' + OWNER, of); if (fresh) await sendOffer(this.env, OWNER, of.items[0]); } }
+    }
     if (new Date(date + 'T12:00:00Z').getUTCDay() !== 5 || time < '22:00' || time > '23:45' || await s.get('audit:week:' + date)) return; await s.put('audit:week:' + date, Date.now());
     const r = await J2.audit(this.env, await this.all(), { since: Date.now() - 7 * 864e5 }); if (!r) return;
     for (let i = 0; i < r.text.length; i += 3800) await waSend(this.env, OWNER, r.text.slice(i, i + 3800));

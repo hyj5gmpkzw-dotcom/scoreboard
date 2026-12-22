@@ -276,7 +276,7 @@ export function fmtOpenTasks(items, today) {
 
 // Weekly audit (Haim 16.12): Friday night, the whole week. Fixes already committed this week (GitHub) are matched so nothing
 // that was already fixed comes back; plus a review of Johnny's automatic messages (what to merge / cancel / add).
-export async function audit(env, docs, { since }) {
+export async function audit(env, docs, { since, daily, extra }) {
   const nameOf = c => { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && chatOf(r.phone) === c); return e ? e[1].name : null; };
   const all = await ST.list({ prefix: 'c2:' }), staff = [], cli = [];
   const invs = [...(await ST.list({ prefix: 'inv:' })).entries()].filter(([k, v]) => /^inv:\d+$/.test(k) && v && v.phone && (v.sentAt || 0) > since - 864e5);
@@ -300,7 +300,7 @@ export async function audit(env, docs, { since }) {
       return `### לקוח: ${v.client} [chat=${c.chat}] פגישה ${v.date} ${v.time} taskId=${v.taskId} מתאם: ${rep.name || '?'} | ${v.conf ? 'אישר הגעה' : 'לא אישר'}${v.change ? ' | בקשה: ' + short(v.change, 80) : ''}\n` +
         c.t.map(x => `${hh(x)} ${x.r === 'j' ? "ג'וני" : 'לקוח'}: ${short(x.t, 220)}`).join('\n'); })].join('\n\n').slice(0, 300000);
   const autoTxt = Object.entries(auto).sort((a, b) => b[1] - a[1]).slice(0, 40).map(([k, n]) => `${n}× ${k}`).join('\n');
-  const sys = `אתה מבקר האיכות השבועי של ג'וני – בוט ווטסאפ של ח.מ דרך ארץ (נדל"ן) שעובד מול מתאמי פגישות, סוכנים ולקוחות ומעדכן את ה-CRM "במבי".
+  const sys = `${daily ? `אתה *המפקח היומי* של ג'וני. בנוסף לבעיות בשיחות – (ד) בדוק את הנתונים הנוספים: פעולות במבי שנכשלו, סתירות בנתונים (למשל דוח שאומר 0 כשיש נתון), ומה ג'וני 3 (חי/צל) עשה מול ג'וני 2. לכל סוג בקשה שבו ג'וני 3 עדיף בבירור – הוסף ל-efficiency המלצה בפורמט "להעביר לג'וני 3: <סוג בקשה>" עם הנימוק. אל תמליץ על מה שכבר תוקן.\n` : ''}אתה מבקר האיכות השבועי של ג'וני – בוט ווטסאפ של ח.מ דרך ארץ (נדל"ן) שעובד מול מתאמי פגישות, סוכנים ולקוחות ומעדכן את ה-CRM "במבי".
 שפת המשרד: "משימה אדומה"/"אדומים" = משימה שהתאריך שלה עבר.
 חוקי ג'וני: להבין מההקשר ולא לשאול שוב; לא לטפל בלקוח הלא נכון; אישור הגעה = לסמן אישור (לא משימה); תיקון מתייחס לפעולה האחרונה; כל בחירה בכפתורים; טלפון של ליד שלו – לתת; ליד לא שלו / "חתם על חוזה" / "מרגל" – לא להעביר; אחרי כל פעולה – דיווח למנהלים; ללקוח: כל הודעה מקבלת מענה, בקשת הזזה – להציע מועד ולבצע, איחור/ביטול/שאלה – לעדכן את המתאם; לא לומר "עודכן" כשלא עודכן.
 קיבלת: (א) רשימת התיקונים שבוצעו במערכת השבוע עם תאריך ושעה; (ב) כל השיחות של השבוע עם תאריך ושעה; (ג) ספירת ההודעות האוטומטיות שג'וני שלח לעובדים.
@@ -308,14 +308,14 @@ export async function audit(env, docs, { since }) {
 2. ייעול המערכת: לפי ההודעות האוטומטיות והשיחות – מה כפול, מיותר, מציק לעובדים, או חסר. המלצות קונקרטיות (לאחד/לבטל/להוסיף/לשנות).
 החזר JSON בלבד: {"chats":מספר,"fixed":[{"what":"קצר"}],"issues":[{"status":"not_fixed|new","name":"מי","times":מספר,"example":"דוגמה קצרה (מה נכתב / מה ג'וני עשה)","problem":"מה לא בסדר","fix":"מה צריך לתקן במערכת","related_fix":"התיקון שלא עבד או null"}],"efficiency":[{"what":"ההמלצה","why":"למה"}]}`;
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 16000, system: sys, messages: [{ role: 'user', content: `## (א) תיקונים השבוע\n${fixes || '(לא נמצאו)'}\n\n## (ג) הודעות אוטומטיות לעובדים\n${autoTxt}\n\n## (ב) שיחות\n${conv}` }] }) });
+    body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 16000, system: sys, messages: [{ role: 'user', content: `## (א) תיקונים${daily ? ' (7 ימים אחרונים)' : ' השבוע'}\n${fixes || '(לא נמצאו)'}\n\n## (ג) הודעות אוטומטיות לעובדים\n${autoTxt}\n\n${extra ? `## (ד) נתונים נוספים\n${extra}\n\n` : ''}## (ב) שיחות\n${conv}` }] }) });
   if (!r.ok) return { text: `⚠️ הביקורת השבועית נכשלה (${r.status})`, items: [] };
   const j = await r.json(), m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join(''));
   let o; try { o = JSON.parse(m[0]); } catch { return { text: '⚠️ הביקורת השבועית – לא הצלחתי לקרוא את התוצאה', items: [] }; }
-  await ST.put('audit:week:' + new Date().toISOString().slice(0, 10), o);
+  await ST.put((daily ? 'audit:day:' : 'audit:week:') + new Date().toISOString().slice(0, 10), o);
   const nf = (o.issues || []).filter(x => x.status === 'not_fixed'), nw = (o.issues || []).filter(x => x.status !== 'not_fixed'), ef = o.efficiency || [];
-  const L = [`🔍 *ביקורת שבועית – ג'וני*`, `עברתי על ${staff.length} שיחות עם עובדים ו-${cli.length} עם לקוחות`, '',
-    `✅ *תוקן השבוע ולא חזר* (${(o.fixed || []).length})`, ...(o.fixed || []).slice(0, 12).map(x => `• ${short(x.what, 90)}`), '',
+  const L = [daily ? `🛰️ *המפקח היומי – ג'וני*` : `🔍 *ביקורת שבועית – ג'וני*`, `עברתי על ${staff.length} שיחות עם עובדים ו-${cli.length} עם לקוחות`, '',
+    ...(daily ? [] : [`✅ *תוקן השבוע ולא חזר* (${(o.fixed || []).length})`, ...(o.fixed || []).slice(0, 12).map(x => `• ${short(x.what, 90)}`), '']),
     `⚠️ *תוקן – אבל חזר* (${nf.length})`, ...nf.slice(0, 10).map((x, i) => `\n*${i + 1}. ${short(x.name, 25)}* (${x.times || 1}×)\n💬 ${short(x.example, 120)}\n❌ ${short(x.problem, 130)}\n🔧 ${short(x.fix, 130)}`), '',
     `🆕 *לא שמנו לב* (${nw.length})`, ...nw.slice(0, 12).map((x, i) => `\n*${i + 1}. ${short(x.name, 25)}* (${x.times || 1}×)\n💬 ${short(x.example, 120)}\n❌ ${short(x.problem, 130)}\n🔧 ${short(x.fix, 130)}`), '',
     `⚙️ *ייעול המערכת* (${ef.length})`, ...ef.slice(0, 8).map((x, i) => `${i + 1}. ${short(x.what, 120)}\n   ↳ ${short(x.why, 100)}`)];
