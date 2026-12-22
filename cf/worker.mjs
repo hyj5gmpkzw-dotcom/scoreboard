@@ -1253,6 +1253,8 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'nda1917b') { if (await s.get('once:nda1917b')) return { already: true }; await s.put('once:nda1917b', 1);
+      await ndaSend(this.env, s, { phone: '19172752014', name: '', chat: OWNER, repName: 'חיים', mode: 'wa', blank: true }); return { sent: true }; }
     if (what === 'michal2212') { if (await s.get('once:michal2212')) return { already: true }; await s.put('once:michal2212', 1); const c = docs['config/main'] || {}, r = docs['reps/rlkka2v'] || {};
       await s.delete('offask:' + waChat(r.phone)); const k = 'doc:days/' + ilNow().date, day = await s.get(k); if (day?.offAlert?.rlkka2v) { delete day.offAlert.rlkka2v; await s.put(k, day); }
       if (r.phone) await waSend(this.env, r.phone, 'מיכל, את צודקת – סליחה 🙏\nאת מחוברת ועובדת בטוצ׳אט, וההודעות שלי (11:37 ו־12:47) היו טעות שלי בקריאת הסטטוס.\nתיקנתי את זה. בהצלחה! 💪');
