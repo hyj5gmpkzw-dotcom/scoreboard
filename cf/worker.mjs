@@ -570,6 +570,15 @@ async function waIncoming(env, docs, body, store, approveFn) {
         return waSend(env, chat, `רק לוודא:\n${acts.map(a => `${a.n}. ${a.name} – ${label[a.act]}`).join('\n')}\n\nלבצע? תענה רק במספר:\n1. כן\n2. לא`);
       }
     }
+    if (text && mgrs.includes(chat) && /(מאושר|אישרו|אישר|אישורי\s*הגעה|אישור\s*הגעה|לא אישרו|ממתינ)/.test(text) && /פגיש/.test(text)) { // Haim / Ben / Ido: which meetings are confirmed (Haim 22.12: Ben is a manager)
+      const { date } = ilNow(), tm = /מחר/.test(text); let d = date; if (tm) { d = new Date(Date.parse(date + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10); while (new Date(d + 'T12:00:00Z').getUTCDay() > 4 && new Date(d + 'T12:00:00Z').getUTCDay() !== 6) d = new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10); }
+      const cal = (docs['days/' + d]?.cal || []).filter(m => !m.canc).sort((a, b) => String(a.time).localeCompare(String(b.time)));
+      const dn = `${['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][new Date(d + 'T12:00:00Z').getUTCDay()]} ${+d.slice(8)}.${+d.slice(5, 7)}`;
+      if (!cal.length) return waSend(env, chat, `📅 אין פגישות פעילות ביומן ל${tm ? 'מחר' : 'היום'} (${dn})`);
+      const rn = id => String(docs['reps/' + id]?.name || '').split(' ')[0] || '—', ok = cal.filter(m => m.conf), wait = cal.filter(m => !m.conf);
+      const line = m => `${m.time} *${m.client}* · ${rn(m.rep)}`;
+      return waSend(env, chat, [`📅 *פגישות ${tm ? 'מחר' : 'היום'} – ${dn}*`, `סה״כ ${cal.length} · ✅ ${ok.length} אישרו · ⏳ ${wait.length} ממתינים`, '', ...(ok.length ? ['✅ *אישרו הגעה:*', ...ok.map(line), ''] : []), ...(wait.length ? ['⏳ *עוד לא אישרו:*', ...wait.map(line)] : [])].join('\n').trim());
+    }
     if (text && mgrs.includes(chat) && /נפלו\s*בין\s*הכיסאות|בלי\s*משימה\s*עתידית/.test(text)) {
       const jobs = (await store.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36), status: 'pending', at: new Date().toISOString(), action: 'fallen', chat }); await store.put('bambi:jobs', jobs.slice(-200));
       return waSend(env, chat, 'בודק בבמבי את "נפלו בין הכיסאות" – לידים בלי משימה עתידית ⏳ (כדקה)');
