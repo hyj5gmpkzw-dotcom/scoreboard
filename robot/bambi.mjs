@@ -1035,6 +1035,7 @@ async function runQueue(page, ctx) {
         for (const r of mine.filter(r => r.open)) { // still open -> close it
           const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + r.id); await t.check('input[name=CRM_Status][value=completed]'); await t.waitForTimeout(800); await pressOK(t, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-close`)); }
         res = { ok: mine.length > 0, found: mine.length, wasOpen: mine.filter(r => r.open).length };
+        if (j.statusRe) { const c2 = await clientPage(ctx, j.clientId); const o = await c2.f.evaluate(re => { const s = document.querySelector('select[name="SLStatus"]'); const o = s && [...s.options].find(o => new RegExp(re).test(o.text)); return o ? { v: o.value, t: o.text } : null; }, j.statusRe); await c2.p.close(); if (o) { await setLeadStatus(ctx, j.clientId, o.v); res.status = o.t; } else res.status = 'not found'; }
       } catch (e) { res = { ok: false, error: e.message.slice(0, 150) }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
