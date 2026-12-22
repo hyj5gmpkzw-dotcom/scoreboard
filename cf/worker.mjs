@@ -1251,6 +1251,11 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'asaf2212') { if (await s.get('once:asaf2212')) return { already: true }; const ph = '0505337783'; const tid = await s.get('inv:chat:' + ph); const inv = tid && await s.get('inv:' + tid); if (!inv) return { found: false };
+      await s.put('once:asaf2212', 1); delete inv.conf; await s.put('inv:' + tid, inv); await s.delete('conf:' + tid); await s.put('autoreply:' + tid, Date.now());
+      const k = 'doc:days/' + inv.date, day = await s.get(k), m = day?.cal?.find(y => String(y.taskId) === String(tid)); if (m) { delete m.conf; await s.put(k, day); }
+      const rep = docs['reps/' + inv.repId]; if (rep?.phone) await waSend(this.env, rep.phone, `⚠️ *תיקון – ${inv.client}* (${inv.date.split('-').reverse().slice(0, 2).join('.')} ${inv.time})\nסימנתי בטעות שאישר הגעה – זו הייתה *תגובה אוטומטית של בוט* בוואטסאפ שלו ("תודה שיצרת קשר… איך אפשר לעזור?").\n\n⏳ *הוא עוד לא אישר* – כדאי להתקשר לוודא 📞`);
+      return { fixed: true, client: inv.client, rep: rep?.name, inCal: !!m }; }
     if (what === 'todo') { const t = (await s.get('audit:todo')) || []; return t.filter(x => x.st !== 'done' && x.st !== 'skip').map(x => ({ id: x.id || String(x.at), at: new Date(x.at + 2 * 36e5).toISOString().slice(0, 16), text: x.text, st: x.st || 'open' })); }
     if (what.startsWith('tododone:')) { // tododone:<id>:<done|skip>:<short note>  (the nightly coding session)
       const [, id, st, ...rest] = what.split(':'), note = rest.join(':').slice(0, 300), t = (await s.get('audit:todo')) || []; const x = t.find(y => (y.id || String(y.at)) === id); if (!x) return { found: false };

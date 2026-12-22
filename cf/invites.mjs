@@ -215,7 +215,11 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     return true;
   }
   const GREET = /^((היי|הי|שלום|אהלן)\s*[,!.]*\s*)?((ערב|בוקר|צהריים|צהרים|לילה|שבוע|יום) טוב|שלום|היי|הי|אהלן)\s*[,!.🙏😊]*\s*/, tt = t.replace(GREET, '').trim();
-  if (!isReaction && !tt) { await send(ph, `${(t.match(/(ערב|בוקר|צהריים|צהרים|לילה) טוב/) || ['היי'])[0]} 😇\nאיך אפשר לעזור?`); return true; } // a greeting alone is not a confirmation (Haim 16.12)
+  if (!isReaction && !tt) { await send(ph, `${(t.match(/(ערב|בוקר|צהריים|צהרים|לילה) טוב/) || ['היי'])[0]} 😇\nאיך אפשר לעזור?`); return true; }
+  if (/תודה (ש|על )(יצרת|פנית|פנייתך|פנייתכם|הפנייה|ההודעה)|איך (אפשר|אוכל|נוכל) לעזור|אחזור אלי(ך|כם) (בהקדם|בהקדם האפשרי)|נחזור אלי(ך|כם)|הודעה אוטומטית|מענה אוטומטי|לא זמינ(ה|ים)? כרגע|מחוץ לשעות|שעות הפעילות|בחופשה עד/.test(t)) { // an automatic reply of the client's business WhatsApp is NOT a confirmation (Haim 22.12, Asaf)
+    const k = 'autoreply:' + tid; if (!(await st.get(k))) { await st.put(k, Date.now()); await toParties(docs, inv, send, `🤖 *${who}* (${when}) – הגיעה ממנו *תגובה אוטומטית* של בוט, לא אישור הגעה:\n"${t.slice(0, 200)}"\n\n⏳ עוד לא אישר – כדאי להתקשר לוודא 📞`); }
+    return true;
+  } // a greeting alone is not a confirmation (Haim 16.12)
   if (/מתעכב|אתעכב|מתעכבת|מאחר|מאחרת|אאחר|אאחר|באיחור|קצת אחרי|תקוע|תקועה|פקק|בדרך|עוד \d+ ?דק|רבע שעה|חצי שעה/.test(tt)) { // running late -> coordinator + agents + managers
     await send(ph, 'תודה שעדכנת 🙏\nמעדכן את המתאם והצוות שמחכה לך 😇');
     const cfg = docs['config/main'] || {}, msg = `⏰ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) כתב/ה לג׳וני:\n"${t.slice(0, 300)}"\n\nמתעכב/ת – לקחת בחשבון 🙏`;
