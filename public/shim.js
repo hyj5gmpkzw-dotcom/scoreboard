@@ -12,8 +12,9 @@
       if (!r.ok) throw new Error('HTTP ' + r.status);
       docs = (await r.json()).docs || {};
       loaded = true;
+      try { const d = ilDay(), day = docs['days/' + d] || {}, n = Object.keys(day.entries || {}).length; if (!window.__tvp || Date.now() - window.__tvp > 120000 || !n) { window.__tvp = Date.now(); fetch(`/api/tvping?h=${encodeURIComponent(location.hash)}&n=${n}&ut=${encodeURIComponent(day.updatedTime || '')}&cal=${(day.cal || []).length}&k=${Object.keys(docs).length}&w=${innerWidth}`).catch(() => {}); } } catch (e) {}
       subs.forEach(s => { try { s(); } catch (e) { console.error(e); } });
-    } catch (e) { console.warn('pull failed', e); }
+    } catch (e) { console.warn('pull failed', e); try { fetch(`/api/tvping?err=${encodeURIComponent(String(e && e.message || e).slice(0, 120))}&h=${encodeURIComponent(location.hash)}`).catch(() => {}); } catch (x) {} }
   }
   // Quiet mode: once everyone has disconnected (today's day has "eod") and on Fri/Sat, check every 5 min instead of 20 s.
   const ilDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());

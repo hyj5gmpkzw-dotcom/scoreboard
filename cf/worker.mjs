@@ -1215,6 +1215,7 @@ export class Store extends DurableObject {
     if (Date.now() > Date.parse('2026-12-16T12:00:00Z')) return;
     await waSend(this.env, '972506904454@c.us', 'מאי, סליחה על הבלבול קודם 🙏\n\n🔒 אין לך הרשאה לשלוח הסכם סודיות\n\nהעברתי את הבקשה לחיים (נטע נעמי · 052-3454066) – אם יאשר, ההסכם יישלח אליה ואעדכן אותך');
   }
+  async tvPing(q) { const s = this.ctx.storage, L = (await s.get('tv:ping')) || []; L.push(q); await s.put('tv:ping', L.slice(-60)); }
   async peek(what, since) {
     const s = this.ctx.storage, t0 = since ? Date.parse(since) : Date.now() - 8 * 36e5, docs = await this.all();
     const nameOf = c => { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === c); return e ? e[1].name + ' [' + e[0].slice(5) + ']' : c; };
@@ -1254,6 +1255,7 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'tvping') return ((await s.get('tv:ping')) || []).slice(-25);
     if (what === 'warnset') return await s.get('warn:set');
     if (what === 'dayx') { const d = docs['days/' + ilNow().date] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, ent: Object.fromEntries(Object.entries(d.entries || {}).slice(0, 3)), n: Object.keys(d.entries || {}).length }; }
     if (what === 'nda1917c') { return { note: 'resent at 13:21 already' }; }
@@ -1785,6 +1787,10 @@ export default {
       return json(r, r.error ? 400 : 200);
     }
     { const cm = /^\/cal\/(\d{6,12})\.ics$/.exec(p); if (cm) { const t = await db.icsFor(cm[1]); return t ? new Response(t, { headers: { 'content-type': 'text/calendar; charset=utf-8', 'content-disposition': 'inline; filename="meeting.ics"' } }) : new Response('not found', { status: 404 }); } }
+    if (p === '/api/tvping') { // the TV / board pages report what they see (22.12: board blank on the TV, fine elsewhere)
+      const q = Object.fromEntries(url.searchParams); q.ua = String(req.headers.get('user-agent') || '').slice(0, 120); q.at = new Date().toISOString(); q.ref = String(req.headers.get('referer') || '').slice(0, 80);
+      await db.tvPing(q); return json({ ok: true });
+    }
     if (p === '/api/peek' && env.ADMIN_CODE && url.searchParams.get('code') === env.ADMIN_CODE) { // temporary read-only view for the 16.12 catch-up (robot was down 10:31–15:16)
       return json(await db.peek(url.searchParams.get('what') || 'conv', url.searchParams.get('since') || ''));
     }
