@@ -934,7 +934,7 @@ async function runQueue(page, ctx) {
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
     if (j.action === 'boardshot') {
-      try { res = { ok: await boardShot(true) }; } catch (e) { res = { ok: false, error: e.message }; }
+      try { res = { ok: await boardShot(!j.final) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
     }
     if (j.action === 'open-tasks') { // "which tasks are open on meetings I sat in" – every client of his meetings, open task rows (16.12)
@@ -1423,7 +1423,7 @@ async function runJob(page, ctx, file) {
 
 async function main() {
   const day = readDay();
-  if (time >= '20:00' && time <= '20:14' && !day.board && !process.env.LEADS_BACKFILL && !process.env.EXPLORE) {
+  if (time >= '20:00' && time <= '20:59' && !day.board && !process.env.LEADS_BACKFILL && !process.env.EXPLORE) {
     if (!day.calImg) { try { if (await calShot()) { day.calImg = time; writeDay(day); } } catch (e) { log('FAILED cal image', e.message); } }
     try { if (await boardShot()) { day.board = time; writeDay(day); } } catch (e) { log('FAILED board image', e.message); }
   }
