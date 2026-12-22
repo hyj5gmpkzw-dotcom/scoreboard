@@ -261,9 +261,10 @@ async function waIncoming(env, docs, body, store, approveFn) {
     if (/משימות.{0,20}פתוחות|פתוחות.{0,25}(פגישות|משימות)|משימות.{0,30}לא בוצעו/.test(text)) { // Haim's own open follow-ups (16.12)
       const r = await J2.openTasksJob({ action: 'my_open_tasks', args: {} }, { name: 'חיים מרקו' }, OWNER, ilNow(), store, 'חיים מרקו'); return waSend(env, OWNER, r.reply); }
     { // Haim only: client file / status picture from Bambi (15.12)
-      const fm = /(תיק לקוח|תמונת מצב|פרטים על|פרטים עליו|פרטים עליה|מה המצב עם|מה קורה עם)/.test(text) ? text : '';
+      const fm = /(תיק לקוח|התיק של|תיק של|תמונת מצב|פרטים על|פרטים עליו|פרטים עליה|מה המצב עם|מה קורה עם)/.test(text) ? text : '';
       if (fm) { const ph = (text.match(/0\d[\d\s-]{7,11}\d/) || [''])[0].replace(/\D/g, '');
-        const nm = text.split('\n').map(x => x.trim()).filter(x => x && !/תיק לקוח|תמונת מצב|פרטים|מה המצב|מה קורה|בוא נבדוק|לדוגמא|לדוגמה|תשלח|תן לי|^[\d\s-]+$/.test(x))[0] || '';
+        let nm = text.split('\n').map(x => x.trim()).filter(x => x && !/תיק לקוח|תמונת מצב|פרטים|מה המצב|מה קורה|בוא נבדוק|לדוגמא|לדוגמה|תשלח|תן לי|^[\d\s-]+$/.test(x))[0] || '';
+        if (!nm) nm = ((/(?:של|על|עם)\s+([^\n?!.,0-9]{2,40})/.exec(text) || [])[1] || '').trim(); // one line: "תן לי את התיק לקוח של רונית פרץ" (22.12)
         const q = ph || nm.replace(/^(של|על)\s+/, '');
         if (q) { await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'cf', status: 'pending', at: new Date().toISOString(), action: 'client-file', chat: OWNER, q, fileName: nm }].slice(-200));
           return waSend(env, OWNER, `🔎 פותח בבמבי את התיק של *${nm || ph}*${nm && ph ? ` (${ph})` : ''}\nתוך כמה דקות תקבל תמונת מצב + צילום של התיק 📁`); } } }
