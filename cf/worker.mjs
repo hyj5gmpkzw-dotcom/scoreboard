@@ -1254,6 +1254,7 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'warnset') return await s.get('warn:set');
     if (what === 'dayx') { const d = docs['days/' + ilNow().date] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, ent: Object.fromEntries(Object.entries(d.entries || {}).slice(0, 3)), n: Object.keys(d.entries || {}).length }; }
     if (what === 'nda1917c') { return { note: 'resent at 13:21 already' }; }
     if (what === 'nda1917b') { if (await s.get('once:nda1917b')) return { already: true }; await s.put('once:nda1917b', 1);
@@ -1684,7 +1685,17 @@ export class Store extends DurableObject {
   }
   async write(op) {
     const s = this.ctx.storage;
-    if (op.op === 'set' && okPath(op.path)) { await s.put('doc:' + op.path, op.data); return { ok: true }; }
+    if (op.op === 'set' && okPath(op.path)) {
+      // 22.12: a page that saved a whole day from an old copy wiped the robot's numbers (the board went to '—'). Keep the server's robot fields; a manual fix still wins.
+      if (/^days\/\d{4}-\d\d-\d\d$/.test(op.path) && op.data && typeof op.data === 'object') { const cur = await s.get('doc:' + op.path);
+        if (cur) { const d = { ...op.data }, lost = [];
+          for (const k of ['tc', 'tcActive', 'tcSeen', 'tcMove', 'login', 'pulse', 'updatedTime', 'updatedAt', 'robotAt', 'calTime', 'offAlert', 'absent', 'robotUnmatched']) if (cur[k] != null) { if (d[k] == null) lost.push(k); d[k] = cur[k]; }
+          const E = d.entries = { ...(op.data.entries || {}) };
+          for (const [id, ce] of Object.entries(cur.entries || {})) { const ne = E[id] = { ...(ce || {}), ...(E[id] || {}) };
+            for (const [f, cv] of Object.entries(ce || {})) { const nv = (op.data.entries || {})[id]?.[f]; if (cv && typeof cv === 'object' && cv.src !== 'manual' && !(nv && typeof nv === 'object' && nv.src === 'manual')) { if (!nv || String(cv.asOf || '') > String(nv.asOf || '')) { if (!nv) lost.push(id + '.' + f); ne[f] = cv; } } } }
+          if (lost.length) await s.put('warn:set', { at: new Date().toISOString(), path: op.path, kept: lost.slice(0, 40) });
+          await s.put('doc:' + op.path, d); return { ok: true, kept: lost.length }; } }
+      await s.put('doc:' + op.path, op.data); return { ok: true }; }
     if (op.op === 'delete' && okPath(op.path)) { await s.delete('doc:' + op.path); return { ok: true }; }
     if (op.op === 'import' && op.docs && typeof op.docs === 'object') {
       let n = 0;
