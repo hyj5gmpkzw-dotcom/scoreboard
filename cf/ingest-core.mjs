@@ -48,9 +48,11 @@ export function applyIngest(db, b) {
   for (const r of b.activity || []) {
     // Golan only: count tasks he CREATED ("משימות שיצרתי"/נוצרו) instead of tasks done (Haim, 13.12)
     if (/^גולן/.test(norm(r.name)) && r.tasksCreated != null && String(r.tasksCreated).trim() !== '') r.tasksDone = r.tasksCreated;
+    const bt = r.tasksDone != null && String(r.tasksDone).trim() !== '' ? num(r.tasksDone) : null; // Bambi alone (the board shows it apart from ToChat – Haim 22.12)
     if (r.tasksDone != null && String(r.tasksDone).trim() !== '') r.tasksDone = (num(r.tasksDone) || 0) + tcCalls(r.name);
     const id = idOf(r.name); if (!id) { unmatched.add(norm(r.name)); continue; }
     setF(id, norm(r.name), 'tasks', num(r.tasksDone));
+    if (bt != null) setF(id, norm(r.name), 'btasks', bt);
     setF(id, norm(r.name), 'meetings', num(r.meetingsCreated));
     setF(id, norm(r.name), 'arrivals', num(r.meetingsDone));
     if (r.leads != null) setF(id, norm(r.name), 'leads', num(r.leads));
