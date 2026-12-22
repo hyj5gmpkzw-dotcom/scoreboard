@@ -877,6 +877,45 @@ export class Store extends DurableObject {
     if (!ms.length) L.push('לא הגיעה אף הודעה 👍');
     const t = L.join('\n'); for (let i = 0; i < t.length; i += 3800) await waSend(this.env, OWNER, t.slice(i, i + 3800));
   }
+  async tips(b) { // "ג'וני לעזרת חבר": call tips for coordinators – menu / sections / objections / "לקוח: …" coaching / questions to Haim & Yamit
+    if (b?.typeWebhook !== 'incomingMessageReceived') return false;
+    const s = this.ctx.storage, chat = b.senderData?.chatId || '', md = b.messageData || {}; if (!chat.endsWith('@c.us')) return false;
+    const text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim(); if (!text) return false;
+    const docs = await this.all(), c = docs['config/main'] || {}, T = await import('./tips.mjs');
+    const repE = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat), mgr = [c.idoPhone, c.partnerPhone, c.mgrPhone].filter(Boolean).map(waChat).includes(chat);
+    const vw = viewers(docs), answerer = chat === OWNER || vw.some(v => v.chat === chat);
+    if (!repE && !mgr && chat !== OWNER) return false;
+    const me = repE?.[1]?.name || (chat === OWNER ? 'חיים' : 'מנהל'), first = me.split(' ')[0];
+    const btn = async (body, B) => { try { const r = await fetch(`${greenBase(this.env)}/sendInteractiveButtonsReply/${this.env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId: chat, body, footer: 'ג\'וני לעזרת חבר 🤓', buttons: B.map(([id, t]) => ({ buttonId: id, buttonText: t })) }) }); const j = await r.json().catch(() => ({})); if (r.ok && j.idMessage) return; } catch (e) {} await waSend0(this.env, chat, body + '\n\n' + B.map(([, t], i) => `${i + 1}. ${t}`).join('\n')); };
+    const more = () => btn('עוד משהו? 👇', [['tip_menu', '🔙 תפריט'], ['tip_obj', '🛡️ התנגדויות']]);
+    const qa = (await s.get('tips:qa')) || [], st = await s.get('tips:' + chat), fresh = st && Date.now() - st.at < 20 * 6e4;
+    const setSt = step => s.put('tips:' + chat, { at: Date.now(), step });
+    // Haim / Yamit answer a question: "תשובה 7: ..."
+    const am = answerer && text.match(/^תשובה\s*#?(\d+)\s*[:\-–]?\s*([\s\S]{2,})$/);
+    if (am) { const Q = (await s.get('tips:q')) || [], q = Q.find(x => x.n === +am[1]); if (!q) { await waSend0(this.env, chat, `לא מצאתי שאלה מספר ${am[1]} 🤔`); return true; }
+      const by = chat === OWNER ? 'חיים' : (vw.find(v => v.chat === chat)?.name || '').split(' ')[0];
+      q.a = am[2].trim(); q.by = by; await s.put('tips:q', Q); qa.push({ q: q.q, a: q.a, by, at: Date.now() }); await s.put('tips:qa', qa.slice(-60));
+      await waSend0(this.env, q.chat, `💡 *${by} ענה/תה לשאלה שלך:*\n\n❓ ${q.q}\n\n💬 ${q.a}\n\n_נוסף לרשימת ההתנגדויות בתפריט 🛡️_`);
+      await waSend0(this.env, chat, `✅ התשובה נשלחה ל${q.name} ונוספה לשאלות ותשובות (סעיף 4 בתפריט, מספר ${T.OBJ.length + qa.length}).`); return true; }
+    if (T.TRIGGER.test(text) || text === 'tip_menu') { await setSt('menu'); await waSend0(this.env, chat, T.MENU); return true; }
+    if (/^לקוח\s*[:：]/.test(text)) { const said = text.replace(/^לקוח\s*[:：]\s*/, ''); if (said.length < 2) { await waSend0(this.env, chat, 'כתבו לי מה הלקוח אמר, למשל:\n*לקוח: אין לי זמן לפגישות*'); return true; }
+      await waSend0(this.env, chat, '⏳ רגע, חושב…'); const a = await T.coach(this.env, said, qa); await waSend0(this.env, chat, a || 'לא הצלחתי לחשוב על תשובה כרגע 🙏 נסו את סעיף 4 בתפריט (התנגדויות), או כתבו 10 ואעביר את השאלה לחיים.'); await setSt('menu'); await more(); return true; }
+    if (text === 'tip_net' || text === 'tip_raa') { await waSend0(this.env, chat, T.SEC[text === 'tip_net' ? 'netaim' : 'raanana']); await setSt('menu'); await more(); return true; }
+    if (text === 'tip_obj') { await setSt('obj'); await waSend0(this.env, chat, T.objList(qa)); return true; }
+    if (!fresh) return false;
+    if (st.step === 'ask') { if (/^(ביטול|בטל|לא משנה)$/.test(text)) { await s.delete('tips:' + chat); await waSend0(this.env, chat, 'בוטל 👍'); return true; }
+      const n = ((await s.get('tips:qn')) || 0) + 1, Q = (await s.get('tips:q')) || []; await s.put('tips:qn', n); Q.push({ n, q: text.slice(0, 800), chat, name: first, at: Date.now() }); await s.put('tips:q', Q.slice(-100)); await s.delete('tips:' + chat);
+      const msg = `❓ *שאלה #${n} מ${me}* (ג'וני לעזרת חבר 🤓)\n\n"${text.slice(0, 800)}"\n\n✍️ לתשובה כתבו לי:\n*תשובה ${n}: ...*\nהתשובה תישלח ל${first} ותתווסף לשאלות ותשובות.`;
+      for (const to of [OWNER, ...vw.map(v => v.chat)].filter((x, i, a) => x !== chat && a.indexOf(x) === i)) await waSend0(this.env, to, msg);
+      await waSend0(this.env, chat, `✅ העברתי את השאלה לחיים ולימית (#${n}).\nכשיענו – התשובה תגיע אליך כאן 🙏`); return true; }
+    const num = /^(🔟|10)$/.test(text) ? 10 : /^[1-9]$|^[1-9]️⃣$/.test(text) ? +text[0] : (/^\d{1,2}$/.test(text) ? +text : 0); if (!num) return false;
+    if (st.step === 'obj') { const a = T.objAns(qa, num); if (!a) return false; await waSend0(this.env, chat, a); await setSt('obj'); await more(); return true; }
+    if (num === 2) { await setSt('menu'); await btn('📍 *העסקה בנקודות* – איזה פרויקט?', [['tip_net', 'נטעים – ראשון לציון'], ['tip_raa', 'רעננה – כפ"ס הירוקה']]); return true; }
+    if (num === 4) { await setSt('obj'); await waSend0(this.env, chat, T.objList(qa)); return true; }
+    if (num === 10) { await setSt('ask'); await waSend0(this.env, chat, '✍️ *שאלה לחיים / ימית*\nכתבו לי את השאלה בהודעה אחת – אני מעביר אותה, והתשובה תגיע אליך כאן ותתווסף לשאלות ותשובות.\n(לביטול: "ביטול")'); return true; }
+    if (T.SEC[num]) { await waSend0(this.env, chat, T.SEC[num]); await setSt('menu'); await more(); return true; }
+    return false;
+  }
   async qPick(b) {
     if (b?.typeWebhook !== 'incomingMessageReceived') return null;
     const s = this.ctx.storage, chat = b.senderData?.chatId || '', md = b.messageData || {}; if (!chat.endsWith('@c.us') || chat === OWNER || !this.env.ANTHROPIC_API_KEY) return null;
@@ -1017,6 +1056,7 @@ export class Store extends DurableObject {
       }
     }
     // Haim 22.12: a QUESTION from an employee / manager is not answered at once – Johnny first offers 2–3 readings as buttons; the chosen one is answered
+    try { if (await this.tips(b)) return; } catch (e) { await s.put('tips:err', String(e && e.stack || e).slice(0, 400)); } // ג'וני לעזרת חבר 🤓 (Haim 22.12)
     try { const r0 = await this.qPick(b); if (r0 === 'asked') return; if (r0) b = r0; } catch (e) { await s.put('qpick:err', String(e && e.stack || e).slice(0, 400)); }
     // Johnny 2 shadow: remember the conversation, then decide in parallel to old Johnny (logged only)
     try { await this.ndaYamit2112(); } catch (e) {}
