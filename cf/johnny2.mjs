@@ -291,7 +291,7 @@ export async function audit(env, docs, { since, daily, extra }) {
   }
   if (!staff.length && !cli.length) return null;
   let fixes = '';
-  try { const r = await fetch(`https://api.github.com/repos/hyj5gmpkzw-dotcom/scoreboard/commits?since=${new Date(since).toISOString()}&per_page=100`, { headers: { 'user-agent': 'scoreboard', accept: 'application/vnd.github+json' } });
+  try { const r = await fetch(`https://api.github.com/repos/hyj5gmpkzw-dotcom/scoreboard/commits?since=${new Date(since).toISOString()}&per_page=100`, { headers: { 'user-agent': 'scoreboard', accept: 'application/vnd.github+json', ...(env.GH_TOKEN ? { authorization: 'Bearer ' + env.GH_TOKEN } : {}) } });
     const j = r.ok ? await r.json() : []; fixes = j.map(c => `${new Date(Date.parse(c.commit.author.date) + 2 * 36e5).toISOString().slice(5, 16).replace('T', ' ')} – ${short(c.commit.message.split('\n')[0], 200)}`).reverse().join('\n'); } catch (e) {}
   const hh = x => new Date(x.at + 2 * 36e5).toISOString().slice(5, 16).replace('T', ' ');
   const conv = [...staff.map(c => `### עובד: ${c.name} [chat=${c.chat}]\n` + c.t.map(x => `${hh(x)} ${x.r === 'j' ? "ג'וני" : c.name.split(' ')[0]}: ${x.q ? `(ציטט: "${short(x.q, 80)}") ` : ''}${short(x.t, 260)}`).join('\n')),

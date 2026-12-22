@@ -1808,6 +1808,13 @@ export default {
       return json(r, r.error ? 400 : 200);
     }
     { const cm = /^\/cal\/(\d{6,12})\.ics$/.exec(p); if (cm) { const t = await db.icsFor(cm[1]); return t ? new Response(t, { headers: { 'content-type': 'text/calendar; charset=utf-8', 'content-disposition': 'inline; filename="meeting.ics"' } }) : new Response('not found', { status: 404 }); } }
+    if (p.startsWith('/api/robot-file/')) { // the robot's self-update (repo private from 22.12) – only the robot, only its 2 files
+      if (!(await robotOk(req.headers.get('x-robot'), env, db))) return json({ error: 'unauthorized' }, 401);
+      const f = p.slice(16); if (!['bambi.mjs', 'run.ps1'].includes(f)) return json({ error: 'nope' }, 404);
+      const r = await fetch(`https://api.github.com/repos/hyj5gmpkzw-dotcom/scoreboard/contents/robot/${f}?ref=main`, { headers: { accept: 'application/vnd.github.raw', 'user-agent': 'scoreboard', ...(env.GH_TOKEN ? { authorization: 'Bearer ' + env.GH_TOKEN } : {}) } });
+      if (!r.ok) return json({ error: 'github ' + r.status }, 502); const body = await r.arrayBuffer(); if (body.byteLength < 1000) return json({ error: 'short' }, 502);
+      return new Response(body, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } });
+    }
     if (p === '/api/tvping') { // the TV / board pages report what they see (22.12: board blank on the TV, fine elsewhere)
       const q = Object.fromEntries(url.searchParams); q.ua = String(req.headers.get('user-agent') || '').slice(0, 120); q.at = new Date().toISOString(); q.ref = String(req.headers.get('referer') || '').slice(0, 80);
       await db.tvPing(q); return json({ ok: true });

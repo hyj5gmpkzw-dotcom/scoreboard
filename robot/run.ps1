@@ -1,10 +1,13 @@
 ﻿param([switch]$Force, [string]$Backfill = '')
 $T0 = Get-Date
 # Self-update from GitHub each run (Haim 16.12: "תאפשר לרובוט להתעדכן לבד מ-GitHub") – bambi.mjs + this script
+# 22.12: the repo becomes private -> the files come through the site (it reads GitHub with its own key); GitHub raw stays as a fallback while public
 try {
   $Raw = 'https://raw.githubusercontent.com/hyj5gmpkzw-dotcom/scoreboard/main/robot'
+  $cU = Get-Content 'C:\BambiRobot\config.json' -Raw | ConvertFrom-Json
   foreach ($f in 'bambi.mjs','run.ps1') {
-    Invoke-WebRequest "$Raw/$f" -OutFile "C:\BambiRobot\$f.new" -UseBasicParsing -TimeoutSec 20
+    try { Invoke-WebRequest ($cU.site.TrimEnd('/') + "/api/robot-file/$f") -Headers @{ 'x-robot' = $cU.token } -OutFile "C:\BambiRobot\$f.new" -UseBasicParsing -TimeoutSec 20 }
+    catch { Invoke-WebRequest "$Raw/$f" -OutFile "C:\BambiRobot\$f.new" -UseBasicParsing -TimeoutSec 20 }
     if ((Get-Item "C:\BambiRobot\$f.new").Length -gt 1000) { Move-Item "C:\BambiRobot\$f.new" "C:\BambiRobot\$f" -Force } else { Remove-Item "C:\BambiRobot\$f.new" -Force }
   }
 } catch {}
