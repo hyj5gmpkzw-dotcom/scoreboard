@@ -1268,6 +1268,9 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'tkst') { const B = await import('./bmby.mjs'); const r = String(await B.call(this.env, 'tasks', 'GetAllJson', { FromDate: '2026-12-01 00:00:00', Limit: 1000 })); let rows = []; try { const j = JSON.parse(r); rows = B.rows(j.Data || ''); } catch (e) { return { raw: r.slice(0, 300) }; }
+      const c = {}, keys = Object.keys(rows[0] || {}); for (const x of rows) for (const k of keys) if (/status|type|result/i.test(k)) { const v = k + '=' + x[k]; c[v] = (c[v] || 0) + 1; }
+      const g = rows.filter(x => Object.values(x).some(v => /וני/.test(String(v)) && /נטעים|רעננה/.test(String(v)))).slice(0, 5); return { n: rows.length, keys, c, g }; }
     if (what === 'sohar') { const { date } = ilNow(), S = await import('./sohar.mjs'); return { day: await s.get('sohar:day:' + date), last: await s.get('sohar:last'), err: await s.get('sohar:err'), bl: ((await s.get('sohar:bl')) || []).length, net: since === 'cand' ? (await S.candidates(this.env, s, 'netaim', date, true)).length : undefined, raa: since === 'cand' ? (await S.candidates(this.env, s, 'raanana', date, true)).length : undefined }; }
     if (what === 'tvping') return ((await s.get('tv:ping')) || []).slice(-25);
     if (what === 'warnset') return await s.get('warn:set');
