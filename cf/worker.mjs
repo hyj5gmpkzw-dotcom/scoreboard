@@ -156,6 +156,21 @@ const ilNow = () => { const f = new Intl.DateTimeFormat('en-CA', { timeZone: 'As
 const val = (e, f) => e?.[f]?.v == null ? null : Number(e[f].v);
 // View-only team leads (default: Yamit): get disconnect alerts and may ask for calendar / stats, never send.
 const viewers = docs => { const names = (docs['config/main'] || {}).viewerNames || ['ימית']; return Object.entries(docs).filter(([k, x]) => k.startsWith('reps/') && x.phone && x.active !== false && names.includes(String(x.name || '').split(' ')[0])).map(([k, x]) => ({ id: k.slice(5), name: x.name, phone: x.phone, chat: waChat(x.phone) })); };
+// New reps (Haim 22.12): reps with a phone who never had a day on the board and never got Johnny's intro – no names or phones in code, all from the reps docs.
+const newReps = async (docs, s) => { const out = []; for (const [k, r] of Object.entries(docs)) { if (!k.startsWith('reps/') || !r.phone || r.active === false) continue; const id = k.slice(5);
+  if (await s.get('intro:rep:' + id)) continue; const hist = Object.entries(docs).some(([d, x]) => d.startsWith('days/') && d < 'days/' + ilNow().date && x.entries && x.entries[id]); if (!hist) out.push({ id, name: r.name || '', phone: r.phone }); } return out; };
+const repIntro = first => [`היי ${first} 👋 ברוכים הבאים לדרך ארץ! 🎉`, '', `אני *ג'וני* 🤖 – העוזר הדיגיטלי של המשרד. חיים מרקו בנה אותי כדי שתוכלו להתמקד במה שאתם הכי טובים בו: *לתאם פגישות* 💪`, '',
+  '*⚙️ מה אני עושה במהלך היום:*', '📲 שולח ללקוחות זימון ומוודא הגעה – ומעדכן אותך מי אישר ומי לא', '🔄 לקוח רוצה להזיז פגישה? מתאם איתו, מעדכן את במבי, אותך ואת הקבוצה', '📊 מעדכן את לוח התוצאות ומעלה אותו לקבוצה כל שעתיים', '📅 בסוף היום מעלה לקבוצה את יומן הפגישות של מחר', '✍️ שולח הסכמי סודיות לחתימה ומתייק אותם בבמבי', '',
+  '*🙋 איך אני יכול לעזור לך:*', '▫️ "מה היומן שלי מחר?"', '▫️ "כמה תיאומים יש לי היום?"', '▫️ "מה המשימות הפתוחות שלי?"', '▫️ פגישה התבטלה או צריך להזיז? תכתבו לי ואטפל', '', 'פשוט שולחים לי הודעה כאן 👇', 'בהצלחה – אתם תותחים! 🚀'].join('\n');
+function repDayText(docs, id, date) {
+  const d = docs['days/' + date] || {}, e = (d.entries || {})[id], first = String(docs['reps/' + id]?.name || '').split(' ')[0], dd = date.slice(8, 10) + '.' + date.slice(5, 7);
+  if (!e) return `📊 *הסיכום היומי שלך – ${dd}*\n\nהיום עוד לא נקלטו אצלי נתונים שלך – מחר בבוקר תופיע/י בלוח התוצאות עם כל המספרים 💪\nכל ערב תקבל/י ממני סיכום כזה.`;
+  const bt = val(e, 'btasks') ?? 0, tc = d.tc?.[id]?.calls || 0, m = val(e, 'meetings') || 0, a = val(e, 'arrivals') || 0, ld = val(e, 'leads'), lg = d.login?.[id];
+  const rank = Object.entries(d.entries || {}).filter(([r]) => (docs['reps/' + r] || {}).active !== false).map(([r, x]) => [r, val(x, 'meetings') || 0, val(x, 'tasks') || 0]).sort((x, y) => y[1] - x[1] || y[2] - x[2]).findIndex(x => x[0] === id) + 1;
+  let nx = date; do { nx = new Date(Date.parse(nx + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10); } while ([5, 6].includes(new Date(nx + 'T12:00:00Z').getUTCDay()));
+  const tom = (docs['days/' + nx]?.cal || []).filter(c => c.rep === id && !c.canc).length;
+  return [`📊 *הסיכום היומי שלך – ${dd}*`, '', `✅ תיאומים: *${m}*`, `📋 משימות במבי: *${bt}*`, `📞 שיחות טוצ׳אט: *${tc}*`, a ? `🤝 הגעות: *${a}*` : '', ld != null ? `🆕 לידים חדשים: *${ld}*` : '', lg?.first ? `🕘 שעות: ${lg.first}–${lg.last || '?'}` : '', rank ? `🏆 מקום ${rank} בלוח היום` : '', tom ? `📅 מחר ביומן: ${tom} פגישות שקבעת` : '', '', m ? `כל הכבוד ${first}! 👏 מחר ממשיכים 🚀` : `יום ראשון זה תמיד התחלה – מחר ממשיכים 🚀`].filter(x => x !== '').join('\n').replace(/\n(?=\n[^\n]*$)/, '\n');
+}
 function boardText(docs, date, time) {
   const day = docs['days/' + date]; if (!day) return `אין עדיין נתונים להיום (${date}).`;
   const cfg = docs['config/main'] || {}, off = +(cfg.paceOff || 10), now = hm(time);
@@ -1269,6 +1284,8 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
+    if (what === 'repintro:go') { if (await s.get('once:repintro:' + ilNow().date)) return { already: true }; await s.put('once:repintro:' + ilNow().date, 1); const jobs = (await s.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'ri', status: 'pending', at: new Date().toISOString(), action: 'reingest', intro: 1 }); await s.put('bambi:jobs', jobs.slice(-200)); return { queued: true, reps: (await newReps(docs, s)).map(r => r.name) }; }
     if (what === 'eodpics') {  const jobs = (await s.get('bambi:jobs')) || [], t = new Date().toISOString(); let d = ilNow().date; do { d = new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10); } while ([5, 6].includes(new Date(d + 'T12:00:00Z').getUTCDay()));
       jobs.push({ id: Date.now().toString(36) + 'ec', status: 'pending', at: t, action: 'calshot', to: 'group', date: d }, { id: Date.now().toString(36) + 'eb', status: 'pending', at: t, action: 'boardshot', final: 1, chat: OWNER }); await s.put('bambi:jobs', jobs.slice(-200)); return { queued: d }; }
     if (what === 'filetest') { const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), c => c.charCodeAt(0)); return { r: await waSendFile(this.env, OWNER, png, 'test.png', '🧪 בדיקת שליחת תמונה'), sched: { b: await s.get('sched:board-image:' + ilNow().date) } }; }
@@ -1557,6 +1574,12 @@ export class Store extends DurableObject {
       if (r.ok && r.fallen) { const n0 = ilNow(); await s.put('doc:fallen/latest', { at: n0.date + 'T' + n0.time, ...r.fallen, list: (r.fallen.list || []).slice(0, 400) }); }
       if (j.combo) { await this.comboPart(j.combo, 'fallen', r.ok ? r.fallen : null); return { ok: true }; }
       for (const to of [j.chat, ...(j.alsoTo || [])].filter(Boolean)) { const t = r.ok ? fallenText(r.fallen) : 'לא הצלחתי לקרוא את הדוח בבמבי 🙏 ' + String(r.error || '').slice(0, 100); for (let i = 0; i < t.length; i += 3800) await waSend(this.env, to, t.slice(i, i + 3800)); }
+      return { ok: true };
+    }
+    if (j.action === 'reingest') { // fresh numbers first, then Johnny's intro + the rep's own daily summary to every new rep (Haim 22.12)
+      const docs = await this.all(), s = this.ctx.storage, date = ilNow().date, L = await newReps(docs, s), sent = [];
+      for (const r of L) { const ch = waChat(r.phone), first = r.name.split(' ')[0]; await waSend(this.env, ch, repIntro(first)); await waSend(this.env, ch, repDayText(docs, r.id, date)); await s.put('intro:rep:' + r.id, Date.now()); sent.push(first); }
+      for (const to of mgrTargets(docs, [OWNER])) await waSend(this.env, to, sent.length ? `✅ שלחתי הודעת היכרות + סיכום יומי ל: ${sent.join(', ')}${r.ok ? '' : '\n(הרובוט לא הצליח לרענן את הנתונים – הסיכום לפי מה שהיה)'}` : 'לא נמצאו נציגים חדשים לשליחת היכרות.');
       return { ok: true };
     }
     if (j.action === 'boardshot') { if (j.chat || !r.ok) await waSend(this.env, j.chat || OWNER, r.ok ? '✅ הלוח נשלח לקבוצה.' : 'לא הצלחתי לצלם את הלוח 🙏'); return { ok: true }; }

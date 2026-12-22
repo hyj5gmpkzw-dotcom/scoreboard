@@ -929,6 +929,11 @@ async function runQueue(page, ctx) {
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(e => log('job report failed', e.message));
       log('fallen', j.id, res.ok ? res.fallen.noFuture + '/' + res.fallen.read : res.error); continue;
     }
+    if (j.action === 'reingest') { // re-read today's activity + logins now (e.g. after new reps were added) and send them to the site
+      try { const pl = { date, time }; pl.activity = await readActivity(page); pl.login = await readLogins(page).catch(() => undefined); try { const tc = await readToChat(); if (tc) pl.tochat = tc; } catch (e) {}
+        const r = await fetch(site + '/api/ingest', { method: 'POST', headers: H, body: JSON.stringify(pl) }); res = { ok: r.ok, n: (pl.activity || []).length }; } catch (e) { res = { ok: false, error: e.message }; }
+      await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
+    }
     if (j.action === 'calshot') {
       try { res = { ok: await calShot(j.to || 'haim', j.date) }; } catch (e) { res = { ok: false, error: e.message }; }
       await fetch(site + '/api/bambi-jobs', { method: 'POST', headers: H, body: JSON.stringify({ ...res, id: j.id }) }).catch(() => {}); continue;
