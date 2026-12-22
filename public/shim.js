@@ -24,7 +24,7 @@
   let okAt = Date.now(), ver = null; const t0 = Date.now();
   const _pull = pull; pull = async () => { await _pull(); if (loaded) okAt = Date.now(); };
   setInterval(async () => {
-    try { const r = await fetch('/version.txt', { cache: 'no-store' }); if (r.ok) { const v = (await r.text()).trim(); if (ver && v && v !== ver) return location.reload(); ver = ver || v; } } catch (e) {}
+    try { const a = await Promise.all(['/', '/shim.js'].map(u => fetch(u, { cache: 'no-store' }).then(r => r.ok ? r.text() : ''))); if (a[0] && a[1]) { let h = 0; for (const c of a.join('|')) h = (h * 31 + c.charCodeAt(0)) | 0; if (ver != null && h !== ver) return location.reload(); ver = h; } } catch (e) {}
     if (Date.now() - okAt > 180000 || Date.now() - t0 > 20 * 3600e3) location.reload();
   }, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
