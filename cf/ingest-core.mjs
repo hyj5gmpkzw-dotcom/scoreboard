@@ -110,9 +110,9 @@ export function applyIngest(db, b) {
     for (const m of b.calRange.items) (by[m.date] = by[m.date] || []).push(m);
     for (let d = b.calRange.from; d <= b.calRange.to; d = new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10)) {
       const k = 'days/' + d, doc = d === b.date ? day : (db.docs[k] || { entries: {} });
-      const old = Object.fromEntries((doc.cal || []).map(m => [[norm(m.client), m.time || ''].join('|'), m]));
+      const old = Object.fromEntries((doc.cal || []).map(m => [[norm(m.client), m.time || ''].join('|'), m])), oldT = Object.fromEntries((doc.cal || []).filter(m => m.taskId).map(m => [String(m.taskId), m]));
       doc.cal = (by[d] || []).sort((x, y) => (x.time || '').localeCompare(y.time || '')).map(m => {
-        const o = old[[norm(m.client), m.time || ''].join('|')] || {};
+        const o = (m.taskId && oldT[String(m.taskId)]) || old[[norm(m.client), m.time || ''].join('|')] || {}; // keep a confirmation by taskId too (22.12: confirmations vanished)
         const x = { rep: idOf(m.coord) || '', coordRaw: norm(m.coord), client: norm(m.client), ph5: String(m.phone || '').replace(/\D/g, '').slice(-5), time: m.time || '', type: '', src: 'bmby', created: m.created || '', taskId: m.taskId || '', clientId: m.clientId || '' };
         x.phone = String(m.phone || '').replace(/\D/g, ''); if (m.loc) x.loc = m.loc; if (m.desc) x.desc = m.desc; if (m.home) x.home = 1; if (m.zoom) x.zoom = 1;
         if (Array.isArray(m.users)) x.users = [...new Set(m.users.map(u => idOf(u)).filter(Boolean))]; // everyone on the meeting (agents too)

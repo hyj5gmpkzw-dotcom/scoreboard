@@ -575,7 +575,8 @@ async function waIncoming(env, docs, body, store, approveFn) {
       const cal = (docs['days/' + d]?.cal || []).filter(m => !m.canc).sort((a, b) => String(a.time).localeCompare(String(b.time)));
       const dn = `${['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][new Date(d + 'T12:00:00Z').getUTCDay()]} ${+d.slice(8)}.${+d.slice(5, 7)}`;
       if (!cal.length) return waSend(env, chat, `📅 אין פגישות פעילות ביומן ל${tm ? 'מחר' : 'היום'} (${dn})`);
-      const rn = id => String(docs['reps/' + id]?.name || '').split(' ')[0] || '—', ok = cal.filter(m => m.conf), wait = cal.filter(m => !m.conf);
+      const cf = {}; for (const m of cal) if (m.taskId) { const inv = await store.get('inv:' + m.taskId); cf[m.taskId] = !!(m.conf || inv?.conf || await store.get('conf:' + m.taskId)); }
+      const rn = id => String(docs['reps/' + id]?.name || '').split(' ')[0] || '—', isC = m => m.conf || cf[m.taskId], ok = cal.filter(isC), wait = cal.filter(m => !isC(m));
       const line = m => `${m.time} *${m.client}* · ${rn(m.rep)}`;
       return waSend(env, chat, [`📅 *פגישות ${tm ? 'מחר' : 'היום'} – ${dn}*`, `סה״כ ${cal.length} · ✅ ${ok.length} אישרו · ⏳ ${wait.length} ממתינים`, '', ...(ok.length ? ['✅ *אישרו הגעה:*', ...ok.map(line), ''] : []), ...(wait.length ? ['⏳ *עוד לא אישרו:*', ...wait.map(line)] : [])].join('\n').trim());
     }
@@ -1222,6 +1223,7 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'conf2212') { const d = '2026-12-22', cal = (docs['days/' + d]?.cal || []); const out = []; for (const m of cal) { const inv = await s.get('inv:' + m.taskId); out.push([m.time, m.client, !!m.conf, inv ? { conf: inv.conf || 0, st: inv.status || inv.state || '' } : null, await s.get('conf:' + m.taskId) || 0]); } return out; }
     if (what === 'ben2212') { if (await s.get('once:ben2212')) return { already: true }; await s.put('once:ben2212', 1); const c = docs['config/main'] || {}; if (!c.partnerPhone) return { noBen: true };
       const sb = { typeWebhook: 'incomingMessageReceived', idMessage: 'ben-' + Date.now(), timestamp: Math.floor(Date.now() / 1000), senderData: { chatId: waChat(c.partnerPhone), sender: waChat(c.partnerPhone), senderName: 'בן ראובני' }, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: 'תעדכן אותי בבקשה איזה פגישות מאושרות' } } };
       await waIncoming(this.env, docs, sb, s); return { sent: true }; }

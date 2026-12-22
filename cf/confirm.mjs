@@ -30,6 +30,7 @@ export async function markConf(store, m) {
   const k = 'doc:days/' + m.date, day = await store.get(k), x = day?.cal?.find(y => y.taskId === m.taskId);
   if (x) { x.conf = 1; await store.put(k, day); }
   const inv = await store.get('inv:' + m.taskId); if (inv) { inv.conf = inv.conf || Date.now(); await store.put('inv:' + m.taskId, inv); }
+  if (m.taskId) await store.put('conf:' + m.taskId, Date.now()); // durable – survives calendar refreshes
 }
 async function report(env, docs, send, text) {
   const c = docs['config/main'] || {}, ben = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && /^בן ראובני/.test(r.name || ''))?.[1]?.phone;
