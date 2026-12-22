@@ -20,9 +20,10 @@ async function addBl(st, ...keys) { const s = await blacklist(st); keys.filter(B
 export async function candidates(env, st, proj, date, fresh = false) {
   const ck = `sohar:cand:${date}:${proj}`; if (!fresh) { const c = await st.get(ck); if (c) return c; }
   const from = new Date(Date.parse(date + 'T12:00:00Z') - 120 * 864e5).toISOString().slice(0, 10) + ' 00:00:00', out = [], seen = new Set();
+  let prevFirst = null;
   for (let off = 0; off < 40000; off += 1000) {
     const raw = String(await B.call(env, 'clients', 'GetAllJson', { FromDate: from, Limit: 1000, Offset: off })); let j; try { j = JSON.parse(raw); } catch { break; }
-    const rs = (() => { try { return JSON.parse(j.Data || '[]'); } catch { return B.rows(j.Data || ''); } })(); if (!Array.isArray(rs) || !rs.length) break;
+    const rs = (() => { try { return JSON.parse(j.Data || '[]'); } catch { return B.rows(j.Data || ''); } })(); if (!Array.isArray(rs) || !rs.length) break; if (rs[0].client_id === prevFirst) break; prevFirst = rs[0].client_id;
     for (const r of rs) { const st0 = String(r.status_translate || r.status || ''); if (!PROJ[proj].re.test(st0) || seen.has(r.client_id)) continue; seen.add(r.client_id);
       const ph = B.ph10 ? B.ph10(r.phone_mobile || r.phone_home) : String(r.phone_mobile || '').replace(/\D/g, ''); if (!ph) continue;
       out.push({ cid: String(r.client_id), name: [r.fname, r.lname].filter(Boolean).join(' ').trim() || 'לקוח', phone: ph, rep: String(r.name || r.user_name || '').trim() }); }
