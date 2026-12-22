@@ -38,6 +38,7 @@ async function sendOffer(env, chat, it) { // Haim 21.12: every approval carries 
 }
 const offerText = it => it.kind === 'approve' ? `${it.q}\n\n1. ✅ מאושר\n2. ❌ לא מאושר` : `${it.q}\n\n1. כן\n2. לא`;
 async function runOffer(env, store, docs, chat, it) {
+  if (it.kind === 'ndaresend') return ndaSend(env, store, { ...it.data, chat: it.data.chat || chat });
   const d = it.data || {};
   if (it.kind === 'remind') { const r = (await store.get('reminders')) || []; r.push({ at: d.at, chat, text: d.text }); await store.put('reminders', r); return waSend(env, chat, d.ok || '⏰ סגור, אזכיר לך'); }
   if (it.kind === 'msg') return waSend(env, chat, d.text);
@@ -276,11 +277,11 @@ async function waIncoming(env, docs, body, store, approveFn) {
     if (!staff.has(chat) && text) { // client: "the signing link doesn't open" -> project manager sends a new one (Haim 15.12)
       const E = await import('./esign.mjs'), rec = await E.linkTrouble(store, chat, text);
       if (rec) {
-        const fem = /^(ימית|מאי|מיכל)/.test(rec.repName || ''), pm = rec.repName && rec.repName !== 'חיים' ? rec.repName.split(' ')[0] : '';
-        await waSend(env, chat, `תודה שעדכנת 🙏 העברתי את הבקשה שלך ${pm ? `ל${pm}, ${fem ? 'מנהלת' : 'מנהל'} הפרויקט` : 'למנהל הפרויקט הרלוונטי'}.\n${pm ? (fem ? 'היא תשלח' : 'הוא ישלח') : 'הוא ישלח'} לך קישור חדש לחתימה בהקדם 😇`);
-        const c = docs['config/main'] || {}, cl = rec.signers?.[0]?.name || rec.name || rec.phone;
-        const msg = `⚠️ ${cl} (${rec.phone}) כתב/ה שהקישור לחתימה על הסכם הסודיות לא נפתח:\n"${text.slice(0, 200)}"\nלשליחת קישור חדש – לכתוב לג׳וני:\n*תשלח הסכם סודיות ל ${rec.phone}${rec.name ? ' ' + rec.name : ''}*`;
-        for (const x of new Set([rec.chat, c.mgrPhone && waChat(c.mgrPhone)].filter(Boolean))) await waSend(env, x, msg);
+        // Haim 22.12: the client asks for a new link -> the client hears it went to the management / the requester; the requester (agent / Haim) gets yes/no buttons
+        await waSend(env, chat, 'העברתי את הבקשה שלך להנהלה / למבקש המסמך בעבורך ✍️\nכשיאשר לי – אעביר לך לינק חדש לחתימה 🙏');
+        const cl = rec.signers?.[0]?.name || rec.name || '', to = rec.chat || OWNER;
+        const item = { q: `✍️ הלקוח ${cl ? `*${cl}* ` : ''}(${rec.sentTo || rec.phone}) פספס את הלינק לחתימת הסכם סודיות\n💬 "${text.slice(0, 160)}"\n\nהאם לשלוח לו שוב?`, kind: 'ndaresend', data: { phone: rec.sentTo || rec.phone, name: rec.name || '', chat: rec.chat || OWNER, repId: rec.repId || '', repName: rec.repName || '', mode: rec.mode, target: rec.target || null, gush: rec.gush || '', chelka: rec.chelka || '', blank: !!rec.blank } };
+        await J2.offerPush(to, item); await sendOffer(env, to, item);
         return;
       }
     }
@@ -1253,6 +1254,7 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'nda1917c') { return { note: 'resent at 13:21 already' }; }
     if (what === 'nda1917b') { if (await s.get('once:nda1917b')) return { already: true }; await s.put('once:nda1917b', 1);
       await ndaSend(this.env, s, { phone: '19172752014', name: '', chat: OWNER, repName: 'חיים', mode: 'wa', blank: true }); return { sent: true }; }
     if (what === 'michal2212') { if (await s.get('once:michal2212')) return { already: true }; await s.put('once:michal2212', 1); const c = docs['config/main'] || {}, r = docs['reps/rlkka2v'] || {};
