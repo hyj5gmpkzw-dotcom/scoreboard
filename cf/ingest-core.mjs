@@ -69,8 +69,12 @@ export function applyIngest(db, b) {
     day.tcActive = day.tcActive || {};
     for (const r of b.tochat) {
       const id = idOf(r.name); if (!id) { unmatched.add(norm(r.name)); continue; }
-      day.tc[id] = { calls: num(r.calls), handled: num(r.handled), closings: num(r.closings), status: String(r.status || ''), at: b.time };
-      const st = String(r.status || ''); if (/פעיל/.test(st) && !/לא פעיל|כבוי/.test(st)) day.tcActive[id] = b.time; else delete day.tcActive[id];
+      const prev = day.tc[id]; day.tc[id] = { calls: num(r.calls), handled: num(r.handled), closings: num(r.closings), status: String(r.status || ''), at: b.time };
+      // working in ToChat (Haim 22.12 – Michal was in calls and Johnny said she wasn't connected): any live status, or the call counter moved since the last read
+      const st = String(r.status || ''), live = /פעיל|בשיחה|שיחה|מחייג|חיוג|זמינ|ממתינ|מצלצל|תיעוד|סיכום/.test(st) && !/לא פעיל|לא זמינ|כבוי|מנותק|התנתק|הפסקה|לא מחובר/.test(st);
+      const moved = prev && (num(r.calls) || 0) > (+prev.calls || 0);
+      day.tcSeen = day.tcSeen || {}; if (st) { const L = day.tcSeen[id] = day.tcSeen[id] || []; if (!L.includes(st.replace(/\(\d+ ?דק(ות|')?\)/g, '').trim())) L.push(st.replace(/\(\d+ ?דק(ות|')?\)/g, '').trim()); if (L.length > 30) L.shift(); } // the raw statuses seen today – to learn new ones
+      if (live || moved) day.tcActive[id] = b.time; else delete day.tcActive[id];
     }
   }
   if (b.tochatError) day.tcError = { at: b.time, msg: String(b.tochatError).slice(0, 300) };
