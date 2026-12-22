@@ -6,7 +6,7 @@
 
   let docs = {}, loaded = false;
   const subs = [];
-  async function pull() {
+  let pull = async function () {
     try {
       const r = await fetch('/api/db', { cache: 'no-store' });
       if (!r.ok) throw new Error('HTTP ' + r.status);
@@ -20,6 +20,13 @@
   const ilDay = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jerusalem', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
   const quiet = () => { const d = ilDay(), wd = new Date(d + 'T12:00:00Z').getUTCDay(); return wd > 4 || !!docs['days/' + d]?.eod; };
   (function loop() { setTimeout(async () => { await pull(); loop(); }, quiet() ? 300000 : 20000); })();
+  // 22.12: the TV kept an old page for hours. Reload when the site is updated, when the data stopped arriving for 3 min, or once a day.
+  let okAt = Date.now(), ver = null; const t0 = Date.now();
+  const _pull = pull; pull = async () => { await _pull(); if (loaded) okAt = Date.now(); };
+  setInterval(async () => {
+    try { const r = await fetch('/version.txt', { cache: 'no-store' }); if (r.ok) { const v = (await r.text()).trim(); if (ver && v && v !== ver) return location.reload(); ver = ver || v; } } catch (e) {}
+    if (Date.now() - okAt > 180000 || Date.now() - t0 > 20 * 3600e3) location.reload();
+  }, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
 
   const docSnap = p => ({ exists: p in docs, data: () => docs[p] });
