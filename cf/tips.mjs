@@ -1,5 +1,5 @@
 // "ג'וני לעזרת חבר 🤓" (Haim 22.12): call tips for the coordinators – menu, deal points, guiding questions, objections, Q&A that grows from Haim's / Yamit's answers.
-export const TRIGGER = /^(טיפים\s*לשיחה|ג.?וני\s*לעזרת\s*חבר|עזרת\s*חבר|טיפים)\s*[!?.🤓]*$/;
+export const TRIGGER = /^(טיפים\s*לשיחה|[גj].{0,2}וני\s*לעזרת\s*חבר|עזרת\s*חבר|טיפים|עזרה)\s*[!?.🤓😬🙏]*$/;
 
 export const MENU = ['🤓 *ג\'וני לעזרת חבר*', 'בשיחה עם לקוח? כתבו לי מספר 👇', '',
   '1️⃣ פתיח לליד קר ⚡️🥶',
