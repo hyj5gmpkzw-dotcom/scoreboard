@@ -164,7 +164,7 @@ const repIntro = first => [`היי ${first} 👋 ברוכים הבאים לדר�
   '*🙋 איך אני יכול לעזור לך:*', '▫️ "מה היומן שלי מחר?"', '▫️ "כמה תיאומים יש לי היום?"', '▫️ "מה המשימות הפתוחות שלי?"', '▫️ פגישה התבטלה או צריך להזיז? תכתבו לי ואטפל', '', 'פשוט שולחים לי הודעה כאן 👇', 'בהצלחה – אתם תותחים! 🚀'].join('\n');
 function repDayText(docs, id, date) {
   const d = docs['days/' + date] || {}, e = (d.entries || {})[id], first = String(docs['reps/' + id]?.name || '').split(' ')[0], dd = date.slice(8, 10) + '.' + date.slice(5, 7);
-  if (!e) return `📊 *הסיכום היומי שלך – ${dd}*\n\nהיום עוד לא נקלטו אצלי נתונים שלך – מחר בבוקר תופיע/י בלוח התוצאות עם כל המספרים 💪\nכל ערב תקבל/י ממני סיכום כזה.`;
+  if (!e) return `📊 *הסיכום היומי שלך – ${dd}*\n\nהיום עוד לא נקלטו אצלי נתונים שלך – מחר בבוקר תופיע/י בלוח התוצאות עם כל המספרים 💪`;
   const bt = val(e, 'btasks') ?? 0, tc = d.tc?.[id]?.calls || 0, m = val(e, 'meetings') || 0, a = val(e, 'arrivals') || 0, ld = val(e, 'leads'), lg = d.login?.[id];
   const rank = Object.entries(d.entries || {}).filter(([r]) => (docs['reps/' + r] || {}).active !== false).map(([r, x]) => [r, val(x, 'meetings') || 0, val(x, 'tasks') || 0]).sort((x, y) => y[1] - x[1] || y[2] - x[2]).findIndex(x => x[0] === id) + 1;
   let nx = date; do { nx = new Date(Date.parse(nx + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10); } while ([5, 6].includes(new Date(nx + 'T12:00:00Z').getUTCDay()));
