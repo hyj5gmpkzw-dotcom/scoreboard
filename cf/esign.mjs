@@ -192,7 +192,7 @@ ${(rec.signers || []).map((s, i) => `<div><b>${esc(s.name)}</b> · ת״ז ${esc(
 // A client writes that the signing link doesn't open / expired -> tell him the project manager will send a new one; tell the sender.
 export async function linkTrouble(st, chat, text) {
   if (!/(קישור|לינק|הלינק|הקישור|דף|אתר)/.test(text) || !/(לא נפתח|לא עובד|לא נטען|לא מצליח|לא מצליחה|פג|תקוע|שגיאה|לא נכנס|לא עולה)/.test(text)) return null;
-  const phone = '0' + chat.replace(/@c\.us$/, '').replace(/^972/, ''), tok = await st.get('sg:phone:' + phone); if (!tok) return null;
+  const d = chat.replace(/@c\.us$/, ''), tok = (await st.get('sg:phone:' + (d.startsWith('972') ? '0' + d.slice(3) : d))) || (await st.get('sg:phone:' + d)); if (!tok) return null; // abroad numbers too (22.12)
   const rec = await st.get('sg:' + tok); if (!rec || rec.status === 'signed' || Date.now() - rec.at > 7 * 864e5) return null;
   return rec;
 }
