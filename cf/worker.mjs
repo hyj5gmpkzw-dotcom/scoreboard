@@ -1268,6 +1268,7 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'unm') { const d = docs['days/' + ilNow().date] || {}; return { robot: d.robotUnmatched, un: d.unmatched, alias: (docs['config/main'] || {}).aliases }; }
     if (what === 'reps') { return Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => [k.slice(5), r.name, !!r.phone, r.active !== false, r.kind || r.role || '']); }
     if (what === 'mvcatch') { if (await s.get('once:mvcatch')) return { already: true }; await s.put('once:mvcatch', 1); const I = await import('./invites.mjs'), c = docs['config/main'] || {}; let n = 0; // pending reschedule requests nobody was told about (22.12)
       for (const [k, p] of await s.list({ prefix: 'inv:mv:' })) { if (!p || Date.now() - p.at > 24 * 36e5) continue; const tid = p.tid || await s.get('inv:chat:' + k.slice(7)); const inv = tid && await s.get('inv:' + tid); if (!inv) continue;
