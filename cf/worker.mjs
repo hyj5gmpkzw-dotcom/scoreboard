@@ -1268,6 +1268,9 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'sohst') { const B = await import('./bmby.mjs'); const f = String(await B.call(this.env, 'clients', 'GetFields', {})); const m = /"status":\{"type":"option","value":(\{[^}]*\})/.exec(f.replace(/\\"/g, '"')); let opts = {}; try { opts = JSON.parse(m[1]); } catch (e) {}
+      const r = String(await B.call(this.env, 'clients', 'GetAllJson', { FromDate: '2026-12-15 00:00:00', Limit: 1000, Offset: 0 })); let rows = []; try { rows = JSON.parse(JSON.parse(r).Data || '[]'); } catch (e) {}
+      const c = {}; for (const x of rows) c[x.status_translate] = (c[x.status_translate] || 0) + 1; return { gooni: Object.values(opts).filter(v => /וני/.test(v)), nOpts: Object.keys(opts).length, rows: rows.length, statuses: c }; }
     if (what === 'sohar') { const { date } = ilNow(), S = await import('./sohar.mjs'); return { day: await s.get('sohar:day:' + date), last: await s.get('sohar:last'), err: await s.get('sohar:err'), bl: ((await s.get('sohar:bl')) || []).length, net: since === 'cand' ? (await S.candidates(this.env, s, 'netaim', date, true)).length : undefined, raa: since === 'cand' ? (await S.candidates(this.env, s, 'raanana', date, true)).length : undefined }; }
     if (what === 'tvping') return ((await s.get('tv:ping')) || []).slice(-25);
     if (what === 'warnset') return await s.get('warn:set');
