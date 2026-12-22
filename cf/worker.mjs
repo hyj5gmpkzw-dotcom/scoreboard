@@ -1222,6 +1222,9 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'ben2212') { if (await s.get('once:ben2212')) return { already: true }; await s.put('once:ben2212', 1); const c = docs['config/main'] || {}; if (!c.partnerPhone) return { noBen: true };
+      const sb = { typeWebhook: 'incomingMessageReceived', idMessage: 'ben-' + Date.now(), timestamp: Math.floor(Date.now() / 1000), senderData: { chatId: waChat(c.partnerPhone), sender: waChat(c.partnerPhone), senderName: 'בן ראובני' }, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: 'תעדכן אותי בבקשה איזה פגישות מאושרות' } } };
+      await waIncoming(this.env, docs, sb, s); return { sent: true }; }
     if (what === 'nlst') { const l = docs['newleads/latest'] || {}, p = docs['newleads/prev'] || {}; return { latest: { at: l.at, total: l.total, off: (l.off || []).length, fixed: l.fixed }, prev: { at: p.at, total: p.total, off: (p.off || []).length, fixed: p.fixed } }; }
     if (what === 'nl') { const jobs = (await s.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'nl', status: 'pending', at: new Date().toISOString(), action: 'newleads', chat: OWNER }); await s.put('bambi:jobs', jobs.slice(-200)); return { queued: true }; } // read-only report for Haim
     if (what === 'gif2') { await s.delete('once:gifBtn2b'); await this.gifBtn2b(); return { sent: true }; } // Haim asked for the sample now
