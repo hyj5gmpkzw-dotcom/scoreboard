@@ -867,7 +867,9 @@ export class Store extends DurableObject {
       return { ...b, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: o.ask } } }; }
     if (pend) await s.delete('qpick:' + chat);
     if (/^\s*[1-3]\s*$/.test(text) || text.length < 6 || md.quotedMessage || md.extendedTextMessageData?.quotedMessage) return null; // a button of another flow / an answer to a quoted message
-    const isQ = /\?|^\s*(מה|מי|איזה|איזו|אילו|כמה|למה|מתי|איפה|האם|יש |תעדכן|תעדכני|תגיד|תגידי|תראה|תראי|תבדוק|תבדקי|תן לי|תני לי|אפשר לדעת)/.test(text) && !/סוד(י)?ות|0\d[\d\s-]{7,}/.test(text);
+    if (await s.get('offask:' + chat)) return null; // an answer to Johnny's 'why did you stop' – not a question (Michal 22.12)
+    const lastJ = ((await s.get('c2:' + chat)) || []).filter(x => x.r === 'j').pop(); if (lastJ && Date.now() - lastJ.at < 20 * 60e3 && !/^\s*(מה|מי|איזה|איזו|אילו|כמה|מתי|איפה|האם|תעדכן|תעדכני|תגיד|תגידי|תראה|תראי|תבדוק|תבדקי|תן לי|תני לי)\s/.test(text)) return null; // a reply / complaint about Johnny's last message
+    const isQ = /^\s*(מה|מי|איזה|איזו|אילו|כמה|למה|מתי|איפה|האם|יש |תעדכן|תעדכני|תגיד|תגידי|תראה|תראי|תבדוק|תבדקי|תן לי|תני לי|אפשר לדעת)/.test(text) && !/סוד(י)?ות|0\d[\d\s-]{7,}/.test(text);
     if (!isQ) return null;
     const name = rep?.name || (waChat(c.partnerPhone) === chat ? 'בן ראובני' : waChat(c.idoPhone) === chat ? 'עידו' : 'מנהל');
     const sys = `אתה ג'וני, עוזר וואטסאפ של משרד נדל"ן (ח.מ דרך ארץ). ${name} שאל שאלה. אל תענה עליה. הצע 2–3 פירושים שונים ומעשיים למה שהוא כנראה רוצה, מהסביר ביותר.
@@ -1251,6 +1253,11 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'michal2212') { if (await s.get('once:michal2212')) return { already: true }; await s.put('once:michal2212', 1); const c = docs['config/main'] || {}, r = docs['reps/rlkka2v'] || {};
+      await s.delete('offask:' + waChat(r.phone)); const k = 'doc:days/' + ilNow().date, day = await s.get(k); if (day?.offAlert?.rlkka2v) { delete day.offAlert.rlkka2v; await s.put(k, day); }
+      if (r.phone) await waSend(this.env, r.phone, 'מיכל, את צודקת – סליחה 🙏\nאת מחוברת ועובדת בטוצ׳אט, וההודעות שלי (11:37 ו־12:47) היו טעות שלי בקריאת הסטטוס.\nתיקנתי את זה. בהצלחה! 💪');
+      for (const ph of mgrTargets(docs, [c.mgrPhone, c.idoPhone, c.partnerPhone])) await waSend(this.env, ph, 'ℹ️ *תיקון:* ההתראות היום על מיכל (11:37, 12:47) שהפסיקה לעבוד – *שגויות*. היא עבדה בטוצ׳אט כל הזמן (כ־64 שיחות עד 12:56). הבעיה בזיהוי תוקנה.');
+      return { sent: true }; }
     if (what === 'nda1917') { if (await s.get('once:nda1917')) return { already: true }; await s.put('once:nda1917', 1); // Haim 22.12 11:30: blank NDA to +1 917…, signed copy back to Haim on WhatsApp
       await ndaSend(this.env, s, { phone: '19172752014', name: '', chat: OWNER, repName: 'חיים', mode: 'wa', blank: true }); return { sent: true }; }
     if (what === 'asaf2212') { if (await s.get('once:asaf2212')) return { already: true }; const ph = '0505337783'; const tid = await s.get('inv:chat:' + ph); const inv = tid && await s.get('inv:' + tid); if (!inv) return { found: false };
