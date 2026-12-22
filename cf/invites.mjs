@@ -115,6 +115,11 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
   const mode = (await st.get('inv:mode')) || 'test'; if (mode !== 'live') return;
   const { date: today, time } = ilNowLocal(), tomorrow = addD(today, 1);
   const reps = Object.fromEntries(Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => [k.slice(5), r]));
+  if (time >= '07:30' && time <= '21:30') for (const [k, p] of await st.list({ prefix: 'inv:mv:' })) { // Haim 22.12: no answer to the reschedule question -> "ממתינים לתגובתך" once (2h after)
+    if (!p || p.nudged || Date.now() - p.at < 2 * 36e5 || Date.now() - p.at > 23 * 36e5) continue; const ph = k.slice(7);
+    const opts = p.step === 'pick' ? `\n\n1. 🕙 ${p.slots[0]}\n2. 🕐 ${p.slots[1]}\n3. 🕓 ${p.slots[2]}` : `\n\n1. ✅ כן, להעביר\n2. 🔄 מועד אחר`;
+    await send(ph, `ממתינים לתגובתך 🙏\nלהעביר את הפגישה ל*${heWhen(p.date, p.step === 'confirm' ? p.time : '')}*?${p.step === 'pick' ? '\nבאיזו שעה? 👇' : ''}${opts}`);
+    p.nudged = Date.now(); p.at = Date.now() - 2 * 36e5; await st.put(k, p); }
   const list = await st.list({ prefix: 'inv:' });
   for (const [k, inv] of list) {
     if (!/^inv:\d+$/.test(k) || !inv || inv.mode !== 'live' || inv.done) continue;
@@ -422,7 +427,7 @@ async function clientMove({ env, docs, st, send, ph, t, inv, rep, who, when, waG
     await send(ph, `מעולה ✅\nהפגישה עוברת ל*${heWhen(d, tm)}*.\nאני מעדכן את זה ביומן החברה ובמקביל מעדכן את מנהל הפרויקט 👩🏼‍💻`);
     const cfg = docs['config/main'] || {};
     const msg = `🔄 *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) כתב/ה לג׳וני:\n"${String(wrote).slice(0, 300)}"\n\n✅ אישר/ה בכפתור מעבר ל*${heWhen(d, tm)}*\n🤖 מעדכן בבמבי עכשיו (הפגישה הישנה – בוטל, נפתחת פגישה חדשה) ואעדכן כשזה נרשם.`;
-    await toParties(docs, inv, send, msg);
+    await toParties(docs, inv, send, msg); if (waGroup || cfg.waGroup) await send(waGroup || cfg.waGroup, msg);
     for (const m of [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone]) if (m) await send(m, msg);
     return true;
   };
@@ -443,12 +448,14 @@ async function clientMove({ env, docs, st, send, ph, t, inv, rep, who, when, waG
   let j; try { j = JSON.parse(/\{[\s\S]*\}/.exec(((await r.json()).content || []).map(x => x.text || '').join(''))[0]); } catch { return false; }
   if (!j?.move || !/^\d{4}-\d{2}-\d{2}$/.test(j.date || '') || j.date < today || dow(j.date) > 4) return false;
   const tm = /^\d{1,2}:\d{2}$/.test(j.time || '') ? j.time.padStart(5, '0') : '';
+  { const cfg = docs['config/main'] || {}, msg = `🔄 *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) כתב/ה לג׳וני:\n"${t.slice(0, 300)}"\n\n📅 מבקש/ת להעביר ל*${heWhen(j.date, tm)}* – שאלתי באיזו שעה ומחכה לתשובה. אעדכן כשיבחר/תבחר ⏳`; // Haim 22.12: the coordinator + group hear at once
+    await toParties(docs, inv, send, msg); if (waGroup || cfg.waGroup) await send(waGroup || cfg.waGroup, msg); }
   if (tm) {
-    await st.put(k, { step: 'confirm', date: j.date, time: tm, wrote: t, at: Date.now() });
+    await st.put(k, { step: 'confirm', date: j.date, time: tm, wrote: t, at: Date.now(), tid: inv.taskId });
     await send(ph, `רק לוודא 🙏\nלהעביר את הפגישה ל*${heWhen(j.date, tm)}*?\n\n1. ✅ כן, להעביר\n2. 🔄 מועד אחר`);
   } else {
     const slots = SLOTS[j.part] || SLOTS.any;
-    await st.put(k, { step: 'pick', date: j.date, slots, wrote: t, at: Date.now() });
+    await st.put(k, { step: 'pick', date: j.date, slots, wrote: t, at: Date.now(), tid: inv.taskId });
     await send(ph, `אין בעיה 🙏\nלהעביר את הפגישה ל*${heWhen(j.date)}*?\nבאיזו שעה? 👇\n\n1. 🕙 ${slots[0]}\n2. 🕐 ${slots[1]}\n3. 🕓 ${slots[2]}`);
   }
   return true;

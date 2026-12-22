@@ -1268,6 +1268,11 @@ export class Store extends DurableObject {
         const rs = B.rows ? B.rows(j.Data || '') : JSON.parse(j.Data || '[]'); out.updated = rs.length; out.keys = Object.keys(rs[0] || {}).join(','); out.sample = rs[0];
         const born = rs.filter(r => String(r.client_date || r.Date || r.create_date || '').startsWith(d)); out.bornToday = born.length; out.born = born.slice(0, 40).map(r => [r.client_id, [r.fname, r.lname].filter(Boolean).join(' '), r.client_date || r.Date, r.status, r.user_id || r.users, r.source || r.media]);
       } catch (e) { out.err = String(e.message || e).slice(0, 300); } return out; }
+    if (what === 'mvcatch') { if (await s.get('once:mvcatch')) return { already: true }; await s.put('once:mvcatch', 1); const I = await import('./invites.mjs'), c = docs['config/main'] || {}; let n = 0; // pending reschedule requests nobody was told about (22.12)
+      for (const [k, p] of await s.list({ prefix: 'inv:mv:' })) { if (!p || Date.now() - p.at > 24 * 36e5) continue; const tid = p.tid || await s.get('inv:chat:' + k.slice(7)); const inv = tid && await s.get('inv:' + tid); if (!inv) continue;
+        const msg = `🔄 *חמ דרך ארץ עדכונים:* ${inv.client} (פגישה ${inv.date.split('-').reverse().slice(0, 2).join('.')} ${inv.time}) כתב/ה לג׳וני:\n"${String(p.wrote || '').slice(0, 300)}"\n\n📅 מבקש/ת להעביר – שאלתי באיזו שעה ועוד לא ענה/תה.\n⚠️ סליחה על העדכון המאוחר – מעכשיו זה יוצא מיד.`;
+        await I.toParties(docs, inv, (to, t) => waSend(this.env, to, t), msg); if (c.waGroup) await waSend(this.env, c.waGroup, msg); n++; }
+      return { sent: n }; }
     if (what === 'sohreset') { const { date } = ilNow(); for (const k of ['sohar:offered:' + date, 'sohar:cand:' + date + ':netaim', 'sohar:cand:' + date + ':raanana', 'sohar:last']) await s.delete(k); return { reset: true }; }
     if (what === 'sohar') { const { date } = ilNow(), S = await import('./sohar.mjs'); return { day: await s.get('sohar:day:' + date), last: await s.get('sohar:last'), err: await s.get('sohar:err'), bl: ((await s.get('sohar:bl')) || []).length, net: since === 'cand' ? (await S.candidates(this.env, s, 'netaim', date, true)).length : undefined, raa: since === 'cand' ? (await S.candidates(this.env, s, 'raanana', date, true)).length : undefined }; }
     if (what === 'tvping') return ((await s.get('tv:ping')) || []).slice(-25);
