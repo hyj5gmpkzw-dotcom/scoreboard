@@ -4,8 +4,8 @@
 import * as B from './bmby.mjs';
 
 export const PROJ = {
-  netaim: { label: 'נטעים', re: /להמשך\s*טיפול\s*של\s*ג.{0,2}וני\s*[-–]?\s*נטעים/, about: 'קרקע בסמוך למושב נטעים עם הסכם שיתוף של החברה הבורסאית "שיכון ובינוי"', price: '200,000', m: '77', rights: '90' },
-  raanana: { label: 'רעננה', re: /להמשך\s*טיפול\s*של\s*ג.{0,2}וני\s*[-–]?\s*רעננה/, about: 'קרקע בתכנית המטרו המאושרת (תמא 70) ברעננה', price: '212,000', m: '34', rights: '85' },
+  netaim: { label: 'נטעים', re: /המשך\s*טיפול\s*של\s*ג.{0,2}וני\s*[-–]?\s*נטעים/, about: 'קרקע בסמוך למושב נטעים עם הסכם שיתוף של החברה הבורסאית "שיכון ובינוי"', price: '200,000', m: '77', rights: '90' },
+  raanana: { label: 'רעננה', re: /המשך\s*טיפול\s*של\s*ג.{0,2}וני\s*[-–]?\s*רעננה/, about: 'קרקע בתכנית המטרו המאושרת (תמא 70) ברעננה', price: '212,000', m: '34', rights: '85' },
 };
 export const KFIR = '0548300511';
 const MAX = 7, FROM = '09:30', UNTIL = '20:00';
@@ -45,7 +45,7 @@ export async function planOffer(env, st, date, time, { skip = [] } = {}) {
   await st.put('sohar:last', { date, proj });
   list = list.slice(0, room);
   if (!room) return null;
-  if (!list.length) return { q: `🤝 *ג'וני הופך לסוחר*\n${note}אין לידים בסטטוס "להמשך טיפול של ג'וני - ${PROJ[proj].label}"${skip.length ? ' מעבר למה שהצעתי' : ''} 🤷`, none: true };
+  if (!list.length) return { q: `🤝 *ג'וני הופך לסוחר*\n${note}אין לידים בסטטוס "המשך טיפול של ג'וני ${PROJ[proj].label}"${skip.length ? ' מעבר למה שהצעתי' : ''} 🤷`, none: true };
   return { q: `🤝 *ג'וני הופך לסוחר* – היום: *${PROJ[proj].label}*\n${note}מתכנן לשלוח (אחד בכל שעה, עד ${UNTIL}):\n\n${list.map((x, i) => `${i + 1}. ${x.name}${x.rep ? ` · ${x.rep}` : ''}`).join('\n')}`, kind: 'sohar', labels: ['📤 שלח', '🔄 תן לי אנשים אחרים'], data: { date, proj, list, skip: [...skip, ...list.map(x => x.cid)] } };
 }
 
