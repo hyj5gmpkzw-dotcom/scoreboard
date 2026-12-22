@@ -855,6 +855,32 @@ export class Store extends DurableObject {
     if (!ms.length) L.push('לא הגיעה אף הודעה 👍');
     const t = L.join('\n'); for (let i = 0; i < t.length; i += 3800) await waSend(this.env, OWNER, t.slice(i, i + 3800));
   }
+  async qPick(b) {
+    if (b?.typeWebhook !== 'incomingMessageReceived') return null;
+    const s = this.ctx.storage, chat = b.senderData?.chatId || '', md = b.messageData || {}; if (!chat.endsWith('@c.us') || chat === OWNER || !this.env.ANTHROPIC_API_KEY) return null;
+    const text = String(md.textMessageData?.textMessage || md.extendedTextMessageData?.text || '').trim(); if (!text) return null;
+    const docs = await this.all(), c = docs['config/main'] || {};
+    const rep = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat)?.[1];
+    const mgr = [c.idoPhone, c.partnerPhone, c.mgrPhone].filter(Boolean).map(waChat).includes(chat); if (!rep && !mgr) return null;
+    const pend = await s.get('qpick:' + chat);
+    if (pend && Date.now() - pend.at < 3 * 36e5 && /^\s*[1-3]\s*$/.test(text)) { const o = pend.opts[+text - 1]; if (!o) return null; await s.delete('qpick:' + chat);
+      return { ...b, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: o.ask } } }; }
+    if (pend) await s.delete('qpick:' + chat);
+    if (/^\s*[1-3]\s*$/.test(text) || text.length < 6 || md.quotedMessage || md.extendedTextMessageData?.quotedMessage) return null; // a button of another flow / an answer to a quoted message
+    const isQ = /\?|^\s*(מה|מי|איזה|איזו|אילו|כמה|למה|מתי|איפה|האם|יש |תעדכן|תעדכני|תגיד|תגידי|תראה|תראי|תבדוק|תבדקי|תן לי|תני לי|אפשר לדעת)/.test(text) && !/סוד(י)?ות|0\d[\d\s-]{7,}/.test(text);
+    if (!isQ) return null;
+    const name = rep?.name || (waChat(c.partnerPhone) === chat ? 'בן ראובני' : waChat(c.idoPhone) === chat ? 'עידו' : 'מנהל');
+    const sys = `אתה ג'וני, עוזר וואטסאפ של משרד נדל"ן (ח.מ דרך ארץ). ${name} שאל שאלה. אל תענה עליה. הצע 2–3 פירושים שונים ומעשיים למה שהוא כנראה רוצה, מהסביר ביותר.
+לכל פירוש: label = כפתור קצר עד 20 תווים בעברית, עם אייקון בהתחלה. ask = הבקשה המלאה והחד-משמעית בגוף ראשון כאילו הוא כתב אותה (כולל שמות/תאריכים מההודעה).
+מונחים: "מאושרות" = לקוחות שאישרו הגעה לפגישה. "אדומות" = משימות שעבר מועדן. היום ${ilNow().date}.
+החזר JSON בלבד: {"opts":[{"label":"","ask":""}]}`;
+    const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': this.env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' }, body: JSON.stringify({ model: this.env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 800, system: sys, messages: [{ role: 'user', content: text.slice(0, 600) }] }) });
+    if (!r.ok) return null; const j = await r.json(), m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join('')); if (!m) return null;
+    const opts = (JSON.parse(m[0]).opts || []).filter(o => o.label && o.ask).slice(0, 3); if (opts.length < 2) return null;
+    await s.put('qpick:' + chat, { at: Date.now(), q: text.slice(0, 300), opts });
+    await waSend(this.env, chat, `🤔 רק לוודא שהבנתי – מה התכוונת?\n\n${opts.map((o, i) => `${i + 1}. ${String(o.label).slice(0, 24)}`).join('\n')}`);
+    return 'asked';
+  }
   async j3Live(rep, chat, text0, quoted, docs) { // Johnny 3 LIVE for the pilot reps (Haim 20.12: מאי + ימית). false -> today's Johnny handles the message
     const s = this.ctx.storage, cfg = (await s.get('j3:cfg')) || {}; if (!(cfg.live || []).includes(rep.id) || !this.env.ANTHROPIC_API_KEY || !text0) return false;
     let text = text0; const pb = await s.get('j3:btn:' + chat);
@@ -966,6 +992,8 @@ export class Store extends DurableObject {
         b = { ...b, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: txt } } };
       }
     }
+    // Haim 22.12: a QUESTION from an employee / manager is not answered at once – Johnny first offers 2–3 readings as buttons; the chosen one is answered
+    try { const r0 = await this.qPick(b); if (r0 === 'asked') return; if (r0) b = r0; } catch (e) { await s.put('qpick:err', String(e && e.stack || e).slice(0, 400)); }
     // Johnny 2 shadow: remember the conversation, then decide in parallel to old Johnny (logged only)
     try { await this.ndaYamit2112(); } catch (e) {}
     try { await this.fix2112b(); } catch (e) {} // runs once, before the message is handled (no race)
