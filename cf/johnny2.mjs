@@ -358,3 +358,5 @@ export async function waitingMeeting(chat, message) {
   return null;
 }
 export async function setKV(k, v) { await ST.put(k, v); }
+export async function getKV(k) { return ST ? ST.get(k) : null; }
+export const hasStore = () => !!ST;
