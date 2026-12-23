@@ -1027,17 +1027,18 @@ async function runQueue(page, ctx) {
       res = { ok: false };
       try {
         const uid = bambiId(j.repName || '') || '66216', n = await taskForm(ctx, `https://www.bmby.com/CRMTasks/TaskEdit.php?ClientID=${j.clientId}&TaskID=0`);
-        const now = new Date(Date.now() + 2 * 36e5); await setDate(n, now.toISOString().slice(0, 10)); await setTime(n, String(now.getUTCHours()).padStart(2, '0'), String(Math.floor(now.getUTCMinutes() / 15) * 15).padStart(2, '0'), 15);
+        if (j.due) { const [hh, mm] = String(j.due.time || '10:00').split(':'); await setDate(n, j.due.date); await setTime(n, hh.padStart(2, '0'), String(Math.floor(+mm / 15) * 15).padStart(2, '0'), 15); } // an OPEN task at a set time (GET ג'וני 23.12)
+        else { const now = new Date(Date.now() + 2 * 36e5); await setDate(n, now.toISOString().slice(0, 10)); await setTime(n, String(now.getUTCHours()).padStart(2, '0'), String(Math.floor(now.getUTCMinutes() / 15) * 15).padStart(2, '0'), 15); }
         await n.selectOption('select[name=CRM_TaskOwnerUserID]', uid).catch(e => log('owner select', e.message));
         await n.fill('input[name=CRM_Subject]', j.subject || 'תיעוד');
         await addNote(n, j.text);
-        if (await n.locator('input[name=CRM_Status][value=completed]').count()) { await n.check('input[name=CRM_Status][value=completed]'); await n.waitForTimeout(800); }
+        if (!j.open && await n.locator('input[name=CRM_Status][value=completed]').count()) { await n.check('input[name=CRM_Status][value=completed]'); await n.waitForTimeout(800); }
         res.created = await formVals(n); await pressOK(n, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-note`));
         const c = await clientPage(ctx, j.clientId);
         const rows = await c.f.evaluate(() => [...document.querySelectorAll('tr[id^="trTask_"]')].map(tr => ({ id: tr.id.replace('trTask_', ''), open: !!tr.querySelector('input[name="yy"]'), text: tr.innerText.replace(/\s+/g, ' ').trim().slice(0, 200) })));
         await c.p.close();
         const mine = rows.filter(r => r.text.includes(String(j.text).slice(0, 20)));
-        for (const r of mine.filter(r => r.open)) { // still open -> close it
+        for (const r of mine.filter(r => r.open && !j.open)) { // still open -> close it
           const t = await taskForm(ctx, 'https://www.bmby.com/CRMTasks/TaskEdit.php?TaskID=' + r.id); await t.check('input[name=CRM_Status][value=completed]'); await t.waitForTimeout(800); await pressOK(t, path.join(path.dirname(STATE), 'jobs-out', `${j.id}-close`)); }
         res = { ok: mine.length > 0, found: mine.length, wasOpen: mine.filter(r => r.open).length };
         if (j.statusRe) { const c2 = await clientPage(ctx, j.clientId); const o = await c2.f.evaluate(re => { const s = document.querySelector('select[name="SLStatus"]'); const o = s && [...s.options].find(o => new RegExp(re).test(o.text)); return o ? { v: o.value, t: o.text } : null; }, j.statusRe); await c2.p.close(); if (o) { await setLeadStatus(ctx, j.clientId, o.v); res.status = o.t; } else res.status = 'not found'; }
