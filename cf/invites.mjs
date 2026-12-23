@@ -133,7 +133,7 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
       await toParties(docs, inv, send, `🔄 ${inv.client}: השעה בבמבי שונתה ${old} → ${cal.time} – שלחתי ללקוח/ה עדכון בווטסאפ ✅`);
     }
     if (inv.date === tomorrow && time >= '19:00' && !inv.reminded) {
-      const okd = !!(inv.conf || await st.get('conf:' + inv.taskId)); inv.reminded = Date.now(); await send(inv.phone, (okd ? '' : '[[brand]]') + reminderText(inv, rep, okd));
+      const okd = !!(inv.conf || cal?.conf || await st.get('conf:' + inv.taskId)); inv.reminded = Date.now(); await send(inv.phone, (okd ? '' : '[[brand]]') + reminderText(inv, rep, okd));
       if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
       await st.put(k, inv);
     }
