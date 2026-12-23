@@ -4,7 +4,7 @@
 // Bambi: every step = a task marked done; the meeting = an OPEN task on Golan at that day and time. Haim + Golan get every answer.
 import * as B from './bmby.mjs';
 
-export const STATUS_RE = /(GET|גט)\s*[-–]?\s*ג.{0,2}וני|ג.{0,2}וני\s*[-–]?\s*(GET|גט)/i;
+export const STATUS_RE = /פגישה\s*לא\s*התקיימה\s*[-–]?\s*(GET|גט)|(GET|גט)\s*[-–]?\s*ג.{0,2}וני|ג.{0,2}וני\s*[-–]?\s*(GET|גט)/i; // Bambi: "פגישה לא התקיימה GET" (Haim 23.12)
 const MAX = 7, FROM = '09:30', UNTIL = '20:00', DAYS = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'];
 const hm = t => { const m = /^(\d{1,2}):(\d{2})/.exec(t || ''); return m ? +m[1] * 60 + +m[2] : null; };
 const chatOf = ph => { let d = String(ph || '').replace(/\D/g, ''); if (d.startsWith('0')) d = '972' + d.slice(1); return d.length >= 11 ? d + '@c.us' : ''; };
