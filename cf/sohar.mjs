@@ -85,7 +85,7 @@ const logAns = async (st, s, a) => { const k = 'sohar:log:' + s.date, L = (await
 export async function reply({ env, st, chat, text, send, notify, kfirFile }) {
   const s = await st.get('sohar:c:' + chat); if (!s || Date.now() - s.at > 21 * 864e5 || s.step === 'done') return false;
   const t = String(text || '').trim(), P = PROJ[s.proj], who = `*${s.name}* (${s.phone}${s.rep ? ' · ' + s.rep : ''}) – ${P.label}`;
-  const yes1 = /^\s*1\s*$|שלח|מחיר|^כן|אשמח|בטח|מעוניי?ן/.test(t), no = /^\s*2\s*$|לא תודה|לא מעוניי?ן|^לא\b|להסיר|תסיר/.test(t);
+  const yes1 = /^\s*1\s*$|שלח|מחיר|^כן|אשמח|בטח|מעוניי?ן/.test(t), no = /^\s*2\s*$|לא תודה|לא מעוניי?ן|לא רלוונטי|לא מתאים|^לא\b|להסיר|תסיר/.test(t);
   if (s.step === 1 && yes1 && !no) {
     await send(s.phone, `מעולה.\nחשוב לי לציין שהמחיר סופי ולא פתוח למשא ומתן, וכאמור מדובר ביחידה אחת בלבד.\n\n💰 המחיר: *${P.price} ש"ח* ליחידה של *${P.m} מ'* בקרקע\n(הערכה של כ-${P.rights} מ' זכויות עתידיות לפי שמאות תקן 22)\n\nבמידה ותרצה/י להתקדם – סמן/י לי ואעביר את הפרטים שלך לעורך הדין שמייצג את הלקוח בעסקה (הלקוח שלו הוא זה שמוכר את הקרקע) 👇\n\n1. ⚖️ אשמח שעו"ד יחזור אליי\n2. 🙏 לא מעוניין להמשיך`);
     s.step = 2; s.at = Date.now(); await st.put('sohar:c:' + chat, s); await logAns(st, s, 'ביקש מחיר'); await noteJob(st, s.cid, s.name, `ענה לג'וני: ביקש את המחיר – נשלח לו מחיר ${P.price} ש"ח (${P.label})`); await notify(`🤝 ג'וני הופך לסוחר\n💰 ${who} ביקש/ה את המחיר – שלחתי`); return true;
