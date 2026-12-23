@@ -906,8 +906,9 @@ export class Store extends DurableObject {
     const vw = viewers(docs), answerer = chat === OWNER || vw.some(v => v.chat === chat);
     if (!repE && !mgr && chat !== OWNER) return false;
     const me = repE?.[1]?.name || (chat === OWNER ? 'חיים' : 'מנהל'), first = me.split(' ')[0];
-    const btn = async (body, B) => { try { const r = await fetch(`${greenBase(this.env)}/sendInteractiveButtonsReply/${this.env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId: chat, body, footer: 'ג\'וני לעזרת חבר 🤓', buttons: B.map(([id, t]) => ({ buttonId: id, buttonText: t })) }) }); const j = await r.json().catch(() => ({})); if (r.ok && j.idMessage) return; } catch (e) {} await waSend0(this.env, chat, body + '\n\n' + B.map(([, t], i) => `${i + 1}. ${t}`).join('\n')); };
+    const btn = async (body, B) => { try { const r = await fetch(`${greenBase(this.env)}/sendInteractiveButtonsReply/${this.env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId: chat, body, footer: 'ג\'וני לעזרת חבר 🤓', buttons: B.map(([id, t]) => ({ buttonId: id, buttonText: t })) }) }); const j = await r.json().catch(() => ({})); if (r.ok && j.idMessage) return; } catch (e) {} await waSend0(this.env, chat, body + '\n\n🔙 לחזרה לתפריט כתבו: *תפריט*'); };
     const more = () => btn('עוד משהו? 👇', [['tip_menu', '🔙 תפריט'], ['tip_obj', '🛡️ התנגדויות']]);
+    const sec = async t => { const B = [['tip_menu', '🔙 חזרה לתפריט'], ['tip_obj', '🛡️ התנגדויות']]; if (t.length <= 1000) await btn(t, B); else { await waSend0(this.env, chat, t); await btn('👇', B); } }; // Haim 23.12: the back button sits right under every answer
     const qa = (await s.get('tips:qa')) || [], st = await s.get('tips:' + chat), lastJ = (((await s.get('c2:' + chat)) || []).filter(x => x.r === 'j').pop() || {}).at || 0;
     const fresh = st && (Date.now() - st.at < 20 * 6e4 || (Date.now() - st.at < 12 * 36e5 && lastJ <= st.at + 5000)); // 23.12: Rafael answered "1" 37 min after the menu and another engine improvised a script – the menu holds until Johnny says something else
     const setSt = step => s.put('tips:' + chat, { at: Date.now(), step });
@@ -918,14 +919,14 @@ export class Store extends DurableObject {
       q.a = am[2].trim(); q.by = by; await s.put('tips:q', Q); qa.push({ q: q.q, a: q.a, by, at: Date.now() }); await s.put('tips:qa', qa.slice(-60));
       await waSend0(this.env, q.chat, `💡 *${by} ענה/תה לשאלה שלך:*\n\n❓ ${q.q}\n\n💬 ${q.a}\n\n_נוסף לרשימת ההתנגדויות בתפריט 🛡️_`);
       await waSend0(this.env, chat, `✅ התשובה נשלחה ל${q.name} ונוספה לשאלות ותשובות (סעיף 4 בתפריט, מספר ${T.OBJ.length + qa.length}).`); return true; }
-    if (T.TRIGGER.test(text) || text === 'tip_menu' || (/(תסריט|פתיח|התנגדו|מה (להגיד|לענות|אומרים|עונים)|איך (לענות|להתמודד|לפתוח|לשכנע))/.test(text) && text.length < 120 && !/^לקוח\s*[:：]/.test(text))) { await setSt('menu'); await waSend0(this.env, chat, T.MENU); return true; }
+    if (T.TRIGGER.test(text) || text === 'tip_menu' || (/^תפריט$/.test(text) || /(תסריט|פתיח|התנגדו|מה (להגיד|לענות|אומרים|עונים)|איך (לענות|להתמודד|לפתוח|לשכנע))/.test(text) && text.length < 120 && !/^לקוח\s*[:：]/.test(text))) { await setSt('menu'); await waSend0(this.env, chat, T.MENU); return true; }
     if (/^לקוח\s*[:：]/.test(text)) { const said = text.replace(/^לקוח\s*[:：]\s*/, ''); if (said.length < 2) { await waSend0(this.env, chat, 'כתבו לי מה הלקוח אמר, למשל:\n*לקוח: אין לי זמן לפגישות*'); return true; }
-      const a = await T.coach(this.env, said, qa); if (a) { await waSend0(this.env, chat, a); await setSt('menu'); await more(); return true; }
+      const a = await T.coach(this.env, said, qa); if (a) { await sec(a); await setSt('menu'); return true; }
       { const n = ((await s.get('tips:qn')) || 0) + 1, Q = (await s.get('tips:q')) || []; await s.put('tips:qn', n); Q.push({ n, q: said.slice(0, 800), chat, name: first, at: Date.now() }); await s.put('tips:q', Q.slice(-100));
         const msg = `❓ *שאלה #${n} מ${me}* (ג'וני לעזרת חבר 🤓)\nלקוח אמר: "${said.slice(0, 800)}"\nאין לזה תשובה מאושרת ברשימה.\n\n✍️ לתשובה כתבו לי:\n*תשובה ${n}: ...*`;
         for (const to of [OWNER, ...vw.map(v => v.chat)].filter((x, i, a) => x !== chat && a.indexOf(x) === i)) await waSend0(this.env, to, msg);
         await waSend0(this.env, chat, `אין לי תשובה מאושרת לזה – ואני לא ממציא 🙏\nהעברתי לחיים ולימית (#${n}), התשובה תגיע אליך כאן.\nבינתיים: "זו שאלה מצוינת – בדיוק בשביל זה יש פגישה עם מנהל הפרויקט, מתי נוח לך?"`); return true; } }
-    if (text === 'tip_net' || text === 'tip_raa') { await waSend0(this.env, chat, T.SEC[text === 'tip_net' ? 'netaim' : 'raanana']); await setSt('menu'); await more(); return true; }
+    if (text === 'tip_net' || text === 'tip_raa') { await sec(T.SEC[text === 'tip_net' ? 'netaim' : 'raanana']); await setSt('menu'); return true; }
     if (text === 'tip_obj') { await setSt('obj'); await waSend0(this.env, chat, T.objList(qa)); return true; }
     if (!fresh) return false;
     if (st.step === 'ask') { if (/^(ביטול|בטל|לא משנה)$/.test(text)) { await s.delete('tips:' + chat); await waSend0(this.env, chat, 'בוטל 👍'); return true; }
@@ -934,11 +935,11 @@ export class Store extends DurableObject {
       for (const to of [OWNER, ...vw.map(v => v.chat)].filter((x, i, a) => x !== chat && a.indexOf(x) === i)) await waSend0(this.env, to, msg);
       await waSend0(this.env, chat, `✅ העברתי את השאלה לחיים ולימית (#${n}).\nכשיענו – התשובה תגיע אליך כאן 🙏`); return true; }
     const num = /^(🔟|10)$/.test(text) ? 10 : /^[1-9]$|^[1-9]️⃣$/.test(text) ? +text[0] : (/^\d{1,2}$/.test(text) ? +text : 0); if (!num) return false;
-    if (st.step === 'obj') { const a = T.objAns(qa, num); if (!a) return false; await waSend0(this.env, chat, a); await setSt('obj'); await more(); return true; }
+    if (st.step === 'obj') { const a = T.objAns(qa, num); if (!a) return false; await sec(a); await setSt('obj'); return true; }
     if (num === 2) { await setSt('menu'); await btn('📍 *העסקה בנקודות* – איזה פרויקט?', [['tip_net', 'נטעים – ראשון לציון'], ['tip_raa', 'רעננה – כפ"ס הירוקה']]); return true; }
     if (num === 4) { await setSt('obj'); await waSend0(this.env, chat, T.objList(qa)); return true; }
     if (num === 10) { await setSt('ask'); await waSend0(this.env, chat, '✍️ *שאלה לחיים / ימית*\nכתבו לי את השאלה בהודעה אחת – אני מעביר אותה, והתשובה תגיע אליך כאן ותתווסף לשאלות ותשובות.\n(לביטול: "ביטול")'); return true; }
-    if (T.SEC[num]) { await waSend0(this.env, chat, T.SEC[num]); await setSt('menu'); await more(); return true; }
+    if (T.SEC[num]) { await sec(T.SEC[num]); await setSt('menu'); return true; }
     return false;
   }
   async qPick(b) {
@@ -1352,6 +1353,7 @@ export class Store extends DurableObject {
     if (what === 'tipstest') { if (await s.get('once:tipstest')) return { already: true }; await s.put('once:tipstest', 1); const r = await this.tips({ typeWebhook: 'incomingMessageReceived', senderData: { chatId: OWNER }, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: 'טיפים לשיחה' } } }); return { r, err: await s.get('tips:err') }; }
     if (what === 'ephstaff') { const docs2 = await this.all(), c = docs2['config/main'] || {}, L = [...new Set([c.mgrPhone, c.idoPhone, c.partnerPhone, ...Object.entries(docs2).filter(([k, r]) => k.startsWith('reps/') && r.active !== false).map(([, r]) => r.phone)].filter(Boolean).map(waChat))].filter(x => x !== OWNER), out = []; for (const ch of L) { if ((await J2.getKV('eph:' + ch)) === 604800) { out.push(true); continue; } await new Promise(z => setTimeout(z, 4000)); const r = await ephem(this.env, ch, true); out.push(r && r.ok); } return { n: L.length, ok: out.filter(Boolean).length, err: await s.get('eph:err'), seenLeft: (await s.list({ prefix: 'wa:seen:', limit: 1000 })).size }; }
     if (what === 'rafael1') { if (await s.get('once:rafael1')) return { already: true }; await s.put('once:rafael1', 1); const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && String(r.name || '').startsWith('רפאל')); if (!e) return { none: 1 }; const ch = waChat(e[1].phone), T = await import('./tips.mjs'); await waSend0(this.env, ch, 'רפאל, טעות שלי 🙏 ההודעה הקודמת לא הייתה התסריט של החברה – תתעלם ממנה.\nזה הפתיח הנכון 👇'); await waSend0(this.env, ch, T.SEC[1]); await s.put('tips:' + ch, { at: Date.now(), step: 'menu' }); return { ok: 1 }; }
+    if (what === 'rafael2') { if (await s.get('once:rafael2')) return { already: true }; await s.put('once:rafael2', 1); const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && String(r.name || '').startsWith('רפאל')); const r = await fetch(`${greenBase(this.env)}/sendInteractiveButtonsReply/${this.env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId: waChat(e[1].phone), body: '👇', footer: 'ג\'וני לעזרת חבר 🤓', buttons: [{ buttonId: 'tip_menu', buttonText: '🔙 חזרה לתפריט' }, { buttonId: 'tip_obj', buttonText: '🛡️ התנגדויות' }] }) }); return { s: r.status }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
     if (what === 'repintro:go') { if (await s.get('once:repintro:' + ilNow().date)) return { already: true }; await s.put('once:repintro:' + ilNow().date, 1); const jobs = (await s.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'ri', status: 'pending', at: new Date().toISOString(), action: 'reingest', intro: 1 }); await s.put('bambi:jobs', jobs.slice(-200)); return { queued: true, reps: (await newReps(docs, s)).map(r => r.name) }; }
     if (what === 'eodpics') {  const jobs = (await s.get('bambi:jobs')) || [], t = new Date().toISOString(); let d = ilNow().date; do { d = new Date(Date.parse(d + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10); } while ([5, 6].includes(new Date(d + 'T12:00:00Z').getUTCDay()));
