@@ -77,6 +77,8 @@ export async function sendNext(env, st, send, notify, date, time) {
   return x;
 }
 
+// every client answer is documented in Bambi as a task marked done (Haim 23.12): "we know exactly what happened in the file"
+export const noteJob = async (st, cid, client, text) => { const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5) + 'sn', status: 'pending', at: new Date().toISOString(), action: 'done-note', sohar: 1, clientId: cid, client, repName: 'חיים', subject: "ג׳וני הופך לסוחר", text }); await st.put('bambi:jobs', jobs.slice(-200)); };
 const logAns = async (st, s, a) => { const k = 'sohar:log:' + s.date, L = (await st.get(k)) || []; const e = L.find(y => y.cid === s.cid); if (e) { e.ans.push(a); await st.put(k, L); } };
 
 // the client's answers. true = handled
@@ -86,17 +88,17 @@ export async function reply({ env, st, chat, text, send, notify, kfirFile }) {
   const yes1 = /^\s*1\s*$|שלח|מחיר|^כן|אשמח|בטח|מעוניי?ן/.test(t), no = /^\s*2\s*$|לא תודה|לא מעוניי?ן|^לא\b|להסיר|תסיר/.test(t);
   if (s.step === 1 && yes1 && !no) {
     await send(s.phone, `מעולה.\nחשוב לי לציין שהמחיר סופי ולא פתוח למשא ומתן, וכאמור מדובר ביחידה אחת בלבד.\n\n💰 המחיר: *${P.price} ש"ח* ליחידה של *${P.m} מ'* בקרקע\n(הערכה של כ-${P.rights} מ' זכויות עתידיות לפי שמאות תקן 22)\n\nבמידה ותרצה/י להתקדם – סמן/י לי ואעביר את הפרטים שלך לעורך הדין שמייצג את הלקוח בעסקה (הלקוח שלו הוא זה שמוכר את הקרקע) 👇\n\n1. ⚖️ אשמח שעו"ד יחזור אליי\n2. 🙏 לא מעוניין להמשיך`);
-    s.step = 2; s.at = Date.now(); await st.put('sohar:c:' + chat, s); await logAns(st, s, 'ביקש מחיר'); await notify(`🤝 ג'וני הופך לסוחר\n💰 ${who} ביקש/ה את המחיר – שלחתי`); return true;
+    s.step = 2; s.at = Date.now(); await st.put('sohar:c:' + chat, s); await logAns(st, s, 'ביקש מחיר'); await noteJob(st, s.cid, s.name, `ענה לג'וני: ביקש את המחיר – נשלח לו מחיר ${P.price} ש"ח (${P.label})`); await notify(`🤝 ג'וני הופך לסוחר\n💰 ${who} ביקש/ה את המחיר – שלחתי`); return true;
   }
   if (s.step === 2 && /^\s*1\s*$|עו.?ד|עורך|יחזור|אשמח|^כן|מעוניי?ן להתקדם/.test(t) && !no) {
     await send(s.phone, `עורך דין כפיר חיימוב קיבל ברגעים אלו את פנייתך, ויצור איתך קשר בהקדם 🙏`);
     await send(KFIR, `📌 *מעוניין/ת להתקדם בעסקת ${P.label}*\n👤 ${s.name}\n📞 ${s.phone}\n💰 מחיר שהוצע: ${P.price} ש"ח\n📐 ${P.m} מ' בקרקע (כ-${P.rights} מ' זכויות עתידיות)\n\nצילום התיק מבמבי – בהודעה הבאה`);
     try { await kfirFile(s); } catch (e) {}
-    s.step = 'done'; await st.put('sohar:c:' + chat, s); await logAns(st, s, 'הועבר לעו"ד כפיר'); await notify(`🤝 ג'וני הופך לסוחר\n⚖️ ${who} – *הועבר לעו"ד כפיר חיימוב* ✅`); return true;
+    s.step = 'done'; await st.put('sohar:c:' + chat, s); await logAns(st, s, 'הועבר לעו"ד כפיר'); await noteJob(st, s.cid, s.name, `ענה לג'וני: מעוניין להתקדם במחיר של ג'וני (${P.label}) – הועבר לעו"ד כפיר חיימוב`); await notify(`🤝 ג'וני הופך לסוחר\n⚖️ ${who} – *הועבר לעו"ד כפיר חיימוב* ✅`); return true;
   }
   if (no) {
     const was = s.step; await send(s.phone, was === 1 ? 'בשמחה רבה, המשך יום נהדר 🌸' : `בשמחה ${dear(s.g)}, נפגש בעסקאות הבאות 🙂`);
-    await logAns(st, s, was === 1 ? 'לא תודה (לפני מחיר)' : 'לא מעוניין (אחרי מחיר)'); s.step = 'done'; await st.put('sohar:c:' + chat, s);
+    await logAns(st, s, was === 1 ? 'לא תודה (לפני מחיר)' : 'לא מעוניין (אחרי מחיר)'); await noteJob(st, s.cid, s.name, was === 1 ? `ענה לג'וני: לא מעוניין בהצעה של ג'וני (${P.label})` : `ענה לג'וני: לא מעוניין במחיר של ג'וני (${P.label})`); s.step = 'done'; await st.put('sohar:c:' + chat, s);
     await notify(`🤝 ג'וני הופך לסוחר\n🙏 ${who} – ${was === 1 ? 'לא תודה' : 'לא מעוניין להמשיך'}`); return true;
   }
   await logAns(st, s, 'כתב: ' + t.slice(0, 80)); await notify(`🤝 ג'וני הופך לסוחר\n💬 ${who} כתב/ה:\n"${t.slice(0, 500)}"`); return true; // free text -> Haim (rule 9); no automatic answer
