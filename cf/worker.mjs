@@ -918,9 +918,13 @@ export class Store extends DurableObject {
       q.a = am[2].trim(); q.by = by; await s.put('tips:q', Q); qa.push({ q: q.q, a: q.a, by, at: Date.now() }); await s.put('tips:qa', qa.slice(-60));
       await waSend0(this.env, q.chat, `💡 *${by} ענה/תה לשאלה שלך:*\n\n❓ ${q.q}\n\n💬 ${q.a}\n\n_נוסף לרשימת ההתנגדויות בתפריט 🛡️_`);
       await waSend0(this.env, chat, `✅ התשובה נשלחה ל${q.name} ונוספה לשאלות ותשובות (סעיף 4 בתפריט, מספר ${T.OBJ.length + qa.length}).`); return true; }
-    if (T.TRIGGER.test(text) || text === 'tip_menu') { await setSt('menu'); await waSend0(this.env, chat, T.MENU); return true; }
+    if (T.TRIGGER.test(text) || text === 'tip_menu' || (/(תסריט|פתיח|התנגדו|מה (להגיד|לענות|אומרים|עונים)|איך (לענות|להתמודד|לפתוח|לשכנע))/.test(text) && text.length < 120 && !/^לקוח\s*[:：]/.test(text))) { await setSt('menu'); await waSend0(this.env, chat, T.MENU); return true; }
     if (/^לקוח\s*[:：]/.test(text)) { const said = text.replace(/^לקוח\s*[:：]\s*/, ''); if (said.length < 2) { await waSend0(this.env, chat, 'כתבו לי מה הלקוח אמר, למשל:\n*לקוח: אין לי זמן לפגישות*'); return true; }
-      await waSend0(this.env, chat, '⏳ רגע, חושב…'); const a = await T.coach(this.env, said, qa); await waSend0(this.env, chat, a || 'לא הצלחתי לחשוב על תשובה כרגע 🙏 נסו את סעיף 4 בתפריט (התנגדויות), או כתבו 10 ואעביר את השאלה לחיים.'); await setSt('menu'); await more(); return true; }
+      const a = await T.coach(this.env, said, qa); if (a) { await waSend0(this.env, chat, a); await setSt('menu'); await more(); return true; }
+      { const n = ((await s.get('tips:qn')) || 0) + 1, Q = (await s.get('tips:q')) || []; await s.put('tips:qn', n); Q.push({ n, q: said.slice(0, 800), chat, name: first, at: Date.now() }); await s.put('tips:q', Q.slice(-100));
+        const msg = `❓ *שאלה #${n} מ${me}* (ג'וני לעזרת חבר 🤓)\nלקוח אמר: "${said.slice(0, 800)}"\nאין לזה תשובה מאושרת ברשימה.\n\n✍️ לתשובה כתבו לי:\n*תשובה ${n}: ...*`;
+        for (const to of [OWNER, ...vw.map(v => v.chat)].filter((x, i, a) => x !== chat && a.indexOf(x) === i)) await waSend0(this.env, to, msg);
+        await waSend0(this.env, chat, `אין לי תשובה מאושרת לזה – ואני לא ממציא 🙏\nהעברתי לחיים ולימית (#${n}), התשובה תגיע אליך כאן.\nבינתיים: "זו שאלה מצוינת – בדיוק בשביל זה יש פגישה עם מנהל הפרויקט, מתי נוח לך?"`); return true; } }
     if (text === 'tip_net' || text === 'tip_raa') { await waSend0(this.env, chat, T.SEC[text === 'tip_net' ? 'netaim' : 'raanana']); await setSt('menu'); await more(); return true; }
     if (text === 'tip_obj') { await setSt('obj'); await waSend0(this.env, chat, T.objList(qa)); return true; }
     if (!fresh) return false;

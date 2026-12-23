@@ -95,21 +95,15 @@ export const objAns = (qa, n) => { const L = [...OBJ, ...qa.map(x => [x.q, x.a, 
 
 export const KB = () => [SEC[1], SEC.netaim, SEC.raanana, SEC[3], ...OBJ.map(([q, a]) => `ש: ${q}\nת: ${a}`), SEC[5], SEC[6], SEC[7], SEC[8], SEC[9]].join('\n\n');
 
-// A coordinator wrote "לקוח: <what the client said>" – a ready answer from the knowledge base only
+// A coordinator wrote "לקוח: <what the client said>" (Haim 23.12: never invent!) – the model only PICKS an approved answer; the text sent is Haim's, word for word. No match -> null.
 export async function coach(env, said, qa) {
   if (!env.ANTHROPIC_API_KEY) return null;
-  const sys = `אתה ג'וני – מאמן מכירות של מתאמי פגישות בחברת ח.מ דרך ארץ (קרקעות להשקעה). מתאם/ת נמצא/ת עכשיו בשיחה עם לקוח וכתב/ה לך מה הלקוח אמר.
-תן תשובה קצרה בעברית שהמתאם יכול להגיד מיד ללקוח (2–4 משפטים, בגוף ראשון של המתאם), בטון בטוח ואדיש, ובסופה שאלה שמובילה לקביעת פגישה.
-השתמש *רק* בעובדות מהידע למטה. אל תמציא מספרים, תאריכים, שמות חברות או הבטחות. אם אין בידע תשובה – אמור שזו שאלה לפגישה עם מנהל הפרויקט, והצע לקבוע.
-לעולם אל תיתן גוש וחלקה או את כל פרטי העסקה – "כמה שפחות פרטים, הכל בפגישה".
-פורמט: שורה ראשונה "💬 *תגיד/י לו:*" ואז התשובה. אחר כך שורה ריקה ו"🎯 *טיפ:*" עם משפט אחד למתאם. בלי הקדמות.
-
-=== ידע ===
-${KB()}
-${qa.map(x => `ש: ${x.q}\nת: ${x.a}`).join('\n\n')}`;
+  const L = [...OBJ.map(([q, a]) => ({ q, a })), ...qa.map(x => ({ q: x.q, a: x.a, by: x.by }))];
+  const sys = `מתאם פגישות כתב מה לקוח אמר לו בשיחה. בחר מהרשימה את השאלה/ההתנגדות שהלקוח מתכוון אליה *בדיוק באותו נושא*. אם אין אחת שמתאימה בבירור – ענה 0. אל תכתוב שום דבר חוץ מ־JSON: {"n": <מספר>}\n\n` + L.map((x, i) => `${i + 1}. ${x.q}`).join('\n');
   try {
     const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 700, system: sys, messages: [{ role: 'user', content: 'הלקוח אמר: ' + said }] }) });
-    if (!r.ok) return null; const j = await r.json(); return (j.content || []).map(x => x.text || '').join('').trim() || null;
+      body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 30, system: sys, messages: [{ role: 'user', content: 'הלקוח אמר: ' + said }] }) });
+    if (!r.ok) return null; const j = await r.json(), m = /"n"\s*:\s*(\d+)/.exec((j.content || []).map(x => x.text || '').join('')), n = m ? +m[1] : 0, o = L[n - 1];
+    return o ? `🛡️ *ש:* ${o.q}\n\n💬 *ת:* ${o.a}${o.by ? `\n\n_(ענה/תה: ${o.by})_` : ''}` : null;
   } catch (e) { return null; }
 }
