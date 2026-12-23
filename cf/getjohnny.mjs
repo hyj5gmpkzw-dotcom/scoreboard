@@ -16,7 +16,7 @@ async function addBl(st, ...k) { const s = await bl(st); k.filter(Boolean).forEa
 export const noteJob = async (st, cid, client, text, extra = {}) => { const j = (await st.get('bambi:jobs')) || []; j.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5) + 'gt', status: 'pending', at: new Date().toISOString(), action: 'done-note', clientId: cid, client, repName: 'חיים', subject: "GET ג׳וני", text, ...extra }); await st.put('bambi:jobs', j.slice(-200)); };
 
 // Bambi's GetAllJson returns max 1000 rows and its FromDate/ToDate filter on the file's last update – so scan the last 45 days in small windows (splitting full ones)
-async function scan(env, from, to, pred) {
+export async function scan(env, from, to, pred) {
   const out = new Map(); const get = async (f, t) => { const raw = String(await B.call(env, 'clients', 'GetAllJson', { FromDate: f + ' 00:00:00', ToDate: t + ' 23:59:59', Limit: 1000, Offset: 0 })); let j; try { j = JSON.parse(raw); } catch { return []; } try { return JSON.parse(j.Data || '[]'); } catch { return B.rows(j.Data || ''); } };
   const run = async (f, t) => { const rs = await get(f, t); if (rs.length >= 1000 && f < t) { const mid = addD(f, Math.floor((Date.parse(t) - Date.parse(f)) / 864e5 / 2)); await run(f, mid); await run(addD(mid, 1), t); return; } for (const r of rs) if (pred(r)) out.set(String(r.client_id), r); };
   for (let f = from; f <= to; f = addD(f, 5)) { const t = addD(f, 4) < to ? addD(f, 4) : to; await run(f, t); }

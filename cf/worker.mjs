@@ -1422,6 +1422,8 @@ export class Store extends DurableObject {
       for (const [f, t] of [['2026-12-01', '2026-12-10'], ['2026-11-01', '2026-11-10'], ['2026-06-01', '2026-06-10']]) { const raw = String(await B.call(this.env, 'clients', 'GetAllJson', { FromDate: f + ' 00:00:00', ToDate: t + ' 23:59:59', Limit: 1000, Offset: 0 })); let j; try { j = JSON.parse(raw); } catch { out.push([f, 'bad', raw.slice(0, 120)]); continue; }
         const rs = (() => { try { return JSON.parse(j.Data || '[]'); } catch { return B.rows(j.Data || ''); } })(); const ds = rs.map(r => String(r.client_date || '').slice(0, 10)).sort(); out.push([f, t, rs.length, j.FoundRows, ds[0], ds[ds.length - 1]]); }
       return out; }
+    if (what === 'stlist3') { const G = await import('./getjohnny.mjs'), { date } = ilNow(), cnt = {}; let n = 0; const add = d => new Date(Date.parse(date + 'T12:00:00Z') + d * 864e5).toISOString().slice(0, 10);
+      await G.scan(this.env, add(-20), date, r => { n++; const k = String(r.status_translate || r.status || ''); cnt[k] = (cnt[k] || 0) + 1; return false; }); return { n, st: Object.entries(cnt).sort((a, b) => b[1] - a[1]) }; }
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
