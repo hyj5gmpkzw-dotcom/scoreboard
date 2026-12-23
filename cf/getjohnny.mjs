@@ -15,17 +15,17 @@ async function bl(st) { return new Set((await st.get('get:bl')) || []); }
 async function addBl(st, ...k) { const s = await bl(st); k.filter(Boolean).forEach(x => s.add(String(x))); await st.put('get:bl', [...s]); }
 export const noteJob = async (st, cid, client, text, extra = {}) => { const j = (await st.get('bambi:jobs')) || []; j.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5) + 'gt', status: 'pending', at: new Date().toISOString(), action: 'done-note', clientId: cid, client, repName: 'חיים', subject: "GET ג׳וני", text, ...extra }); await st.put('bambi:jobs', j.slice(-200)); };
 
+// Bambi's GetAllJson returns max 1000 rows and its FromDate/ToDate filter on the file's last update – so scan the last 45 days in small windows (splitting full ones)
+async function scan(env, from, to, pred) {
+  const out = new Map(); const get = async (f, t) => { const raw = String(await B.call(env, 'clients', 'GetAllJson', { FromDate: f + ' 00:00:00', ToDate: t + ' 23:59:59', Limit: 1000, Offset: 0 })); let j; try { j = JSON.parse(raw); } catch { return []; } try { return JSON.parse(j.Data || '[]'); } catch { return B.rows(j.Data || ''); } };
+  const run = async (f, t) => { const rs = await get(f, t); if (rs.length >= 1000 && f < t) { const mid = addD(f, Math.floor((Date.parse(t) - Date.parse(f)) / 864e5 / 2)); await run(f, mid); await run(addD(mid, 1), t); return; } for (const r of rs) if (pred(r)) out.set(String(r.client_id), r); };
+  for (let f = from; f <= to; f = addD(f, 5)) { const t = addD(f, 4) < to ? addD(f, 4) : to; await run(f, t); }
+  return [...out.values()];
+}
 export async function candidates(env, st, date, fresh = false) {
   const ck = 'get:cand:' + date; if (!fresh) { const c = await st.get(ck); if (c) return c; }
-  const from = addD(date, -365) + ' 00:00:00', out = [], seen = new Set(); let prev = null;
-  for (let off = 0; off < 40000; off += 1000) {
-    const raw = String(await B.call(env, 'clients', 'GetAllJson', { FromDate: from, Limit: 1000, Offset: off })); let j; try { j = JSON.parse(raw); } catch { break; }
-    const rs = (() => { try { return JSON.parse(j.Data || '[]'); } catch { return B.rows(j.Data || ''); } })(); if (!Array.isArray(rs) || !rs.length) break; if (rs[0].client_id === prev) break; prev = rs[0].client_id;
-    for (const r of rs) { if (!STATUS_RE.test(String(r.status_translate || r.status || '')) || seen.has(r.client_id)) continue; seen.add(r.client_id);
-      const ph = B.ph10 ? B.ph10(r.phone_mobile || r.phone_home) : String(r.phone_mobile || '').replace(/\D/g, ''); if (!ph) continue;
-      out.push({ cid: String(r.client_id), name: [r.fname, r.lname].filter(Boolean).join(' ').trim() || 'לקוח', phone: ph, rep: String(r.name || r.user_name || '').trim(), proj: projOf(r) }); }
-    if (rs.length < 1000) break;
-  }
+  const rs = await scan(env, addD(date, -45), date, r => STATUS_RE.test(String(r.status_translate || r.status || '')));
+  const out = rs.map(r => ({ cid: String(r.client_id), name: [r.fname, r.lname].filter(Boolean).join(' ').trim() || 'לקוח', phone: B.ph10 ? B.ph10(r.phone_mobile || r.phone_home) : String(r.phone_mobile || '').replace(/\D/g, ''), rep: String(r.user_name || r.name || '').trim(), proj: projOf({ p: r.project_title }) || projOf(r) })).filter(x => x.phone);
   await st.put(ck, out); return out;
 }
 
