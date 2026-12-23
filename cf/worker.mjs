@@ -278,6 +278,9 @@ async function waIncoming(env, docs, body, store, approveFn) {
       const k = [...crypto.getRandomValues(new Uint8Array(18))].map(b => b.toString(16).padStart(2, '0')).join('');
       await store.put('robot:key2', k); return waSend(env, OWNER, `🔑 מפתח לרובוט החדש:\n\n${k}\n\nהקלד אותו במחשב החדש כשההתקנה מבקשת, ואז מחק את ההודעה הזו 🗑️`); }
     { const gm = /^\s*תן ל(\S+) את הטלפון של (.+?)\s*$/.exec(text); // Haim approves a phone for a file that isn't the rep's
+      if (gm && gm[1] === 'י') { // "תן לי את הטלפון של X" – Haim wants it himself (23.12: was read as a rep named "י")
+        await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pm', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: OWNER, q: gm[2], fileName: gm[2], repName: 'חיים' }].slice(-200));
+        return waSend(env, OWNER, `🔎 מחפש בבמבי את הטלפון של *${gm[2]}* (תוך כמה דקות)`); }
       if (gm) { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && String(r.name || '').split(' ')[0] === gm[1]);
         if (!e) return waSend(env, OWNER, `לא מצאתי נציג בשם ${gm[1]}`);
         await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pg', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: waChat(e[1].phone), q: gm[2], fileName: gm[2], repName: e[1].name, repId: e[0].slice(5) }].slice(-200));
