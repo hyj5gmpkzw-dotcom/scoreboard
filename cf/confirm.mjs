@@ -76,6 +76,8 @@ export async function confirmFlow({ env, docs, store, chat, text, rep, send, now
     return L.join('\n');
   }
   // 1. arrival confirmations (one per line)
+  text = String(text).split('\n\n(✅ חיים מרקו אישר')[0]; // 23.12: Haim's approval note ("אישר") is not the client confirming
+  if (/[?？]/.test(text) || /(מספר|טלפון|נייד|תיק)\s*(של|ל)/.test(text)) return null; // a question / a phone or file request is never a confirmation (23.12)
   if (!CONF.test(text) || NEG.test(text)) return null;
   const list = upcoming(docs, rep, today), lines = text.split('\n').map(x => x.trim()).filter(Boolean), hit = [], miss = [];
   for (const ln of lines.length ? lines : [text]) { if (!CONF.test(ln) && lines.length > 1) continue; const m = matchLine(ln, list); if (m && !hit.some(h => h.taskId === m.taskId)) hit.push(m); else if (!m) miss.push(ln); }

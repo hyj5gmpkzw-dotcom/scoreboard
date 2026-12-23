@@ -45,6 +45,9 @@ async function runOffer(env, store, docs, chat, it) {
   if (it.kind === 'remind') { const r = (await store.get('reminders')) || []; r.push({ at: d.at, chat, text: d.text }); await store.put('reminders', r); return waSend(env, chat, d.ok || '⏰ סגור, אזכיר לך'); }
   if (it.kind === 'msg') return waSend(env, chat, d.text);
   if (it.kind === 'approve') { // Haim pressed "מאושר" on an employee's request -> it runs as that employee's request, approved (19.12)
+    { const pm = /(?:מספר|טלפון|נייד)\s+של\s+(.+?)\s*[?.!]*$/.exec(String(d.text || '').trim()); if (pm) { // approved phone request -> the robot sends the phone from Bambi to the employee (23.12)
+      await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pa', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: d.repChat, q: pm[1], fileName: pm[1], repName: d.repName || d.repFirst }].slice(-200));
+      await waSend(env, d.repChat, `✅ חיים אישר – שולח לך את הטלפון של *${pm[1]}* (תוך כמה דקות) 📞`); return waSend(env, chat, `👍 שולח ל${d.repFirst} את הטלפון של *${pm[1]}* (תוך כמה דקות)`); } }
     await waSend(env, d.repChat, `✅ חיים אישר את הבקשה שלך:\n"${String(d.text).slice(0, 300)}"\nמטפל בזה עכשיו ⏳`);
     await waSend(env, chat, `👍 מבצע את הבקשה של ${d.repFirst} באישורך – ${d.repFirst} מקבל/ת עדכון`);
     const sb = { typeWebhook: 'incomingMessageReceived', idMessage: 'appr-' + Date.now(), timestamp: Math.floor(Date.now() / 1000), senderData: { chatId: d.repChat, sender: d.repChat, senderName: d.repName }, messageData: { typeMessage: 'textMessage', textMessageData: { textMessage: `${d.text}\n\n(✅ חיים מרקו אישר את הבקשה הזו – לבצע עכשיו בבמבי, בלי לשאול שוב)` } } };
