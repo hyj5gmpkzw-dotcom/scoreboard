@@ -130,7 +130,7 @@ async function waSend0(env, to, message, quotedMessageId) {
     if (ri.ok && ji.idMessage && !bt && message.length <= 1000) { if (chatId.endsWith('@c.us')) { try { await J2.logMsg(chatId, 'j', message); } catch (e) {} } return { ok: true, id: ji.idMessage }; }
     // with buttons (or a long text) the image goes first and the message right under it
   }
-  let waze = null; if (typeof message === 'string' && /https:\/\/waze\.com\/ul\/\S+/.test(message) && toButtons(message)) {
+  let waze = null; if (typeof message === 'string' && /https:\/\/waze\.com\/ul\/\S+/.test(message) && chatId.endsWith('@c.us')) { // 23.12: always as a navigation button (also the confirmed-client reminder, which has no other buttons)
     waze = message.match(/https:\/\/waze\.com\/ul\/\S+/)[0];
     const r0 = await waSend(env, to, message.replace(/\n?.*Waze.*\n?https:\/\/waze\.com\/ul\/\S+/, '').replace(/\n🚗 \n/, '\n').replace(/\n{3,}/g, '\n\n'), quotedMessageId);
     await fetch(`${base}/waInstance${env.GREEN_ID}/sendInteractiveButtons/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' },

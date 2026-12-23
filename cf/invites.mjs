@@ -41,7 +41,7 @@ const PLACE = {
   office: ['📍 מגדל H חג׳ג׳ (My Tower), קומה 9, בני ברק', '🅿️ חניה בהסדר פנגו – חניון בר כוכבא 2 (לשמור את פתק החניה)', '', '🚗 ניווט ב-Waze:', 'https://waze.com/ul/hsv8y8'],
 };
 // Haim's template (14.12)
-const BTNS = ['', 'נשמח שתאשר/י הגעה 👇', '1. ✅ מאשר הגעה', '2. 🔄 צריך לשנות מועד', '3. 📞 שיחזרו אליי']; // Haim 16.12
+const BTNS = ['', 'נשמח שתאשר/י הגעה 👇', '1. ✅ מאשר הגעה', '2. 📞 שיחזרו אליי']; // Haim 23.12: never offer a change of date
 export function inviteText(m, rep, today) {
   const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
   const head = m.kind === 'zoom' ? '*פגישת הזום שלך נקבעה לגבי הקרקע למגורים*' : m.kind === 'home' ? '*הפגישה שלך בביתך נקבעה לגבי הקרקע למגורים*' : '*הפגישה שלך נקבעה לגבי הקרקע למגורים*';
@@ -54,13 +54,14 @@ export function inviteText(m, rep, today) {
   if (m.kind !== 'home') L.push(...BTNS);
   return L.join('\n');
 }
-export function reminderText(m, rep) {
+export function reminderText(m, rep, confirmed) { // confirmed (Haim 23.12): a thank-you, the details and the parking navigation only – no buttons, no options
   const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
-  const L = [hi, '', '🔔 *תזכורת: מחר נפגשים לגבי הקרקע למגורים*', `🗓️ יום ${fullDay(m.date).replace(' | ', ' ')}`, `🕐 *${m.time}*`];
+  const L = confirmed ? [`${m.first ? `היי ${m.first}` : 'היי'}, שמחים שאישרת את הגעתך – נפגשים בקרוב 😇`, '', `🗓️ מחר, יום ${fullDay(m.date).replace(' | ', ' ')}`, `🕐 *${m.time}*`]
+    : [hi, '', '🔔 *תזכורת: מחר נפגשים לגבי הקרקע למגורים*', `🗓️ יום ${fullDay(m.date).replace(' | ', ' ')}`, `🕐 *${m.time}*`];
   if (m.kind === 'home') L.push('🏠 ', 'נציג מטעם ח.מ דרך ארץ יגיע אליך הביתה.');
   else if (m.kind === 'zoom') L.push('💻 ', m.zoom || ZOOM_NOLINK);
   else L.push(...PLACE.office);
-  L.push('', coordLine(rep), ...BTNS);
+  L.push('', coordLine(rep), ...(confirmed ? [] : BTNS));
   return L.join('\n');
 }
 
@@ -132,7 +133,7 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
       await toParties(docs, inv, send, `🔄 ${inv.client}: השעה בבמבי שונתה ${old} → ${cal.time} – שלחתי ללקוח/ה עדכון בווטסאפ ✅`);
     }
     if (inv.date === tomorrow && time >= '19:00' && !inv.reminded) {
-      inv.reminded = Date.now(); await send(inv.phone, '[[brand]]' + reminderText(inv, rep));
+      const okd = !!(inv.conf || await st.get('conf:' + inv.taskId)); inv.reminded = Date.now(); await send(inv.phone, (okd ? '' : '[[brand]]') + reminderText(inv, rep, okd));
       if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
       await st.put(k, inv);
     }
@@ -185,7 +186,7 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
   }
   { const r = await clientMove({ env, docs, st, send, ph, t, inv, rep, who, when, waGroup }); if (r) return true; }
   if (/^[23]$/.test(t)) { // invite buttons: 2 = change the time, 3 = call me back (Haim 16.12)
-    const two = t === '2'; inv.change = two ? 'לחץ/ה: צריך לשנות מועד' : 'לחץ/ה: שיחזרו אליי'; await st.put('inv:' + tid, inv);
+    const two = false; inv.change = 'לחץ/ה: שיחזרו אליי'; await st.put('inv:' + tid, inv); // 23.12: no change-of-date button any more; old invites' 2 = call me back too
     await send(ph, two ? 'קיבלתי 🙏\nהמתאם יחזור אליך בהקדם לתאם מועד חדש 😇' : 'קיבלתי 🙏\nהמתאם יחזור אליך בהקדם 📞');
     const msg = `${two ? '🔄' : '📞'} *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) לחץ/ה בזימון: "${two ? 'צריך לשנות מועד' : 'שיחזרו אליי'}"\nלחזור אליו/ה בהקדם 🙏`;
     await toParties(docs, inv, send, msg); if (waGroup) await send(waGroup, msg);
