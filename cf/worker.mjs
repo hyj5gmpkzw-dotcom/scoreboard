@@ -121,6 +121,7 @@ async function ephem(env, chatId, force) {
   const j = await r.json().catch(() => ({})); await J2.setKV(k, r.ok ? want : { t: Date.now(), s: r.status }); if (!r.ok) await J2.setKV('eph:err', { at: Date.now(), chatId: chatId.slice(-6), s: r.status, j: JSON.stringify(j).slice(0, 200) }); return { ok: r.ok, j };
 }
 async function waSend0(env, to, message, quotedMessageId) {
+  if (typeof message === 'string') message = message.replace(/&#0?39;|&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&'); // names from Bambi come HTML-escaped (ג&#039;ורג')
   if (typeof message === 'string' && !message.includes('\n') && message.length > 110 && !/https?:/.test(message)) message = message.replace(/([.!?…])\s+(?=\S)/g, '$1\n').replace(/\s+–\s+/g, '\n– '); // Haim 15.12: no walls of text
   if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
   let chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };

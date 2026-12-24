@@ -335,6 +335,7 @@ export async function unanswered(env, docs, send, owner) {
     const rep = nameOf(chat);
     if (rep) { seen[chat] = last.at; await send(owner, `🔕 *${rep.name}* כתב/ה לג׳וני ולא קיבל/ה מענה:\n"${short(last.t, 300)}"`); continue; }
     const ph = chat.replace(/@c\.us$/, '').replace(/^972/, '0'), tid = await ST.get('inv:chat:' + ph), inv = tid && await ST.get('inv:' + tid); if (!inv) continue;
+    if (/^\s*[1-3]\s*$/.test(last.t) || (inv.conf && inv.conf >= last.at - 6e4)) { seen[chat] = last.at; continue; } // 24.12: a button press on the invite is answered by the invite flow (its card isn't in this log) – no false alarm
     seen[chat] = last.at; const r = docs['reps/' + inv.repId] || {}, cfg = docs['config/main'] || {};
     const msg = `📩 *${inv.client}* (פגישה ${inv.date.slice(8, 10)}.${inv.date.slice(5, 7)} ${inv.time}) כתב/ה לג׳וני ולא קיבל/ה מענה:\n"${short(last.t, 300)}"\nלחזור אליו/ה בבקשה 🙏`;
     for (const p of [...new Set([r.phone, ...(inv.agents || []).map(id => docs['reps/' + id]?.phone), cfg.mgrPhone])].filter(Boolean)) await send(p, msg);
