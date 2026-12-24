@@ -123,7 +123,8 @@ async function ephem(env, chatId, force) {
 async function waSend0(env, to, message, quotedMessageId) {
   if (typeof message === 'string' && !message.includes('\n') && message.length > 110 && !/https?:/.test(message)) message = message.replace(/([.!?…])\s+(?=\S)/g, '$1\n').replace(/\s+–\s+/g, '\n– '); // Haim 15.12: no walls of text
   if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
-  const chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };
+  let chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };
+  try { const ra = J2.hasStore() ? (await J2.getKV('reassign:chat')) || {} : {}, x = ra[chatId]; if (x && x.to) { chatId = x.to; if (typeof message === 'string' && !message.startsWith('[[brand]]')) message = `🔁 *במקום ${x.from}:*\n` + message; } } catch (e) {} // Haim 24.12: what was addressed to one employee goes to the one who took over
   try { if (J2.hasStore() && ((await J2.getKV('mute:chats')) || []).includes(chatId)) return { ok: false, error: 'muted' }; } catch (e) {} // Haim: Johnny no longer writes to this chat
   try { await ephem(env, chatId); } catch (e) {}
   if (OUTCAP.has(chatId) && typeof message === 'string' && J2.FAIL.test(message)) { OUTCAP.get(chatId).held.push(message); return { ok: true, id: 'held' }; }
@@ -644,7 +645,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
   if (/עצור.*פגישות (ה)?סוכנים/.test(text)) { await store.delete('agm:ready'); return waSend(env, OWNER, '⏸️ עצרתי את רשימת הפגישות לסוכנים.'); }
   if (/פגישות (ה)?סוכנים|דוגמ.*סוכנים/.test(text)) { // preview of the 09:00 agents' lists, to Haim only
     const { isAgent, agentMeetings } = await import('./johnny.mjs'), out = [];
-    for (const [k, r] of Object.entries(docs)) if (k.startsWith('reps/') && r.active !== false && isAgent(r)) { const a = agentMeetings(docs, k.slice(5), date, ({ ...((await store.get('rv:ok')) || {}), ...((await store.get('agm:skip:' + k.slice(5))) || {}) })); out.push(a ? `👤 *${r.name}*\n${a.text}` : `👤 *${r.name}* – אין פגישות שסומנו V בשבועיים האחרונים`); }
+    for (const [k, r] of Object.entries(docs)) if (k.startsWith('reps/') && (r.active !== false || r.reassignTo) && isAgent(r)) { const a = agentMeetings(docs, k.slice(5), date, ({ ...((await store.get('rv:ok')) || {}), ...((await store.get('agm:skip:' + k.slice(5))) || {}) })); out.push(a ? `👤 *${r.name}*\n${a.text}` : `👤 *${r.name}* – אין פגישות שסומנו V בשבועיים האחרונים`); }
     for (const t of out) await waSend(env, OWNER, t);
     return;
   }
@@ -1316,7 +1317,7 @@ export class Store extends DurableObject {
     if (!(await st.get('agm:ready'))) return; // paused until the robot reads the old calendar filtered by each agent
     const docs = await this.all(), { isAgent, agentMeetings } = await import('./johnny.mjs');
     for (const [k, r] of Object.entries(docs)) {
-      if (!k.startsWith('reps/') || !r.phone || r.active === false || !isAgent(r)) continue;
+      if (!k.startsWith('reps/') || !r.phone || (r.active === false && !r.reassignTo) || !isAgent(r)) continue;
       const id = k.slice(5), key = `agm:${date}:${id}`; if (await st.get(key)) continue; await st.put(key, time);
       const a = agentMeetings(docs, id, date, { ...((await st.get('rv:ok')) || {}), ...((await st.get('agm:skip:' + id)) || {}) }); if (!a) continue;
       await waSend(this.env, r.phone, a.text); await st.put('agm:sent:' + waChat(r.phone), { at: Date.now(), repId: id, date, list: a.list });
@@ -1427,6 +1428,11 @@ export class Store extends DurableObject {
       await G.scan(this.env, add(-20), date, r => { n++; const k = String(r.status_translate || r.status || ''); cnt[k] = (cnt[k] || 0) + 1; return false; }); return { n, st: Object.entries(cnt).sort((a, b) => b[1] - a[1]) }; }
     if (what === 'mutemoti') { const f = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && String(r.name || '').startsWith('מוטי')); if (!f) return { none: 1 };
       const L = new Set((await s.get('mute:chats')) || []); L.add(waChat(f[1].phone)); await s.put('mute:chats', [...L]); await s.put('doc:' + f[0], { ...f[1], active: false }); return { ok: 1, n: L.size }; }
+    if (what === 'togolan') { if (await s.get('once:togolan')) return { already: true }; const f = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && String(r.name || '').startsWith('מוטי')), g = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && String(r.name || '').startsWith('גולן'));
+      if (!f || !g) return { f: !!f, g: !!g }; await s.put('once:togolan', 1); const ra = (await s.get('reassign:chat')) || {}; ra[waChat(f[1].phone)] = { to: waChat(g[1].phone), from: f[1].name, at: Date.now() }; await s.put('reassign:chat', ra);
+      await s.put('doc:' + f[0], { ...f[1], active: false, reassignTo: g[0].slice(5) });
+      await waSend0(this.env, g[1].phone, `היי גולן 👋\n\n📢 *חיים ביקש:* לא הצלחתי להעביר לך את הלידים של ${f[1].name} – ההמשך אצלך ידנית.\nיש לך הרשאות מנהל בבמבי, אז כל מה שרלוונטי – תעביר אליך 🙏\n\n🔁 בנוסף, אני אעביר לך את המשימות של ${f[1].name.split(' ')[0]}:\n▫️ נפלו בין הכיסאות\n▫️ לתאם מחדש\n▫️ לידים פתוחים\nהן יגיעו אליך מסומנות "במקום ${f[1].name}" 💪`);
+      await waSend(this.env, OWNER, '✅ גולן קיבל את ההודעה, ומעכשיו כל מה שהיה נשלח למוטי מגיע לגולן 👍'); return { ok: 1 }; }
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
