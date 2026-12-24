@@ -124,6 +124,7 @@ async function waSend0(env, to, message, quotedMessageId) {
   if (typeof message === 'string' && !message.includes('\n') && message.length > 110 && !/https?:/.test(message)) message = message.replace(/([.!?…])\s+(?=\S)/g, '$1\n').replace(/\s+–\s+/g, '\n– '); // Haim 15.12: no walls of text
   if (!env.GREEN_ID || !env.GREEN_TOKEN) return { ok: false, error: 'WhatsApp not configured' };
   const chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };
+  try { if (J2.hasStore() && ((await J2.getKV('mute:chats')) || []).includes(chatId)) return { ok: false, error: 'muted' }; } catch (e) {} // Haim: Johnny no longer writes to this chat
   try { await ephem(env, chatId); } catch (e) {}
   if (OUTCAP.has(chatId) && typeof message === 'string' && J2.FAIL.test(message)) { OUTCAP.get(chatId).held.push(message); return { ok: true, id: 'held' }; }
   const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
@@ -1424,6 +1425,8 @@ export class Store extends DurableObject {
       return out; }
     if (what === 'stlist3') { const G = await import('./getjohnny.mjs'), { date } = ilNow(), cnt = {}; let n = 0; const add = d => new Date(Date.parse(date + 'T12:00:00Z') + d * 864e5).toISOString().slice(0, 10);
       await G.scan(this.env, add(-20), date, r => { n++; const k = String(r.status_translate || r.status || ''); cnt[k] = (cnt[k] || 0) + 1; return false; }); return { n, st: Object.entries(cnt).sort((a, b) => b[1] - a[1]) }; }
+    if (what === 'mutemoti') { const f = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && String(r.name || '').startsWith('מוטי')); if (!f) return { none: 1 };
+      const L = new Set((await s.get('mute:chats')) || []); L.add(waChat(f[1].phone)); await s.put('mute:chats', [...L]); await s.put('doc:' + f[0], { ...f[1], active: false }); return { ok: 1, n: L.size }; }
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
