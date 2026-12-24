@@ -1434,6 +1434,9 @@ export class Store extends DurableObject {
       await s.put('doc:' + f[0], { ...f[1], active: false, reassignTo: g[0].slice(5) });
       await waSend0(this.env, g[1].phone, `היי גולן 👋\n\n📢 *חיים ביקש:* לא הצלחתי להעביר לך את הלידים של ${f[1].name} – ההמשך אצלך ידנית.\nיש לך הרשאות מנהל בבמבי, אז כל מה שרלוונטי – תעביר אליך 🙏\n\n🔁 בנוסף, אני אעביר לך את המשימות של ${f[1].name.split(' ')[0]}:\n▫️ נפלו בין הכיסאות\n▫️ לתאם מחדש\n▫️ לידים פתוחים\nהן יגיעו אליך מסומנות "במקום ${f[1].name}" 💪`);
       await waSend(this.env, OWNER, '✅ גולן קיבל את ההודעה, ומעכשיו כל מה שהיה נשלח למוטי מגיע לגולן 👍'); return { ok: 1 }; }
+    if (what === 'repsum') { const id = String(since || ''), o = { days: 0, meetings: 0, arrivals: 0, first: null, last: null, calSet: 0, calArr: 0 };
+      for (const [k, d] of Object.entries(docs)) { if (!k.startsWith('days/2026')) continue; const e = d.entries?.[id]; if (e) { o.days++; o.meetings += val(e, 'meetings') || 0; o.arrivals += val(e, 'arrivals') || 0; const dt = k.slice(5); if (!o.first || dt < o.first) o.first = dt; if (!o.last || dt > o.last) o.last = dt; }
+        for (const m of d.cal || []) if (m.rep === id) { o.calSet++; if (m.arr === 1) o.calArr++; } } return o; }
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
