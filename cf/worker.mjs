@@ -335,7 +335,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
   { const ms = await store.get('mst:' + chat); // "אישר/ה הגעה / ביטל/ה" buttons on a meeting waiting for the client (19.12)
     if (ms && Date.now() - ms.at < 3 * 864e5 && /^\s*(1|2)[\s!.]*$/.test(text)) {
       await store.delete('mst:' + chat); const m = ms.m;
-      if (/^\s*1/.test(text)) { const { markConf } = await import('./confirm.mjs'); await markConf(store, m); return waSend(env, chat, `✅ סימנתי – *${m.client}* אישר/ה הגעה (${m.date.slice(8, 10)}.${m.date.slice(5, 7)} ${m.time}) 👍`); }
+      if (/^\s*1/.test(text)) { const { markConf } = await import('./confirm.mjs'); await markConf(store, m, String(Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === chat)?.[1]?.name || '').split(' ')[0] || 'המתאם'); return waSend(env, chat, `✅ סימנתי – *${m.client}* אישר/ה הגעה (${m.date.slice(8, 10)}.${m.date.slice(5, 7)} ${m.time}) 👍`); }
       text = `${m.client} ביטל/ה את הפגישה של ${m.date.split('-').reverse().slice(0, 2).join('.')} בשעה ${m.time}`; // -> the normal cancel flow (asks before doing it)
     }
   }

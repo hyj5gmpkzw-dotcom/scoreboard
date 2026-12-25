@@ -193,7 +193,7 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     return true;
   }
   if (inv.kind === 'home' && !inv.addr && t.length >= 6 && /\d/.test(t) && /[\u0590-\u05FFa-z]{2,}/i.test(t) && !CANCEL.test(t)) { // the client's address
-    inv.addr = t.slice(0, 200); inv.conf = inv.conf || Date.now(); await st.put('inv:' + tid, inv); await markConfirmed(st, inv);
+    inv.addr = t.slice(0, 200); inv.conf = inv.conf || Date.now(); await st.put('inv:' + tid, inv); try { await (await import('./confirm.mjs')).confNote(st, inv, "ג'וני"); } catch (e) {} await markConfirmed(st, inv);
     await toParties(docs, inv, send, `🏠 ${who} (${when}) שלח/ה כתובת: "${inv.addr}"\nבתיק רשום: ${inv.loc || '—'}\n${inv.loc ? 'תבדקו שזה תואם 🙏' : 'אין כתובת בתיק – כדאי לעדכן 🙏'}`);
     if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}, בבית הלקוח) אישר/ה הגעה ושלח/ה כתובת – אין צורך לוודא שוב 😇`);
     await send(ph, 'תודה! 🙏 רשמתי את הכתובת. נתראה 😇'); return true;
@@ -233,7 +233,7 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     return true;
   }
   if (isReaction || (CONFIRM.test(tt) && !(inv.conf && tt.length > 18))) {
-    const first = !inv.conf; inv.conf = Date.now(); await st.put('inv:' + tid, inv);
+    const first = !inv.conf; inv.conf = Date.now(); await st.put('inv:' + tid, inv); try { await (await import('./confirm.mjs')).confNote(st, inv, "ג'וני"); } catch (e) {}
     if (first) {
       await markConfirmed(st, inv);
       if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) אישר/ה הגעה בוואטסאפ – אין צורך לוודא שוב 😇`);
@@ -310,7 +310,7 @@ export async function emailTicks({ docs, st, send, waGroup }) { st0 = st;
   const r = await gasCall(st, { action: 'status', ids: pend.map(x => x.gasId) }); if (!r.ok) return;
   for (const inv of pend) {
     const s = String(r.status?.[inv.gasId] || ''), rep = docs['reps/' + inv.repId] || {}, when = `ליום ${fmtDay(inv.date)} בשעה ${inv.time}`;
-    if (s === 'YES') { inv.conf = Date.now(); await st.put('inv:' + inv.taskId, inv); await markConfirmed(st, inv); if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${inv.client} (${repFirst(rep)}, ${when}) אישר/ה הגעה במייל – אין צורך לוודא שוב 😇`); }
+    if (s === 'YES') { inv.conf = Date.now(); await st.put('inv:' + inv.taskId, inv); try { await (await import('./confirm.mjs')).confNote(st, inv, "ג'וני"); } catch (e) {} await markConfirmed(st, inv); if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${inv.client} (${repFirst(rep)}, ${when}) אישר/ה הגעה במייל – אין צורך לוודא שוב 😇`); }
     if (s === 'NO') { inv.emailNo = Date.now(); await st.put('inv:' + inv.taskId, inv); const msg = `🔄 *חמ דרך ארץ עדכונים:* ${inv.client} (התיאום של ${repFirst(rep)}, ${when}) דחה/תה את הזימון במייל.`; await toParties(docs, inv, send, msg); if (waGroup) await send(waGroup, msg); }
   }
 }

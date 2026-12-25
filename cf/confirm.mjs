@@ -26,7 +26,15 @@ export function matchLine(line, list) {
   if (!byName.length && time) { const x = list.filter(m => m.time === time); if (x.length === 1) return x[0]; }
   return null;
 }
-export async function markConf(store, m) {
+// Haim 25.12: every arrival confirmation is documented in the client's Bambi file as a task marked done ("אישר הגעה לג'וני / למתאם – פגישה ביום … בשעה …")
+export async function confNote(store, m, by) {
+  if (!m || !m.taskId || !m.clientId || await store.get('confnote:' + m.taskId)) return; await store.put('confnote:' + m.taskId, Date.now());
+  const D = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת'][new Date(m.date + 'T12:00:00Z').getUTCDay()], dd = m.date.split('-').reverse().join('.');
+  const j = (await store.get('bambi:jobs')) || []; j.push({ id: Date.now().toString(36) + String(m.taskId).slice(-4) + 'cn', status: 'pending', at: new Date().toISOString(), action: 'done-note', clientId: m.clientId, client: m.client, repName: 'חיים', subject: 'אישור הגעה', text: `אישר הגעה ל${by || "ג'וני"} – פגישה ביום ${D} ${dd} בשעה ${m.time}` });
+  await store.put('bambi:jobs', j.slice(-200));
+}
+export async function markConf(store, m, by) {
+  try { await confNote(store, m, by); } catch (e) {}
   const k = 'doc:days/' + m.date, day = await store.get(k), x = day?.cal?.find(y => y.taskId === m.taskId);
   if (x) { x.conf = 1; await store.put(k, day); }
   const inv = await store.get('inv:' + m.taskId); if (inv) { inv.conf = inv.conf || Date.now(); await store.put('inv:' + m.taskId, inv); }
@@ -43,7 +51,7 @@ export async function confirmFlow({ env, docs, store, chat, text, rep, send, now
   const pick = await store.get(ck);
   if (pick && Date.now() - pick.at < 6 * 36e5 && /^\s*[1-3]\s*$/.test(text)) {
     const m = pick.items[+text.trim() - 1]; await store.delete(ck); if (!m) return null;
-    await markConf(store, m); await setLast(store, chat, { kind: 'conf', items: [m] });
+    await markConf(store, m, String(rep?.name || '').split(' ')[0] || 'המתאם'); await setLast(store, chat, { kind: 'conf', items: [m] });
     return `✅ סימנתי אישור הגעה\n\n👤 *${m.client}*\n📅 ${when(m.date, today)} ${+m.date.slice(8)}.${+m.date.slice(5, 7)} בשעה ${m.time}`;
   }
   // 2. correction of Johnny's last action
@@ -63,7 +71,7 @@ export async function confirmFlow({ env, docs, store, chat, text, rep, send, now
       // the right action: it was an arrival confirmation -> mark the existing meeting
       if (CONF.test(last.text || '') || CONF.test(text)) {
         const list = upcoming(docs, rep, today);
-        for (const it of last.items) { const m = list.find(x => String(x.clientId) === String(it.clientId)) || matchLine(it.client, list); if (m) { await markConf(store, m); marked.push(m); } }
+        for (const it of last.items) { const m = list.find(x => String(x.clientId) === String(it.clientId)) || matchLine(it.client, list); if (m) { await markConf(store, m, String(rep?.name || '').split(' ')[0] || 'המתאם'); marked.push(m); } }
       }
       await store.delete('af:last:' + chat);
     } else if (last.kind === 'conf') {
@@ -91,7 +99,7 @@ export async function confirmFlow({ env, docs, store, chat, text, rep, send, now
       if (ms.length === 1) { hit.push(ms[0]); miss.length = 0; break; } if (ms.length > 1) break; }
   }
   if (hit.length) {
-    for (const m of hit) await markConf(store, m);
+    for (const m of hit) await markConf(store, m, String(rep?.name || '').split(' ')[0] || 'המתאם');
     await setLast(store, chat, { kind: 'conf', items: hit, text });
     return [`✅ סימנתי אישור הגעה`, '', ...hit.map(m => `👤 *${m.client}* – ${when(m.date, today)} ${m.time}`), ...(miss.length ? ['', `🤔 לא מצאתי פגישה עבור: ${miss.map(x => `"${x.slice(0, 40)}"`).join(', ')}`] : [])].join('\n');
   }
