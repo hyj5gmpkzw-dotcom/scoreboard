@@ -276,7 +276,8 @@ export function mgrCalList(docs, d) {
   if (!L.length) return `📅 אין פגישות ב${heDay(d)}.`;
   const by = {};
   for (const m of L) (by[m.rep || m.coordRaw] = by[m.rep || m.coordRaw] || []).push(m);
-  return [`📅 *הפגישות ב${heDay(d)}* (${L.length})`, ...Object.entries(by).map(([k, ms]) => `\n*${repName(docs, k, ms[0])}* (${ms.length}):\n` + ms.map(m => `• ${m.time} ${m.client}`).join('\n'))].join('\n');
+  const ok = L.filter(m => m.conf).length; // Haim 25.12: show what is confirmed and what isn't
+  return [`📅 *הפגישות ב${heDay(d)}* (${L.length})`, `✅ אושרו: ${ok} · ⏳ טרם אושרו: ${L.length - ok}`, ...Object.entries(by).map(([k, ms]) => `\n*${repName(docs, k, ms[0])}* (${ms.length} · ✅ ${ms.filter(m => m.conf).length}):\n` + ms.map(m => `${m.conf ? '✅' : '⏳'} ${m.time} ${m.client}`).join('\n'))].join('\n');
 }
 
 // Compact numbers for free questions ("what is our month forecast?"): month to date per coordinator + team.
