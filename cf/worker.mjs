@@ -289,6 +289,9 @@ async function waIncoming(env, docs, body, store, approveFn) {
       if (gm && gm[1] === 'י') { // "תן לי את הטלפון של X" – Haim wants it himself (23.12: was read as a rep named "י")
         await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pm', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: OWNER, q: gm[2], fileName: gm[2], repName: 'חיים' }].slice(-200));
         return waSend(env, OWNER, `🔎 מחפש בבמבי את הטלפון של *${gm[2]}* (תוך כמה דקות)`); }
+      if (gm) { const c0 = docs['config/main'] || {}, mg = /^בן ראובני$|^ראובני$/.test(gm[1]) ? c0.partnerPhone : /^עידו/.test(gm[1]) ? c0.idoPhone : null; // managers live in the config, not in the reps
+        if (mg) { await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pm', status: 'pending', at: new Date().toISOString(), action: 'client-file', ...(wantFile ? {} : { mode: 'phone' }), grant: true, chat: waChat(mg), q: gm[2], fileName: gm[2], repName: gm[1] }].slice(-200));
+          return waSend(env, OWNER, `👍 שולח ל${gm[1]} את ${wantFile ? 'התיק' : 'הטלפון'} של *${gm[2]}* (תוך כמה דקות)`); } }
       if (gm && gm[1].includes(' ') && !Object.values(docs).some(r => r && r.phone && r.name === gm[1])) { const w = gm[1].split(' '); gm[1] = w[0]; gm[2] = w.slice(1).join(' ') + ' ' + gm[2]; } // "לבן את" vs "לבן ראובני את"
       if (gm) { const cands = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && (r.name === gm[1] || String(r.name || '').split(' ')[0] === gm[1])), e = cands.find(([, r]) => r.name === gm[1]) || (cands.length === 1 ? cands[0] : null);
         if (!e && cands.length > 1) return waSend(env, OWNER, `יש כמה בשם ${gm[1]}: ${cands.map(([, r]) => r.name).join(' / ')} – כתוב את השם המלא, למשל: תן ל${cands[0][1].name} את התיק של ${gm[2]}`);
