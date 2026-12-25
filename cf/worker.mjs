@@ -1456,6 +1456,18 @@ export class Store extends DurableObject {
       for (const x of L) { const m = x.s.slice(0, 7); bym[m] = bym[m] || { created: 0, attended: 0, completed: 0 }; if (x.c) bym[m].created++; if (x.u) bym[m].attended++; if (x.u && x.st === 'completed') bym[m].completed++; }
       return { total: L.length, created: L.filter(x => x.c).length, attended: L.filter(x => x.u).length, attendedCompleted: L.filter(x => x.u && x.st === 'completed').length, byMonth: bym }; }
     if (what === 'callist') { if (await s.get('once:callist:' + since)) return { already: true }; await s.put('once:callist:' + since, 1); const { mgrCalList } = await import('./johnny.mjs'); await waSend(this.env, OWNER, '🔄 *עדכון – מצב אישורי ההגעה*\n\n' + mgrCalList(docs, String(since))); return { ok: 1 }; }
+    if (what === 'arr2512') { if (await s.get('once:arr2512')) return { already: true }; await s.put('once:arr2512', 1); // Haim 25.12 13:23: two of today's 10:00 meetings arrived and sat with another agent
+      const B = await import('./bmby.mjs'), date = '2026-12-25', k = 'doc:days/' + date, day = await s.get(k), out = [], rep = f => Object.entries(docs).find(([kk, r]) => kk.startsWith('reps/') && (r.name === f || String(r.name || '').split(' ')[0] === f));
+      for (const [setter, time, sat] of [['גולן', '10:00', 'בן בן'], ['קובי', '10:00', 'יאשה']]) {
+        const sr = rep(setter), ar = rep(sat), m = (day?.cal || []).find(x => x.rep === sr?.[0].slice(5) && x.time === time && !x.canc); if (!m || !ar) { out.push(setter + ': לא נמצא'); continue; }
+        m.arr = 1; m.conf = 1; m.sat = ar[0].slice(5);
+        const J = (await s.get('bambi:jobs')) || [], uid = B.userIdOf(ar[1].name);
+        J.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5) + 'ar', status: 'pending', at: new Date().toISOString(), action: 'done-note', clientId: m.clientId, client: m.client, repName: 'חיים', subject: 'הגיע לפגישה', text: `הגיע לפגישה (25.12 ${time}) – ישב עם ${ar[1].name}. התיק הועבר ל${ar[1].name}` });
+        if (m.clientId) J.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5) + 'so', status: 'pending', at: new Date().toISOString(), action: 'set-owner', cids: [m.clientId], uid });
+        await s.put('bambi:jobs', J.slice(-200));
+        if (ar[1].phone) await waSend(this.env, ar[1].phone, `היי ${ar[1].name.split(' ')[0]} 👋\nחיים ביקש לשמוע – איך הייתה הפגישה היום ב־${time} עם *${m.client}*? 🤝\n✍️ כתוב לי בקצרה מה היה ומה ההמשך (אפשר גם הקלטה 🎙️) 🙏\n📁 התיק הועבר אליך בבמבי.`);
+        out.push(`${m.client} → ${ar[1].name}`); }
+      await s.put(k, day); await waSend(this.env, OWNER, `✅ סימנתי הגעה והעברתי תיקים:\n${out.map(x => '• ' + x).join('\n')}\n\nשאלתי את שניהם איך היה בפגישה – אעדכן אותך כשיענו 🙏`); return { out }; }
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
