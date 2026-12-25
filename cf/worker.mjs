@@ -1468,6 +1468,10 @@ export class Store extends DurableObject {
         if (ar[1].phone) await waSend(this.env, ar[1].phone, `היי ${ar[1].name.split(' ')[0]} 👋\nחיים ביקש לשמוע – איך הייתה הפגישה היום ב־${time} עם *${m.client}*? 🤝\n✍️ כתוב לי בקצרה מה היה ומה ההמשך (אפשר גם הקלטה 🎙️) 🙏\n📁 התיק הועבר אליך בבמבי.`);
         out.push(`${m.client} → ${ar[1].name}`); }
       await s.put(k, day); await waSend(this.env, OWNER, `✅ סימנתי הגעה והעברתי תיקים:\n${out.map(x => '• ' + x).join('\n')}\n\nשאלתי את שניהם איך היה בפגישה – אעדכן אותך כשיענו 🙏`); return { out }; }
+    if (what === 'sat2512') { if (await s.get('once:sat2512')) return { already: true }; await s.put('once:sat2512', 1); // files were moved at 13:25 – the 13:23 request was read before that: send the file to the agent who sat
+      const day = await s.get('doc:days/2026-12-25'), J = (await s.get('bambi:jobs')) || [], out = [];
+      for (const m of (day?.cal || []).filter(x => x.sat)) { const r = docs['reps/' + m.sat]; if (!r?.phone) continue; J.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5) + 'sf', status: 'pending', at: new Date().toISOString(), action: 'client-file', grant: true, chat: waChat(r.phone), q: m.clientId ? String(m.clientId) : m.client, fileName: m.client, repName: r.name }); out.push(r.name); }
+      await s.put('bambi:jobs', J.slice(-200)); return { out }; }
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
