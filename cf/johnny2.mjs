@@ -276,6 +276,14 @@ export function fmtOpenTasks(items, today) {
 
 // Weekly audit (Haim 16.12): Friday night, the whole week. Fixes already committed this week (GitHub) are matched so nothing
 // that was already fixed comes back; plus a review of Johnny's automatic messages (what to merge / cancel / add).
+// 25.12: a JSON answer cut by max_tokens – keep every complete item and close the brackets
+function fixJson(t) {
+  t = String(t || ''); const a = t.indexOf('{'); if (a < 0) return null; t = t.slice(a);
+  for (let end = t.length, n = 0; end > 0 && n < 400; n++) { end = t.lastIndexOf('}', end - 1) + 1; if (end <= 0) break; const p = t.slice(0, end), st = []; let q = false, esc = false;
+    for (const ch of p) { if (q) { if (esc) esc = false; else if (ch === '\\') esc = true; else if (ch === '"') q = false; continue; } if (ch === '"') q = true; else if (ch === '{' || ch === '[') st.push(ch); else if (ch === '}' || ch === ']') st.pop(); }
+    if (q) { end--; continue; } try { return JSON.parse(p + st.reverse().map(c => c === '{' ? '}' : ']').join('')); } catch { end--; } }
+  return null;
+}
 export async function audit(env, docs, { since, daily, extra }) {
   const nameOf = c => { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && chatOf(r.phone) === c); return e ? e[1].name : null; };
   const all = await ST.list({ prefix: 'c2:' }), staff = [], cli = [];
@@ -312,11 +320,12 @@ export async function audit(env, docs, { since, daily, extra }) {
     body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 16000, system: sys, messages: MSGS }) });
   if (!r.ok) return { text: `⚠️ הביקורת השבועית נכשלה (${r.status})`, items: [] };
   let j = await r.json(), m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join(''));
-  let o; try { o = JSON.parse(m[0]); } catch {
+  let o; try { o = JSON.parse(m[0]); } catch { o = fixJson((j.content || []).map(x => x.text || '').join('')); }
+  if (!o) {
     await ST.put('audit:raw', { at: Date.now(), stop: j.stop_reason, tail: (j.content || []).map(x => x.text || '').join('').slice(-600) }); // 25.12: the answer came cut / broken – ask again, shorter
     const r2 = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-      body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 16000, system: sys + '\n\nחשוב: עד 10 בעיות ועד 6 המלצות, כל שדה עד משפט אחד. JSON תקין בלבד, בלי טקסט לפניו או אחריו.', messages: MSGS }) }).catch(() => null);
-    try { j = await r2.json(); m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join('')); o = JSON.parse(m[0]); } catch { return { text: `⚠️ הביקורת ${daily ? 'היומית' : 'השבועית'} – לא הצלחתי לקרוא את התוצאה (${j?.stop_reason || '?'})`, items: [] }; }
+      body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 16000, max_tokens: 32000, system: sys + '\n\nחשוב: עד 10 בעיות ועד 6 המלצות, כל שדה עד משפט אחד. JSON תקין בלבד, בלי טקסט לפניו או אחריו.', messages: MSGS }) }).catch(() => null);
+    try { j = await r2.json(); const tx = (j.content || []).map(x => x.text || '').join(''); m = /\{[\s\S]*\}/.exec(tx); try { o = JSON.parse(m[0]); } catch { o = fixJson(tx); } if (!o) throw 0; } catch { return { text: `⚠️ הביקורת ${daily ? 'היומית' : 'השבועית'} – לא הצלחתי לקרוא את התוצאה (${j?.stop_reason || '?'})`, items: [] }; }
   }
   await ST.put((daily ? 'audit:day:' : 'audit:week:') + new Date().toISOString().slice(0, 10), o);
   const nf = (o.issues || []).filter(x => x.status === 'not_fixed'), nw = (o.issues || []).filter(x => x.status !== 'not_fixed'), ef = o.efficiency || [];
