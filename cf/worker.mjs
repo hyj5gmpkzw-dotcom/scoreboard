@@ -285,14 +285,16 @@ async function waIncoming(env, docs, body, store, approveFn) {
     if (/^\s*מפתח רובוט( חדש)?\s*$/.test(text)) { // a key for a new robot computer – only Haim gets it
       const k = [...crypto.getRandomValues(new Uint8Array(18))].map(b => b.toString(16).padStart(2, '0')).join('');
       await store.put('robot:key2', k); return waSend(env, OWNER, `🔑 מפתח לרובוט החדש:\n\n${k}\n\nהקלד אותו במחשב החדש כשההתקנה מבקשת, ואז מחק את ההודעה הזו 🗑️`); }
-    { const gm = /^\s*תן ל(\S+) את הטלפון של (.+?)\s*$/.exec(text); // Haim approves a phone for a file that isn't the rep's
+    { const gm = /^\s*(?:תן|תשלח|שלח)\s*ל(\S+(?:\s+\S+)?) את (?:הטלפון|הנייד|המספר|התיק|תיק הלקוח|הגישה)(?: של| ל)? (.+?)\s*$/.exec(text), wantFile = /את (התיק|תיק הלקוח|הגישה)/.test(text); // Haim gives an employee a client's phone / file (25.12: also "התיק", full names like "בן ראובני")
       if (gm && gm[1] === 'י') { // "תן לי את הטלפון של X" – Haim wants it himself (23.12: was read as a rep named "י")
         await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pm', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: OWNER, q: gm[2], fileName: gm[2], repName: 'חיים' }].slice(-200));
         return waSend(env, OWNER, `🔎 מחפש בבמבי את הטלפון של *${gm[2]}* (תוך כמה דקות)`); }
-      if (gm) { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && String(r.name || '').split(' ')[0] === gm[1]);
+      if (gm && gm[1].includes(' ') && !Object.values(docs).some(r => r && r.phone && r.name === gm[1])) { const w = gm[1].split(' '); gm[1] = w[0]; gm[2] = w.slice(1).join(' ') + ' ' + gm[2]; } // "לבן את" vs "לבן ראובני את"
+      if (gm) { const cands = Object.entries(docs).filter(([k, r]) => k.startsWith('reps/') && r.phone && (r.name === gm[1] || String(r.name || '').split(' ')[0] === gm[1])), e = cands.find(([, r]) => r.name === gm[1]) || (cands.length === 1 ? cands[0] : null);
+        if (!e && cands.length > 1) return waSend(env, OWNER, `יש כמה בשם ${gm[1]}: ${cands.map(([, r]) => r.name).join(' / ')} – כתוב את השם המלא, למשל: תן ל${cands[0][1].name} את התיק של ${gm[2]}`);
         if (!e) return waSend(env, OWNER, `לא מצאתי נציג בשם ${gm[1]}`);
-        await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pg', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: waChat(e[1].phone), q: gm[2], fileName: gm[2], repName: e[1].name, repId: e[0].slice(5) }].slice(-200));
-        return waSend(env, OWNER, `👍 שולח ל${gm[1]} את הטלפון של *${gm[2]}* (תוך כמה דקות)`); } }
+        await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pg', status: 'pending', at: new Date().toISOString(), action: 'client-file', ...(wantFile ? {} : { mode: 'phone' }), grant: true, chat: waChat(e[1].phone), q: gm[2], fileName: gm[2], repName: e[1].name, repId: e[0].slice(5) }].slice(-200));
+        return waSend(env, OWNER, `👍 שולח ל${e[1].name} את ${wantFile ? 'התיק' : 'הטלפון'} של *${gm[2]}* (תוך כמה דקות)`); } }
     if (/משימות.{0,20}פתוחות|פתוחות.{0,25}(פגישות|משימות)|משימות.{0,30}לא בוצעו/.test(text)) { // Haim's own open follow-ups (16.12)
       const r = await J2.openTasksJob({ action: 'my_open_tasks', args: {} }, { name: 'חיים מרקו' }, OWNER, ilNow(), store, 'חיים מרקו'); return waSend(env, OWNER, r.reply); }
     { // Haim only: client file / status picture from Bambi (15.12)
