@@ -1472,6 +1472,8 @@ export class Store extends DurableObject {
       const day = await s.get('doc:days/2026-12-25'), J = (await s.get('bambi:jobs')) || [], out = [];
       for (const m of (day?.cal || []).filter(x => x.sat)) { const r = docs['reps/' + m.sat]; if (!r?.phone) continue; J.push({ id: Date.now().toString(36) + Math.random().toString(36).slice(2, 5) + 'sf', status: 'pending', at: new Date().toISOString(), action: 'client-file', grant: true, chat: waChat(r.phone), q: m.client, clientId: m.clientId, fileName: m.client, repName: r.name }); out.push(r.name); }
       await s.put('bambi:jobs', J.slice(-200)); return { out }; }
+    if (what === 'weekaudit') { if (await s.get('once:weekaudit:' + ilNow().date)) return { already: true }; await s.put('once:weekaudit:' + ilNow().date, 1); await s.delete('audit:week:' + new Date().toISOString().slice(0, 10)); const r = await J2.audit(this.env, docs, { since: Date.now() - 7 * 864e5 }); if (!r) return { none: 1 }; for (let i = 0; i < r.text.length; i += 3800) await waSend(this.env, OWNER, r.text.slice(i, i + 3800));
+      if (r.items.length) { const of = (await s.get('offer:' + OWNER)) || { items: [] }; const fresh = !of.items.length; r.items.forEach(offerId); of.items.push(...r.items); of.at = Date.now(); await s.put('offer:' + OWNER, of); if (fresh) await sendOffer(this.env, OWNER, of.items[0]); } return { items: r.items.length, raw: await s.get('audit:raw') }; }
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
@@ -1751,7 +1753,7 @@ export class Store extends DurableObject {
       const out = r.out || [], nm = id => (j.names || {})[id] || id, ok = out.filter(x => x.ok), bad = out.filter(x => !x.ok);
       if (!out.length) { await waSend(this.env, OWNER, `⚠️ העברת הלידים ל${j.toName} לא בוצעה – הרובוט עוד לא קיבל את הגרסה החדשה (צריך להריץ פעם אחת את פקודת ההתקנה במחשב)`); return { ok: true }; }
       if (ok.length && j.toChat) await waSend(this.env, j.toChat, `✅ חיים אישר – העברתי על שמך בבמבי:\n${ok.map(x => '👤 *' + nm(x.cid) + '*').join('\n')}\n\nבהצלחה! 💪 תקבע לכל אחד משימה עתידית 🙏`);
-      await waSend(this.env, OWNER, `${ok.length ? `✅ העברתי ל${j.toName} בבמבי: ${ok.map(x => nm(x.cid)).join(', ')}` : ''}${bad.length ? `\n⚠️ לא הועברו: ${bad.map(x => `${nm(x.cid)} (${x.error || x.owners || '?'})`).join(', ')}` : ''}`);
+      await waSend(this.env, OWNER, `${ok.length ? `✅ העברתי ל${j.toName || Object.values(await this.all()).find(r => r && r.name && (r.bambiId === j.uid))?.name || 'הנציג'} בבמבי: ${ok.map(x => nm(x.cid)).join(', ')}` : ''}${bad.length ? `\n⚠️ לא הועברו: ${bad.map(x => `${nm(x.cid)} (${x.error || x.owners || '?'})`).join(', ')}` : ''}`);
       return { ok: true };
     }
     if (j.action === 'fallen-act') {

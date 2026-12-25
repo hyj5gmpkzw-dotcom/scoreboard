@@ -307,11 +307,17 @@ export async function audit(env, docs, { since, daily, extra }) {
 1. מצא בעיות אמיתיות בשיחות. לכל בעיה קבע status: "fixed" אם יש בתיקונים תיקון רלוונטי *ואחריו* הבעיה לא חזרה; "not_fixed" אם יש תיקון רלוונטי אבל הבעיה קרתה שוב אחריו (ציין את התיקון); "new" אם אין תיקון שמטפל בזה. אחד בעיות חוזרות לפריט אחד עם מספר פעמים.
 2. ייעול המערכת: לפי ההודעות האוטומטיות והשיחות – מה כפול, מיותר, מציק לעובדים, או חסר. המלצות קונקרטיות (לאחד/לבטל/להוסיף/לשנות).
 החזר JSON בלבד: {"chats":מספר,"fixed":[{"what":"קצר"}],"issues":[{"status":"not_fixed|new","name":"מי","times":מספר,"example":"דוגמה קצרה (מה נכתב / מה ג'וני עשה)","problem":"מה לא בסדר","fix":"מה צריך לתקן במערכת","related_fix":"התיקון שלא עבד או null"}],"efficiency":[{"what":"ההמלצה","why":"למה"}]}`;
+  const MSGS = [{ role: 'user', content: `## (א) תיקונים${daily ? ' (7 ימים אחרונים)' : ' השבוע'}\n${fixes || '(לא נמצאו)'}\n\n## (ג) הודעות אוטומטיות לעובדים\n${autoTxt}\n\n${extra ? `## (ד) נתונים נוספים\n${extra}\n\n` : ''}## (ב) שיחות\n${conv}` }];
   const r = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 16000, system: sys, messages: [{ role: 'user', content: `## (א) תיקונים${daily ? ' (7 ימים אחרונים)' : ' השבוע'}\n${fixes || '(לא נמצאו)'}\n\n## (ג) הודעות אוטומטיות לעובדים\n${autoTxt}\n\n${extra ? `## (ד) נתונים נוספים\n${extra}\n\n` : ''}## (ב) שיחות\n${conv}` }] }) });
+    body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 16000, system: sys, messages: MSGS }) });
   if (!r.ok) return { text: `⚠️ הביקורת השבועית נכשלה (${r.status})`, items: [] };
-  const j = await r.json(), m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join(''));
-  let o; try { o = JSON.parse(m[0]); } catch { return { text: '⚠️ הביקורת השבועית – לא הצלחתי לקרוא את התוצאה', items: [] }; }
+  let j = await r.json(), m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join(''));
+  let o; try { o = JSON.parse(m[0]); } catch {
+    await ST.put('audit:raw', { at: Date.now(), stop: j.stop_reason, tail: (j.content || []).map(x => x.text || '').join('').slice(-600) }); // 25.12: the answer came cut / broken – ask again, shorter
+    const r2 = await fetch('https://api.anthropic.com/v1/messages', { method: 'POST', headers: { 'x-api-key': env.ANTHROPIC_API_KEY, 'anthropic-version': '2023-06-01', 'content-type': 'application/json' },
+      body: JSON.stringify({ model: env.BRAIN2_MODEL || 'claude-sonnet-5-5', max_tokens: 16000, system: sys + '\n\nחשוב: עד 10 בעיות ועד 6 המלצות, כל שדה עד משפט אחד. JSON תקין בלבד, בלי טקסט לפניו או אחריו.', messages: MSGS }) }).catch(() => null);
+    try { j = await r2.json(); m = /\{[\s\S]*\}/.exec((j.content || []).map(x => x.text || '').join('')); o = JSON.parse(m[0]); } catch { return { text: `⚠️ הביקורת ${daily ? 'היומית' : 'השבועית'} – לא הצלחתי לקרוא את התוצאה (${j?.stop_reason || '?'})`, items: [] }; }
+  }
   await ST.put((daily ? 'audit:day:' : 'audit:week:') + new Date().toISOString().slice(0, 10), o);
   const nf = (o.issues || []).filter(x => x.status === 'not_fixed'), nw = (o.issues || []).filter(x => x.status !== 'not_fixed'), ef = o.efficiency || [];
   const L = [daily ? `🛰️ *המפקח היומי – ג'וני*` : `🔍 *ביקורת שבועית – ג'וני*`, `עברתי על ${staff.length} שיחות עם עובדים ו-${cli.length} עם לקוחות`, '',
