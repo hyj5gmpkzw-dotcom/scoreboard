@@ -39,6 +39,8 @@ async function sendOffer(env, chat, it) { // Haim 21.12: every approval carries 
 const offerText = it => it.labels ? `${it.q}\n\n1. ${it.labels[0]}\n2. ${it.labels[1]}` : it.kind === 'approve' ? `${it.q}\n\n1. ✅ מאושר\n2. ❌ לא מאושר` : `${it.q}\n\n1. כן\n2. לא`;
 async function runOffer(env, store, docs, chat, it) {
   if (it.kind === 'ndaresend') return ndaSend(env, store, { ...it.data, chat: it.data.chat || chat });
+  if (it.kind === 'phonegrant') { const d = it.data; await store.put('bambi:jobs', [...((await store.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pg', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: d.chat, q: d.name, fileName: d.name, repName: d.repName }].slice(-200));
+    return waSend(env, chat, `👍 שולח ל${String(d.repName).split(' ')[0]} את הטלפון של *${d.name}* (תוך כמה דקות)`); }
   if (it.kind === 'getj') { const d = it.data, D = (await store.get('get:day:' + d.date)) || { sent: [] }; Object.assign(D, { approved: true, queue: d.list }); await store.put('get:day:' + d.date, D);
     return waSend(env, chat, `👍 GET ג'וני מתחיל – אחד בכל שעה (${d.list.length} היום). אתה וגולן תקבלו עדכון על כל תגובה 🚕`); }
   if (it.kind === 'sohar') { const d = it.data, D = (await store.get('sohar:day:' + d.date)) || { sent: [] }; Object.assign(D, { proj: d.proj, approved: true, queue: d.list }); await store.put('sohar:day:' + d.date, D);
@@ -348,7 +350,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
     const mm = /^\s*(ok|no)_([a-z0-9]+)\s*$/.exec(text || ''), typed = /^\s*(1|2|כן|לא)[\s!.]*$/.test(text || '');
     if (mm && !(of?.items || []).some(x => x.id === mm[2])) { await waSend0(env, chat, 'ℹ️ הבקשה הזו כבר טופלה – לא עשיתי כלום'); return; }
     if (of && of.items?.length && (mm || (typed && Date.now() - of.at < 36 * 36e5))) {
-      if (!mm && of.items.length > 1) { await waSend0(env, chat, '👇 יש כמה בקשות פתוחות – לחץ על הכפתור שמתחת לבקשה עצמה, כדי שלא אבצע בקשה אחרת בטעות'); return; } // Haim 21.12
+      if (!mm && of.items.length > 1) { await waSend0(env, chat, `👇 יש ${of.items.length} בקשות פתוחות – שולח לך את האחרונה שוב עם כפתורים`); await sendOffer(env, chat, of.items[of.items.length - 1]); return; } // Haim 21.12 / 26.12: always give him a button
       const idx = mm ? of.items.findIndex(x => x.id === mm[2]) : 0, yes = mm ? mm[1] === 'ok' : /^\s*(1|כן)/.test(text), it = of.items.splice(idx, 1)[0];
       if (yes) await runOffer(env, store, docs, chat, it); else if (it.kind === 'getj') await waSend(env, chat, '👍 GET ג\'וני – לא שולח היום'); else if (it.kind === 'sohar') { const S = await import('./sohar.mjs'), { time } = ilNow(), n = await S.planOffer(env, store, it.data.date, time, { skip: it.data.skip }); if (n && !n.none) { await J2.offerPush(chat, n); await sendOffer(env, chat, n); } else await waSend(env, chat, n?.q || 'אין אנשים נוספים להיום'); } else { await waSend(env, chat, '👍 בסדר, לא נוגע בזה'); if (it.kind === 'approve' && it.data?.repChat) await waSend(env, it.data.repChat, `ℹ️ חיים לא אישר את הבקשה:\n"${String(it.data.text).slice(0, 200)}"`); }
       if (of.items.length) { of.at = Date.now(); await store.put('offer:' + chat, of); } else await store.delete('offer:' + chat); // no automatic re-send of old requests (Haim 21.12: stale ones surfaced and ran)
@@ -1475,6 +1477,11 @@ export class Store extends DurableObject {
     if (what === 'weekaudit') { if (await s.get('once:weekaudit:' + ilNow().date + (since || ''))) return { already: true }; await s.put('once:weekaudit:' + ilNow().date + (since || ''), 1); await s.delete('audit:week:' + new Date().toISOString().slice(0, 10)); const r = await J2.audit(this.env, docs, { since: Date.now() - 7 * 864e5 }); if (!r) return { none: 1 }; for (let i = 0; i < r.text.length; i += 3800) await waSend(this.env, OWNER, r.text.slice(i, i + 3800));
       if (r.items.length) { const of = (await s.get('offer:' + OWNER)) || { items: [] }; const fresh = !of.items.length; r.items.forEach(offerId); of.items.push(...r.items); of.at = Date.now(); await s.put('offer:' + OWNER, of); if (fresh) await sendOffer(this.env, OWNER, of.items[0]); } return { items: r.items.length, raw: await s.get('audit:raw') }; }
     if (what === 'grpcal') { if (await s.get('once:grpcal:' + since)) return { already: true }; await s.put('once:grpcal:' + since, 1); const g = (docs['config/main'] || {}).waGroup, { groupCalText } = await import('./johnny.mjs'); if (!g) return { nogroup: 1 }; await waSend(this.env, g, '🔄 *עדכון – מי אישר ומי עוד לא*\n\n' + groupCalText(docs, String(since)) + '\n\nלוודא הגעות עם כל מי שמסומן ⏳ ולעדכן בבקשה 🙏'); return { ok: 1 }; }
+    if (what === 'phlast') { if (await s.get('once:phlast:' + since)) return { already: true }; await s.put('once:phlast:' + since, 1); // Haim answered "כן" to a 🔐 phone request that had no button
+      const L = ((await s.get('c2:' + OWNER)) || []).filter(x => x.r === 'j' && /^🔐/.test(x.t)), x = L.pop(); const m = x && /🔐 \*(.+?)\* ביקש\/ה טלפון של \*(.+?)\*/.exec(x.t); if (!m) return { none: 1 };
+      const r = Object.entries(docs).find(([k, v]) => k.startsWith('reps/') && v.phone && v.name === m[1]); if (!r) return { norep: m[1] };
+      await s.put('bambi:jobs', [...((await s.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pl', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: waChat(r[1].phone), q: m[2], fileName: m[2], repName: r[1].name }].slice(-200));
+      await waSend(this.env, OWNER, `👍 שולח ל${r[1].name.split(' ')[0]} את הטלפון של *${m[2]}* (תוך כמה דקות)`); return { ok: 1 }; }
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
@@ -1829,7 +1836,7 @@ export class Store extends DurableObject {
           await waSendFile(this.env, j.chat, sb, 'תיק-לקוח.jpg', `📎 התיק של *${f.name}* בבמבי${j.what ? `\n🔎 ${j.what}` : ''}`); return { ok: true }; }
         if ((mine || j.grant) && phone) { await waSend(this.env, j.chat, `📞 *${f.name}*\n${phone.replace(/^(\d{3})(?=\d)/, '$1-')}`); return { ok: true }; }
         await waSend(this.env, j.chat, `🔒 *${f.name}* לא בטיפול שלך בבמבי\nבודק עם חיים ומעדכן אותך 🙏`);
-        await waSend(this.env, OWNER, `🔐 *${j.repName}* ביקש/ה טלפון של *${f.name}*\nהתיק בטיפול: ${f.owners.join(', ') || '—'}\n\nלתת? כתוב לי "תן ל${first} את הטלפון של ${f.name}"`);
+        { const o = { q: `🔐 *${j.repName}* ביקש/ה טלפון של *${f.name}*\nהתיק בטיפול: ${f.owners.join(', ') || '—'}\n\nלתת לו/ה?`, kind: 'phonegrant', labels: ['✅ כן, תן', '❌ לא'], data: { chat: j.chat, repName: j.repName, name: f.name } }; await J2.offerPush(OWNER, o); await sendOffer(this.env, OWNER, o); } // 26.12: buttons, not "type this"
         return { ok: true };
       }
       if (r.many) { await waSend(this.env, j.chat, `🔎 מצאתי כמה לקוחות בשם הזה:\n\n${r.many.map((h, i) => `${i + 1}. *${h.name}*${h.phone ? ' · ' + h.phone : ''}`).join('\n')}\n\nשלח "תיק לקוח" + הטלפון של מי שאתה רוצה`); return { ok: true }; }
