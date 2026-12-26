@@ -255,7 +255,8 @@ export function tomorrowMsgs(docs, d, opts = {}) {
 export function groupCalText(docs, d) {
   const L = (docs['days/' + d]?.cal || []).filter(m => !m.canc).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
   if (!L.length) return `📅 יומן פגישות – ${heDay(d)}\nאין פגישות ביומן.`;
-  return [`📅 *יומן פגישות – ${heDay(d)}* (${L.length} פגישות)`, '', ...L.map(m => `${m.time} · ${repName(docs, m.rep, m)} · ${m.client}`)].join('\n');
+  const ok = L.filter(m => m.conf).length; // Haim 26.12: who confirmed and who didn't – in every list
+  return [`📅 *יומן פגישות – ${heDay(d)}* (${L.length} פגישות)`, `✅ אישרו: ${ok} · ⏳ טרם אישרו: ${L.length - ok}`, '', ...L.map(m => `${m.conf ? '✅' : '⏳'} ${m.time} · ${repName(docs, m.rep, m)} · ${m.client}`)].join('\n');
 }
 // ---- Caption for the daily board picture: top 3 + biggest improvement vs previous work day ----
 export function boardCaption(docs, d) {
