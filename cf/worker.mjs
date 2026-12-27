@@ -1501,6 +1501,7 @@ export class Store extends DurableObject {
       const r = Object.entries(docs).find(([k, v]) => k.startsWith('reps/') && v.phone && v.name === m[1]); if (!r) return { norep: m[1] };
       await s.put('bambi:jobs', [...((await s.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pl', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: waChat(r[1].phone), q: m[2], fileName: m[2], repName: r[1].name }].slice(-200));
       await waSend(this.env, OWNER, `👍 שולח ל${r[1].name.split(' ')[0]} את הטלפון של *${m[2]}* (תוך כמה דקות)`); return { ok: 1 }; }
+    if (what === 'reconf') { if (await s.get('once:reconf:' + since)) return { already: true }; await s.put('once:reconf:' + since, 1); const I = await import('./invites.mjs'); return { fixed: await I.reconfirmFix({ env: this.env, docs, st: s, send: (to, t) => waSend(this.env, to, t), waGroup: (docs['config/main'] || {}).waGroup }) }; }
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }

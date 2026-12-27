@@ -175,6 +175,7 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
 
 // A WhatsApp from a client who got an invite. Returns true when handled.
 const CONFIRM = /^1$|^(\s*[\p{Extended_Pictographic}❤️‍]+\s*)+$|אגיע|נגיע|מגיע|מגיעה|טוב|בסדר|מאשר|מאשרת|סגור|אוקי|אוקיי|ok|תודה|נתראה|מעולה|👍|❤/iu;
+const NOTREL = /לא\s*(רלוונטי|רלבנטי|רלונטי|מעוניי?ן|מתאים|צריך|רוצה)|כבר לא|לא בשבילי|אין צורך|לא תודה/; // 27.12: "כרגע לא רלבנטי תודה" was read as a confirmation
 const CANCEL = /לבטל|ביטול|מבטל|מבטלת|אבטל|נבטל|לא אגיע|לא נגיע|לא מגיע|לא יכול|לא יכולה|לא אוכל|לא תיאמו|לא קבעתי|לא ביקשתי|להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|לא מתאים|לא רלוונטי|לא מעוניין|לא מעוניינת/;
 const MOVE = /להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|מאוחר|מוקדם|במקום|אפשר ב|לקבוע ל|שבוע הבא|ביום (ראשון|שני|שלישי|רביעי|חמישי)|\d{1,2}[:.]\d{2}|בשעה/;
 const HEDGE = /יש מצב|אולי|ייתכן|יתכן|לא בטוח|אדע|אעדכן/;
@@ -215,7 +216,7 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}, בבית הלקוח) אישר/ה הגעה ושלח/ה כתובת – אין צורך לוודא שוב 😇`);
     await send(ph, 'תודה! 🙏 רשמתי את הכתובת. נתראה 😇'); return true;
   }
-  if (CANCEL.test(t) && !MOVE.test(t) && !HEDGE.test(t)) { // only cancels (no other day/time asked) -> Bambi: meeting X, re-book call tomorrow 10:30, status "לתאם מחדש" (Haim 15.12)
+  if ((CANCEL.test(t) || NOTREL.test(t)) && !MOVE.test(t) && !HEDGE.test(t)) { // only cancels (no other day/time asked) -> Bambi: meeting X, re-book call tomorrow 10:30, status "לתאם מחדש" (Haim 15.12)
     const cal = (docs['days/' + inv.date]?.cal || []).find(m => m.taskId === inv.taskId);
     if (cal && !cal.canc) {
       inv.change = t.slice(0, 300); inv.done = true; await st.put('inv:' + tid, inv);
@@ -249,7 +250,7 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     await toParties(docs, inv, send, msg); for (const m of [cfg.mgrPhone, cfg.idoPhone, cfg.partnerPhone]) if (m) await send(m, msg);
     return true;
   }
-  if (isReaction || (CONFIRM.test(tt) && !(inv.conf && tt.length > 18))) {
+  if (isReaction || (CONFIRM.test(tt) && !NOTREL.test(tt) && !CANCEL.test(tt) && !(inv.conf && tt.length > 18))) {
     const first = !inv.conf; inv.conf = Date.now(); await st.put('inv:' + tid, inv); try { await (await import('./confirm.mjs')).confNote(st, inv, "ג'וני"); } catch (e) {}
     if (first) {
       await markConfirmed(st, inv);
@@ -526,4 +527,17 @@ export async function sendOneButton(env, ph, label, body = '👇') {
   if (!env?.GREEN_ID) return false;
   const chatId = '972' + String(ph).replace(/\D/g, '').replace(/^0/, '') + '@c.us', base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
   try { const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendInteractiveButtonsReply/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ chatId, body, buttons: [{ buttonId: '1', buttonText: label }] }) }); return r.ok; } catch (e) { return false; }
+}
+
+// 27.12: a confirmation that came from a 'not relevant / cancel' text – undo it and run the text again through the normal flow
+export async function reconfirmFix({ env, docs, st, send, waGroup }) {
+  const out = [], L = await st.list({ prefix: 'inv:', limit: 1000 });
+  for (const [k, inv] of L) { if (!/^inv:\d+$/.test(k) || !inv?.conf || inv.mode !== 'live' || Date.now() - inv.conf > 864e5) continue;
+    const ph = mobile(inv.phone || ''), chat = ph ? '972' + ph.slice(1) + '@c.us' : ''; if (!chat) continue;
+    const u = ((await st.get('c2:' + chat)) || []).filter(x => x.r === 'u' && Math.abs(x.at - inv.conf) < 5 * 60e3).pop(); if (!u || !(NOTREL.test(u.t) || CANCEL.test(u.t))) continue;
+    inv.conf = 0; await st.put(k, inv); const dk = 'doc:days/' + inv.date, day = await st.get(dk), m = day?.cal?.find(x => x.taskId === inv.taskId); if (m) { m.conf = 0; await st.put(dk, day); }
+    await send(ph, 'סליחה, טעות שלי 🙏 ההודעה הקודמת נשלחה בטעות.');
+    docs = { ...docs, ['days/' + inv.date]: day || docs['days/' + inv.date] };
+    await clientReply({ env, docs, st, send, chat, text: u.t, md: {}, waGroup }); out.push(inv.client); }
+  return out;
 }
