@@ -28,8 +28,14 @@ const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) 
 // "…\n1. כן\n2. לא" -> header + body + up to 3 big reply buttons (ids "1".."3", so every existing flow keeps working)
 // The robot's key: the Cloudflare secret, or a second key Haim makes from WhatsApp for a new robot computer (16.12, home PC down)
 async function robotOk(k, env, db) { if (!k) return false; if (env.ROBOT_TOKEN && k === env.ROBOT_TOKEN) return true; const t2 = await db.robotKey2(); return !!t2 && k === t2; }
+// Haim 27.12: Shmulik, Yasha and Ben Ben are blocked from Johnny (both directions) today until 19:00 Israel time; opens by itself
+const BLOCK_UNTIL = Date.parse('2026-12-27T19:00:00+02:00'), BLOCK_MSG = 'בהוראת חיים אתם חסומים למערכת במבי וגוני עד מחר🔒\nהמשך יום טוב.';
+const isBlockedRep = r => { const n = String(r?.name || '').trim().replace(/\s+/g, ' '); return ['שמוליק', 'יאשה'].includes(n.split(' ')[0]) || n === 'בן בן'; };
+const blockedIn = (docs, chatId) => Date.now() < BLOCK_UNTIL && Object.entries(docs || {}).some(([k, r]) => k.startsWith('reps/') && r?.phone && waChat(r.phone) === chatId && isBlockedRep(r));
+async function blockedOut(chatId) { if (Date.now() >= BLOCK_UNTIL || !J2.hasStore()) return false; try { return blockedIn(await J2.miniDocs(), chatId); } catch (e) { return false; } }
 const offerId = it => (it.id ||= Date.now().toString(36) + Math.random().toString(36).slice(2, 6), it.id);
 async function sendOffer(env, chat, it) { // Haim 21.12: every approval carries its own buttons (ok_<id> / no_<id>) – a tap can never run a different request
+  if (await blockedOut(waChat(chat))) return { ok: false, error: 'blocked' };
   const id = offerId(it), ap = it.kind === 'approve';
   try { const r = await fetch(`${greenBase(env)}/sendInteractiveButtonsReply/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ chatId: waChat(chat), body: String(it.q).slice(0, 1000), footer: 'לחץ על אחת האפשרויות 👇', buttons: [{ buttonId: 'ok_' + id, buttonText: it.labels?.[0] || (ap ? '✅ מאושר' : '✅ כן') }, { buttonId: 'no_' + id, buttonText: it.labels?.[1] || (ap ? '❌ לא מאושר' : '❌ לא') }] }) });
@@ -129,6 +135,7 @@ async function waSend0(env, to, message, quotedMessageId) {
   let chatId = waChat(to); if (!chatId) return { ok: false, error: 'bad number' };
   try { const ra = J2.hasStore() ? (await J2.getKV('reassign:chat')) || {} : {}, x = ra[chatId]; if (x && x.to) { chatId = x.to; if (typeof message === 'string' && !message.startsWith('[[brand]]')) message = `🔁 *במקום ${x.from}:*\n` + message; } } catch (e) {} // Haim 24.12: what was addressed to one employee goes to the one who took over
   try { if (J2.hasStore() && ((await J2.getKV('mute:chats')) || []).includes(chatId)) return { ok: false, error: 'muted' }; } catch (e) {} // Haim: Johnny no longer writes to this chat
+  if (message !== BLOCK_MSG && await blockedOut(chatId)) return { ok: false, error: 'blocked' };
   try { await ephem(env, chatId); } catch (e) {}
   if (OUTCAP.has(chatId) && typeof message === 'string' && J2.FAIL.test(message)) { OUTCAP.get(chatId).held.push(message); return { ok: true, id: 'held' }; }
   const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
@@ -160,6 +167,7 @@ async function waSend0(env, to, message, quotedMessageId) {
 const greenBase = env => `${(env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '')}/waInstance${env.GREEN_ID}`;
 async function waSendFile(env, to, bytes, fileName, caption) {
   const chatId = waChat(to); if (!chatId || !env.GREEN_ID) return { ok: false, error: 'not configured' };
+  if (await blockedOut(chatId)) return { ok: false, error: 'blocked' };
   const fd = new FormData(); fd.append('chatId', chatId); fd.append('fileName', fileName); if (caption) fd.append('caption', caption);
   fd.append('file', new Blob([bytes], { type: /\.jpe?g$/.test(fileName) ? 'image/jpeg' : 'image/png' }), fileName);
   const r = await fetch(`${greenBase(env)}/sendFileByUpload/${env.GREEN_TOKEN}`, { method: 'POST', body: fd });
@@ -1103,6 +1111,10 @@ export class Store extends DurableObject {
     if (b?.typeWebhook === 'incomingMessageReceived') {
       if (ts && Date.now() / 1000 - ts > 180) return;
       if (id) { const L = (await s.get('wa:seenL')) || []; if (L.includes(id) || await s.get('wa:seen:' + id)) return; L.push(id); await s.put('wa:seenL', L.slice(-400)); } // one rolling key (23.12) – no more key per message
+    }
+    if (b?.typeWebhook === 'incomingMessageReceived' && Date.now() < BLOCK_UNTIL) { // blocked agents: private -> the fixed answer, nothing is done; group -> ignored
+      const c0 = b.senderData?.chatId || '', who = c0.endsWith('@g.us') ? b.senderData?.sender || '' : c0;
+      if (blockedIn(await this.all(), who)) { if (c0.endsWith('@c.us') && b.messageData?.typeMessage !== 'reactionMessage') await waSend0(this.env, c0, BLOCK_MSG); return; }
     }
     // Voice notes from staff -> text (OpenAI transcription), then handled exactly like a typed message
     if (b?.typeWebhook === 'incomingMessageReceived' && b?.messageData?.typeMessage === 'audioMessage' && b?.senderData?.chatId?.endsWith('@c.us')) {
