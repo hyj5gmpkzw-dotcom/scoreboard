@@ -748,7 +748,8 @@ async function waIncoming(env, docs, body, store, approveFn) {
   }
   const pend = await store.get('wa:pending');
   const pending = pend && Date.now() - pend.at < 20 * 60 * 1000 ? pend.list : null;
-  const res = johnny(docs, text, pending);
+  const cfgM = docs['config/main'] || {}, isMgr = chat === OWNER || [cfgM.mgrPhone, cfgM.idoPhone, cfgM.partnerPhone].filter(Boolean).map(waChat).includes(chat);
+  const res = isMgr ? johnny(docs, text, pending) : null; // 27.12: sending summaries to all coordinators is for Haim / managers only (Yamit's meeting summary was read as "send a daily summary")
   if (res?.send) {
     await store.delete('wa:pending'); let ok = 0; const bad = [];
     for (const x of res.send) { const r = await waSend(env, x.phone, x.text); r.ok ? ok++ : bad.push(x.name); }
@@ -1502,6 +1503,13 @@ export class Store extends DurableObject {
       await s.put('bambi:jobs', [...((await s.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'pl', status: 'pending', at: new Date().toISOString(), action: 'client-file', mode: 'phone', grant: true, chat: waChat(r[1].phone), q: m[2], fileName: m[2], repName: r[1].name }].slice(-200));
       await waSend(this.env, OWNER, `👍 שולח ל${r[1].name.split(' ')[0]} את הטלפון של *${m[2]}* (תוך כמה דקות)`); return { ok: 1 }; }
     if (what === 'reconf') { if (await s.get('once:reconf:' + since)) return { already: true }; await s.put('once:reconf:' + since, 1); const I = await import('./invites.mjs'); return { fixed: await I.reconfirmFix({ env: this.env, docs, st: s, send: (to, t) => waSend(this.env, to, t), waGroup: (docs['config/main'] || {}).waGroup }) }; }
+    if (what === 'yamitfix') { if (await s.get('once:yamitfix')) return { already: true }; await s.put('once:yamitfix', 1); const v = viewers(docs)[0]; if (!v) return { none: 1 }; const c2 = (await s.get('c2:' + v.chat)) || [];
+      const ask = c2.filter(x => x.r === 'j' && /מקווה שהפגישה עם (.+?) הלכה/.test(x.t)).pop(), u = c2.filter(x => x.r === 'u').pop(); if (!ask || !u) return { noask: !ask, nou: !u };
+      const cl = /מקווה שהפגישה עם (.+?) הלכה/.exec(ask.t)[1], today = ilNow().date, m = (docs['days/' + today]?.cal || []).find(x => x.client === cl); if (!m) return { nocal: cl };
+      const rep = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === v.chat); let td = new Date(Date.parse(today + 'T12:00:00Z') + 864e5).toISOString().slice(0, 10);
+      await s.put('agpost:chat:' + v.phone.replace(/\D/g, '').replace(/^972/, '0'), { taskId: m.taskId, clientId: m.clientId || '', client: m.client, meetDate: today, agentId: rep ? rep[0].slice(5) : '', taskDate: td, at: Date.now() });
+      await waSend(this.env, v.chat, 'ימית, טעות שלי 🙏 ההודעה הקודמת (סיכום יום למתאמים) לא הייתה רלוונטית – לא נשלח כלום לאף אחד.');
+      const I = await import('./invites.mjs'); const ok = await I.agentSummary({ docs, st: s, send: (to, t) => waSend(this.env, to, t), chat: v.chat, text: u.t }); return { ok, client: cl }; }
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }

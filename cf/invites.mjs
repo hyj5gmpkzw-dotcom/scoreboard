@@ -353,9 +353,9 @@ export async function agentAfterMeeting({ docs, st, send, isAgent }) {
       const L = [`היי ${repFirst(ag)} מקווה שהפגישה עם ${m.client} הלכה טוב 🍒`, `אנא ${G('עדכן', 'עדכני')} בבמבי סיכום פגישה ${G('ותקבע', 'ותקבעי')} משימה למעקב מול הלקוח`, 'זו בקשה אישית מחיים ובן 🔒'];
       if (out) {
         L.push('', 'אני רואה בסטטוס לקוח שהיית בפגישת חוץ 🚕', `אם ${G('אתה רוצה', 'את רוצה')} ${G('תרשום', 'תרשמי')} לי פה (בוואטסאפ) סיכום קצר ואני אקים לך משימה חדשה עם הפרטים שנתת (ואוסיף לתיאור הפגישה)`, `אשים לך את המשימה ${tdName} ב־11:00, אם ${G('תרצה', 'תרצי')} ${G('כשתגיע', 'כשתגיעי')} למשרד ${G('תשנה', 'תשני')} ידנית ☺️✍️`);
-        await st.put('agpost:chat:' + mobile(ag.phone), { taskId: m.taskId, clientId: m.clientId || '', client: m.client, meetDate: today, agentId: id, taskDate: td, at: Date.now() });
       }
-      await send(ag.phone, L.join('\n'));
+      await st.put('agpost:chat:' + mobile(ag.phone), { taskId: m.taskId, clientId: m.clientId || '', client: m.client, meetDate: today, agentId: id, taskDate: td, at: Date.now() });
+      await send(ag.phone, L.join('\n')); // 27.12: a summary reply is expected after every meeting, not only outside ones
     }
   }
 }
