@@ -28,9 +28,9 @@ const waChat = to => { to = String(to || '').trim(); if (/@[cg]\.us$/.test(to)) 
 // "…\n1. כן\n2. לא" -> header + body + up to 3 big reply buttons (ids "1".."3", so every existing flow keeps working)
 // The robot's key: the Cloudflare secret, or a second key Haim makes from WhatsApp for a new robot computer (16.12, home PC down)
 async function robotOk(k, env, db) { if (!k) return false; if (env.ROBOT_TOKEN && k === env.ROBOT_TOKEN) return true; const t2 = await db.robotKey2(); return !!t2 && k === t2; }
-// Haim 27.12: Shmulik, Yasha and Ben Ben are blocked from Johnny (both directions) today until 19:00 Israel time; opens by itself
+// Haim 27.12: Shmulik is blocked from Johnny (both directions) today until 19:00 Israel time; opens by itself (Yasha and Ben Ben released 10:18)
 const BLOCK_UNTIL = Date.parse('2026-12-27T19:00:00+02:00'), BLOCK_MSG = 'בהוראת חיים אתם חסומים למערכת במבי וגוני עד מחר🔒\nהמשך יום טוב.';
-const isBlockedRep = r => { const n = String(r?.name || '').trim().replace(/\s+/g, ' '); return ['שמוליק', 'יאשה'].includes(n.split(' ')[0]) || n === 'בן בן'; };
+const isBlockedRep = r => { const n = String(r?.name || '').trim().replace(/\s+/g, ' '); return n.split(' ')[0] === 'שמוליק'; };
 const blockedIn = (docs, chatId) => Date.now() < BLOCK_UNTIL && Object.entries(docs || {}).some(([k, r]) => k.startsWith('reps/') && r?.phone && waChat(r.phone) === chatId && isBlockedRep(r));
 async function blockedOut(chatId) { if (Date.now() >= BLOCK_UNTIL || !J2.hasStore()) return false; try { return blockedIn(await J2.miniDocs(), chatId); } catch (e) { return false; } }
 const offerId = it => (it.id ||= Date.now().toString(36) + Math.random().toString(36).slice(2, 6), it.id);
