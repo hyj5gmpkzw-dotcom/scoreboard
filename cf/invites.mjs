@@ -20,6 +20,10 @@ export async function toParties(docs, inv, send, msg) {
   const ids = [...new Set([inv.repId, ...(inv.agents || [])])];
   for (const id of ids) { const ph = docs['reps/' + id]?.phone; if (ph) { await send(ph, msg); try { if (st0) await st0.put('focus:' + mobile(ph), { taskId: inv.taskId, client: inv.client, date: inv.date, time: inv.time, at: Date.now() }); } catch (e) {} } }
 }
+// לפקדה ישראל (Haim 27.12) – sister company at the same office. LF = its logo on top, LF0 = its name only (no image)
+export const LF = '[[lefkada]]', LF0 = '[[lefkada-]]';
+const lfk = m => m?.brand === 'lefkada', co = m => lfk(m) ? 'לפקדה ישראל' : 'ח.מ דרך ארץ';
+const place = m => lfk(m) ? ['📍 מגדל H חג׳ג׳ (My Tower), קומה 9, בר כוכבא 4, בני ברק', ...PLACE.office.slice(1)] : PLACE.office;
 const OFFICE = `במשרדינו שנמצאים ב:
 מגדל H חג'ג' - My Tower
 קומה 9
@@ -44,11 +48,11 @@ const PLACE = {
 const BTNS = ['', 'נשמח שתאשר/י הגעה 👇', '1. ✅ מאשר הגעה', '2. 📞 שיחזרו אליי']; // Haim 23.12: never offer a change of date
 export function inviteText(m, rep, today) {
   const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
-  const head = m.kind === 'zoom' ? '*פגישת הזום שלך נקבעה לגבי הקרקע למגורים*' : m.kind === 'home' ? '*הפגישה שלך בביתך נקבעה לגבי הקרקע למגורים*' : '*הפגישה שלך נקבעה לגבי הקרקע למגורים*';
+  const head = lfk(m) ? `*${m.kind === 'zoom' ? 'פגישת הזום' : 'הפגישה'} שלך עם לפקדה ישראל נקבעה*` : m.kind === 'zoom' ? '*פגישת הזום שלך נקבעה לגבי הקרקע למגורים*' : m.kind === 'home' ? '*הפגישה שלך בביתך נקבעה לגבי הקרקע למגורים*' : '*הפגישה שלך נקבעה לגבי הקרקע למגורים*';
   const L = [hi, '', `📅 ${head}`, `🗓️ יום ${fullDay(m.date).replace(' | ', ' ')}`, `🕐 *${m.time}*`];
-  if (m.kind === 'home') L.push('🏠 ', 'נציג מטעם ח.מ דרך ארץ יגיע אליך.', 'רק כדי לוודא שהכל מדויק – מה הכתובת המלאה שלך? (עיר, רחוב, מספר בית וקומה)');
+  if (m.kind === 'home') L.push('🏠 ', `נציג מטעם ${co(m)} יגיע אליך.`, 'רק כדי לוודא שהכל מדויק – מה הכתובת המלאה שלך? (עיר, רחוב, מספר בית וקומה)');
   else if (m.kind === 'zoom') L.push('💻 ', m.zoom || ZOOM_NOLINK);
-  else L.push(...PLACE.office);
+  else L.push(...place(m));
   L.push('', coordLine(rep));
   if (m.date !== today) L.push('', '🔔 נשלח לך תזכורת בערב שלפני הפגישה');
   if (m.kind !== 'home') L.push(...BTNS);
@@ -57,10 +61,10 @@ export function inviteText(m, rep, today) {
 export function reminderText(m, rep, confirmed) { // confirmed (Haim 23.12): a thank-you, the details and the parking navigation only – no buttons, no options
   const hi = m.first ? `היי ${m.first} 😇` : 'היי 😇';
   const L = confirmed ? [`${m.first ? `היי ${m.first}` : 'היי'}, שמחים שאישרת את הגעתך – נפגשים בקרוב 😇`, '', `🗓️ מחר, יום ${fullDay(m.date).replace(' | ', ' ')}`, `🕐 *${m.time}*`]
-    : [hi, '', '🔔 *תזכורת: מחר נפגשים לגבי הקרקע למגורים*', `🗓️ יום ${fullDay(m.date).replace(' | ', ' ')}`, `🕐 *${m.time}*`];
-  if (m.kind === 'home') L.push('🏠 ', 'נציג מטעם ח.מ דרך ארץ יגיע אליך הביתה.');
+    : [hi, '', lfk(m) ? '🔔 *תזכורת: מחר נפגשים – לפקדה ישראל*' : '🔔 *תזכורת: מחר נפגשים לגבי הקרקע למגורים*', `🗓️ יום ${fullDay(m.date).replace(' | ', ' ')}`, `🕐 *${m.time}*`];
+  if (m.kind === 'home') L.push('🏠 ', `נציג מטעם ${co(m)} יגיע אליך הביתה.`);
   else if (m.kind === 'zoom') L.push('💻 ', m.zoom || ZOOM_NOLINK);
-  else L.push(...PLACE.office);
+  else L.push(...place(m));
   L.push('', coordLine(rep), ...(confirmed ? [] : BTNS));
   return L.join('\n');
 }
@@ -79,10 +83,23 @@ export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
     if (!m.taskId || seen[m.taskId]) continue;
     seen[m.taskId] = today; changed = true;
     if (boot || m.canc || m.arr === 1) continue; // first run: only remember what is already there
-    if (d === today && hm(m.time) <= hm(now.time) + 60) continue; // too late to invite
     const rep = reps[m.rep], ph = mobile(m.phone);
+    { // the client already got an invite in Lefkada's name before the meeting was opened in Bambi -> this meeting takes it over, no second invite (Haim 27.12)
+      const pid = ph && await st.get('inv:chat:' + ph), p = pid && await st.get('inv:' + pid);
+      if (p?.prov && !p.done && p.date >= today) {
+        const moved = p.date !== d || p.time !== m.time, inv = { ...p, taskId: m.taskId, client: m.client || p.client, date: d, time: m.time, repId: rep?.id || p.repId, agents: (m.users || []).filter(u => u !== (rep?.id || p.repId)), clientId: m.clientId || '', kind: kindOf(m), loc: m.loc || '', zoom: (await st.get('zoom:link')) || '' };
+        delete inv.prov; if (moved) { delete inv.conf; delete inv.reminded; delete inv.nudged; delete inv.sameDayAlert; delete inv.atTime; inv.sentAt = Date.now(); }
+        p.done = true; await st.put('inv:' + pid, p); await st.put('inv:' + m.taskId, inv); await st.put('inv:chat:' + ph, m.taskId);
+        if (moved) await send(ph, LF0 + `🔄 *עדכון לפגישה שלך עם לפקדה ישראל* 😇\nהפגישה תתקיים ביום ${fmtDay(d)} *בשעה ${m.time}*.\n\nנשמח שתאשר/י הגעה 👇\n1. ✅ מאשר הגעה\n2. 📞 שיחזרו אליי`);
+        else if (inv.conf) { try { await (await import('./confirm.mjs')).markConf(st, { ...m, date: d }, "ג'וני"); } catch (e) {} }
+        const r2 = rep || reps[p.repId]; if (r2?.phone) await send(r2.phone, `🔗 הפגישה של *${inv.client}* (${fmtDay(d)} ${m.time}) נפתחה בבמבי וקושרה לזימון של לפקדה ישראל.\n${moved ? 'המועד שונה – שלחתי ללקוח עדכון ✅' : 'לא שלחתי ללקוח זימון נוסף 👍'}`);
+        continue;
+      }
+    }
+    if (d === today && hm(m.time) <= hm(now.time) + 60) continue; // too late to invite
     if (!rep || (ph && mgrs.includes(ph))) continue;
     const inv = { taskId: m.taskId, phone: ph, client: m.client, first: firstName(m.client), date: d, time: m.time, repId: rep.id, agents: (m.users || []).filter(u => u !== rep.id), clientId: m.clientId || '', kind: kindOf(m), loc: m.loc || '', zoom: (await st.get('zoom:link')) || '', sentAt: Date.now(), mode };
+    if ((ph && await st.get('brand:' + ph) === 'lefkada') || /לפקדה|lefkada/i.test(`${m.desc || ''} ${m.type || ''}`)) inv.brand = 'lefkada';
     const text = inviteText(inv, rep, today);
     { // a second meeting for the same client at the same day+time (duplicate in Bambi) -> no second invite (Shmuel 17.12)
       const prevId = ph && await st.get('inv:chat:' + ph), prev = prevId && prevId !== m.taskId && await st.get('inv:' + prevId);
@@ -96,7 +113,7 @@ export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
     }
     if (mode === 'live') {
       let wa = !!ph; if (wa && checkWa) wa = await checkWa(ph).catch(() => true);
-      const r = wa ? await send(ph, '[[brand]]' + text) : { ok: false }; // image on top (Haim 16.12)
+      const r = wa ? await send(ph, (lfk(inv) ? LF : '[[brand]]') + text) : { ok: false }; // image on top (Haim 16.12)
       inv.noWa = !r?.ok; await st.put('inv:' + m.taskId, inv); if (ph) await st.put('inv:chat:' + ph, m.taskId);
       if (r?.ok && rep.phone) await send(rep.phone, `✅ שלחתי ל${m.client} זימון בוואטסאפ לפגישה ב${fmtDay(d)} בשעה ${m.time}.`);
       if (inv.noWa && !m.clientId) await noChannel(docs, inv, send);
@@ -124,7 +141,7 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
   const list = await st.list({ prefix: 'inv:' });
   for (const [k, inv] of list) {
     if (!/^inv:\d+$/.test(k) || !inv || inv.mode !== 'live' || inv.done) continue;
-    const cal = (docs['days/' + inv.date]?.cal || []).find(m => m.taskId === inv.taskId);
+    const cal = (docs['days/' + inv.date]?.cal || []).find(m => m.taskId === inv.taskId) || (inv.prov ? { taskId: inv.taskId, time: inv.time } : undefined); // prov = not in Bambi yet
     if (inv.date < today || cal?.canc) { inv.done = true; await st.put(k, inv); continue; }
     const rep = reps[inv.repId] || {};
     if (cal && /^\d{2}:\d{2}$/.test(cal.time || '') && cal.time !== inv.time && time >= '08:00' && time <= '21:00') { // the time was changed in Bambi -> tell the client (Pavel Titov 17.12)
@@ -133,7 +150,7 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
       await toParties(docs, inv, send, `🔄 ${inv.client}: השעה בבמבי שונתה ${old} → ${cal.time} – שלחתי ללקוח/ה עדכון בווטסאפ ✅`);
     }
     if (inv.date === tomorrow && time >= '19:00' && !inv.reminded) {
-      const okd = !!(inv.conf || cal?.conf || await st.get('conf:' + inv.taskId)); inv.reminded = Date.now(); await send(inv.phone, (okd ? '' : '[[brand]]') + reminderText(inv, rep, okd));
+      const okd = !!(inv.conf || cal?.conf || await st.get('conf:' + inv.taskId)); inv.reminded = Date.now(); await send(inv.phone, (lfk(inv) ? (okd ? LF0 : LF) : okd ? '' : '[[brand]]') + reminderText(inv, rep, okd));
       if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
       await st.put(k, inv);
     }
@@ -147,7 +164,7 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
     }
     if (!inv.conf && !inv.nudged && !inv.noWa && cal && !cal.canc && cal.arr !== 1 && workMins(inv.sentAt, Date.now()) >= 180 && dow(today) <= 4 && time >= '08:00' && time < '19:00' && (inv.date > today || hm(inv.time) > hm(time))) {
       inv.nudged = Date.now(); await st.put(k, inv);
-      if (!inv.noGif) { if (!(await fwdGif(env0, st0, inv.phone, 2))) await sendMedia(env0, inv.phone, STEP_GIF[2], 'step2.mp4'); await new Promise(r => setTimeout(r, 2500)); await sendOneButton(env0, inv.phone, '✅ אני מגיע/ה', '*ממתינים לאישור שלך* 🙏'); } // step 2: the GIF + one button, no text (Haim 20.12)
+      if (!inv.noGif) { if (!lfk(inv) && !(await fwdGif(env0, st0, inv.phone, 2))) await sendMedia(env0, inv.phone, STEP_GIF[2], 'step2.mp4'); await new Promise(r => setTimeout(r, 2500)); await sendOneButton(env0, inv.phone, '✅ אני מגיע/ה', '*ממתינים לאישור שלך* 🙏'); } // step 2: the GIF + one button, no text (Haim 20.12)
       if (rep.phone) await send(rep.phone, `${inv.client} לא הגיב/ה לזימון שלי בוואטסאפ או במייל (פגישה ${fmtDay(inv.date)} ${inv.time}).\nמציע לך להתקשר לוודא ${isFem({ name: inv.client }) ? '' : ''}שראה/תה את ההודעה ששלחו מהחברה, ושיסמן/תסמן שם שמגיע/ה או לייק 👍`);
     }
     if (inv.date === today && !inv.conf && !inv.sameDayAlert && hm(inv.time) - hm(time) <= 120 && hm(inv.time) > hm(time)) { // 2h before – every meeting, also those that got the evening alert
@@ -165,9 +182,9 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
   const ph = mobile(String(chat).replace(/@c\.us$/, '')); if (!ph) return false;
   const tid = await st.get('inv:chat:' + ph); if (!tid) return false;
   const inv = await st.get('inv:' + tid); if (!inv || inv.mode !== 'live' || inv.date < ilNowLocal().date) return false;
-  const rep = docs['reps/' + inv.repId] || {}, who = `${inv.client}`, when = `ליום ${fmtDay(inv.date)} בשעה ${inv.time}`;
+  const rep = docs['reps/' + inv.repId] || {}, who = `${inv.client}${lfk(inv) ? ' – לפקדה ישראל' : ''}`, when = `ליום ${fmtDay(inv.date)} בשעה ${inv.time}`;
   const t = String(text || '').trim(), email = (t.match(/[\w.+-]+@[\w-]+(\.[\w-]+)+/) || [])[0];
-  if (email) {
+  if (email && !lfk(inv)) {
     inv.email = email; await st.put('inv:' + tid, inv);
     const q = (await st.get('inv:emailq')) || []; q.push({ taskId: tid, email, at: Date.now() }); await st.put('inv:emailq', q.slice(-100));
     const er = await emailInvite(st, inv, rep);
@@ -214,7 +231,7 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
     }
   }
   if (CANCEL.test(t)) {
-    inv.change = t.slice(0, 300); await st.put('inv:' + tid, inv);
+    inv.change = t.slice(0, 300); if (inv.prov && !MOVE.test(t) && !HEDGE.test(t)) inv.done = true; await st.put('inv:' + tid, inv);
     await send(ph, 'קיבלתי 🙏 אני מעדכן את המתאם, ומהחברה יחזרו אליך לתיאום מחדש 😇');
     const msg = `🔄 *חמ דרך ארץ עדכונים:* התיאום של ${repFirst(rep)} בשם ${who} ${when} ביקש: "${t.slice(0, 300)}"`;
     await toParties(docs, inv, send, msg); if (waGroup) await send(waGroup, msg);
@@ -238,7 +255,7 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
       await markConfirmed(st, inv);
       if (waGroup) await send(waGroup, `✅ *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) אישר/ה הגעה בוואטסאפ – אין צורך לוודא שוב 😇`);
       const card = inv.kind !== 'home' && inv.kind !== 'zoom' && await confirmCard(env, ph, inv); // "הפגישה אושרה ✅" card with ניווט / הוספה ליומן – NO reschedule button after a confirmation (Haim 20.12)
-      if (!inv.email && !inv.askedEmail) { inv.askedEmail = Date.now(); await st.put('inv:' + tid, inv); await send(ph, `${card ? '' : 'מעולה, נתראה! 😇\n'}אני רואה שלא הוצאתי לך זימון במייל 🤓\nאשמח אם תשלח/י לי לפה את המייל שלך ואוציא לנו זימון מסודר`); }
+      if (!inv.email && !inv.askedEmail && !lfk(inv)) { inv.askedEmail = Date.now(); await st.put('inv:' + tid, inv); await send(ph, `${card ? '' : 'מעולה, נתראה! 😇\n'}אני רואה שלא הוצאתי לך זימון במייל 🤓\nאשמח אם תשלח/י לי לפה את המייל שלך ואוציא לנו זימון מסודר`); }
       else if (!isReaction && !card) await send(ph, 'מעולה, נתראה! 😇');
     }
     return true;
@@ -289,10 +306,10 @@ export async function noChannel(docs, inv, send) {
   await toParties(docs, inv, send, msg); if (g) await send(g, msg);
 }
 export async function emailInvite(st, inv, rep) {
-  if (!inv.email || inv.gasId) return null;
+  if (!inv.email || inv.gasId || lfk(inv)) return null; // the mailbox is Derech Eretz's – no e-mail invites for לפקדה ישראל
   const start = `${inv.date}T${inv.time}:00${ilOffset(inv.date)}`;
-  if (inv.kind === 'home' || inv.kind === 'zoom') { const r2 = await gasCall(st, { action: 'invite', email: inv.email, start, title: inv.kind === 'zoom' ? 'פגישת זום – ח.מ דרך ארץ' : 'פגישה בביתך – ח.מ דרך ארץ', location: inv.kind === 'zoom' ? (inv.zoom || 'זום') : (inv.addr || inv.loc || 'בבית הלקוח'), description: `${inv.kind === 'zoom' ? (inv.zoom || ZOOM_NOLINK) : 'נציג מטעם ח.מ דרך ארץ יגיע אליך.'}\nמתאם הפגישה: ${repFirst(rep)} ${fmtPhone(rep?.phone)}\n\nנשמח שתאשר/י את הזימון 🙏` }); if (r2.ok) { inv.gasId = r2.id; inv.emailSent = Date.now(); await st.put('inv:' + inv.taskId, inv); } return r2; }
-  const r = await gasCall(st, { action: 'invite', email: inv.email, start, title: 'פגישה במשרדי ח.מ דרך ארץ', description: `נקבעה לך פגישה במשרדינו – מגדל H חג'ג' (My Tower), קומה 9, בני ברק.\nיש לנו הסדר עם פנגו בחניון הצמוד לבניין – תביאו את הפתק.\nוויז: https://waze.com/ul/hsv8y8\nמתאם הפגישה: ${repFirst(rep)} ${fmtPhone(rep?.phone)}\n\nנשמח שתאשר/י את הזימון 🙏` });
+  if (inv.kind === 'home' || inv.kind === 'zoom') { const r2 = await gasCall(st, { action: 'invite', email: inv.email, start, title: inv.kind === 'zoom' ? `פגישת זום – ${co(inv)}` : `פגישה בביתך – ${co(inv)}`, location: inv.kind === 'zoom' ? (inv.zoom || 'זום') : (inv.addr || inv.loc || 'בבית הלקוח'), description: `${inv.kind === 'zoom' ? (inv.zoom || ZOOM_NOLINK) : `נציג מטעם ${co(inv)} יגיע אליך.`}\nמתאם הפגישה: ${repFirst(rep)} ${fmtPhone(rep?.phone)}\n\nנשמח שתאשר/י את הזימון 🙏` }); if (r2.ok) { inv.gasId = r2.id; inv.emailSent = Date.now(); await st.put('inv:' + inv.taskId, inv); } return r2; }
+  const r = await gasCall(st, { action: 'invite', email: inv.email, start, title: `פגישה במשרדי ${co(inv)}`, description: `נקבעה לך פגישה במשרדינו – מגדל H חג'ג' (My Tower), קומה 9, בני ברק.\nיש לנו הסדר עם פנגו בחניון הצמוד לבניין – תביאו את הפתק.\nוויז: https://waze.com/ul/hsv8y8\nמתאם הפגישה: ${repFirst(rep)} ${fmtPhone(rep?.phone)}\n\nנשמח שתאשר/י את הזימון 🙏` });
   if (r.ok) { inv.gasId = r.id; inv.emailSent = Date.now(); await st.put('inv:' + inv.taskId, inv); }
   return r;
 }
@@ -399,8 +416,8 @@ export async function verifySend({ docs, st, send, date }) {
 
 // Client FAQ – only logistics from the invite itself. Anything about the deal / price / land -> forward to the coordinator.
 async function clientFaq(env, inv, rep, q) {
-  const place = inv.kind === 'zoom' ? `פגישת זום. קישור: ${inv.zoom || 'יישלח לפני הפגישה'}` : inv.kind === 'home' ? `נציג מגיע לבית הלקוח${inv.addr ? ' (' + inv.addr + ')' : ''}` : "משרדי ח.מ דרך ארץ, מגדל H חג'ג' – My Tower, קומה 9, בני ברק. חניה: חניון בר כוכבא 2 (צמוד לבניין), הסדר עם פנגו – להביא את פתק החניה. Waze: https://waze.com/ul/hsv8y8";
-  const sys = `אתה ג'וני, עוזר וירטואלי של ח.מ דרך ארץ. לקוח שנקבעה לו פגישה כתב הודעה. ענה *רק* על שאלות לוגיסטיות לפי הפרטים כאן, בעברית, קצר וחם (עד 4 שורות קצרות, כל רעיון בשורה, אימוג'י בתחילת שורה).
+  const place = inv.kind === 'zoom' ? `פגישת זום. קישור: ${inv.zoom || 'יישלח לפני הפגישה'}` : inv.kind === 'home' ? `נציג מגיע לבית הלקוח${inv.addr ? ' (' + inv.addr + ')' : ''}` : `משרדי ${co(inv)}, מגדל H חג'ג' – My Tower, קומה 9, בר כוכבא 4, בני ברק. חניה: חניון בר כוכבא 2 (צמוד לבניין), הסדר עם פנגו – להביא את פתק החניה. Waze: https://waze.com/ul/hsv8y8`;
+  const sys = `אתה ג'וני, עוזר וירטואלי של ${co(inv)}. לקוח שנקבעה לו פגישה כתב הודעה. ענה *רק* על שאלות לוגיסטיות לפי הפרטים כאן, בעברית, קצר וחם (עד 4 שורות קצרות, כל רעיון בשורה, אימוג'י בתחילת שורה).
 פרטי הפגישה: ${fullDay(inv.date)} בשעה ${inv.time}. מקום: ${place}. ${isFem(rep) ? 'מתאמת' : 'מתאם'} הפגישה: ${repFirst(rep)} ${fmtPhone(rep.phone)}. הפגישה בדרך כלל כשעה. מותר ורצוי להגיע עם בן/בת זוג או שותף.
 אם ההודעה היא שאלה על ההשקעה / מחיר / הקרקע / תשואה / חוזה / משהו שלא מופיע כאן, או שזו לא שאלה בכלל – forward=true.
 החזר JSON בלבד: {"forward":true/false,"answer":"..."}`;
@@ -418,6 +435,11 @@ async function clientMove({ env, docs, st, send, ph, t, inv, rep, who, when, waG
   const k = 'inv:mv:' + ph, p = await st.get(k), today = ilNowLocal().date;
   const go = async (d, tm, wrote) => {
     await st.delete(k);
+    if (inv.prov) { // not in Bambi yet: only the invite moves, the coordinator opens the meeting at the new time
+      Object.assign(inv, { date: d, time: tm, conf: Date.now(), sentAt: Date.now() }); for (const x of ['reminded', 'nudged', 'sameDayAlert', 'atTime']) delete inv[x]; await st.put('inv:' + inv.taskId, inv);
+      await send(ph, `מעולה ✅\nהפגישה עוברת ל*${heWhen(d, tm)}*.`); const c = docs['config/main'] || {}, msg = `🔄 ${who} (${when}) העביר/ה את הפגישה ל*${heWhen(d, tm)}*\n📌 הפגישה עוד לא בבמבי – לפתוח אותה במועד החדש 🙏`;
+      await toParties(docs, inv, send, msg); for (const m of [c.mgrPhone, c.idoPhone, c.partnerPhone]) if (m) await send(m, msg); return true;
+    }
     const cal = (docs['days/' + inv.date]?.cal || []).find(m => m.taskId === inv.taskId) || { taskId: inv.taskId, clientId: inv.clientId, client: inv.client, phone: inv.phone, time: inv.time, rep: inv.repId };
     const chat = rep.phone ? '972' + mobile(rep.phone).slice(1) + '@c.us' : '';
     const notes = `הלקוח/ה ביקש/ה בווטסאפ להעביר: "${String(wrote).slice(0, 200).replace(/\s+/g, ' ')}" – ג׳וני הציע ${heWhen(d, tm)} והלקוח/ה אישר/ה`;
@@ -471,7 +493,7 @@ export async function confirmCard(env, ph, inv) {
   const base = (env.GREEN_URL || 'https://api.green-api.com').replace(/\/$/, '');
   try {
     const r = await fetch(`${base}/waInstance${env.GREEN_ID}/sendInteractiveButtons/${env.GREEN_TOKEN}`, { method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ chatId, header: 'הפגישה אושרה ✅', body, footer: 'ח.מ דרך ארץ', buttons: [
+      body: JSON.stringify({ chatId, header: 'הפגישה אושרה ✅', body, footer: co(inv), buttons: [
         { type: 'url', buttonId: '1', buttonText: '🚗 ניווט לחניון', url: WAZE },
         { type: 'url', buttonId: '2', buttonText: '📅 הוספה ליומן', url: `${SITE}/cal/${inv.taskId}.ics` }] }) });
     const j = await r.json().catch(() => ({})); return !!(r.ok && j.idMessage);
@@ -480,8 +502,8 @@ export async function confirmCard(env, ph, inv) {
 export function ics(inv) { // add-to-calendar file: time + place only (no personal details)
   const st = `${inv.date.replace(/-/g, '')}T${inv.time.replace(':', '')}00`, [h, m] = inv.time.split(':').map(Number), e = `${inv.date.replace(/-/g, '')}T${String(h + 1).padStart(2, '0')}${String(m).padStart(2, '0')}00`;
   return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//derech-eretz//invite//HE', 'BEGIN:VEVENT', `UID:${inv.taskId}@hmde.co.il`, `DTSTAMP:${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}Z`,
-    `DTSTART;TZID=Asia/Jerusalem:${st}`, `DTEND;TZID=Asia/Jerusalem:${e}`, 'SUMMARY:פגישה – ח.מ דרך ארץ', 'LOCATION:מגדל H חג׳ג׳ (My Tower)\, קומה 9\, בני ברק', `DESCRIPTION:חניה: חניון בר כוכבא 2 (הסדר פנגו)\nניווט: ${WAZE}`,
-    'BEGIN:VALARM', 'TRIGGER:-PT2H', 'ACTION:DISPLAY', 'DESCRIPTION:פגישה – ח.מ דרך ארץ', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
+    `DTSTART;TZID=Asia/Jerusalem:${st}`, `DTEND;TZID=Asia/Jerusalem:${e}`, `SUMMARY:פגישה – ${co(inv)}`, 'LOCATION:מגדל H חג׳ג׳ (My Tower)\, קומה 9\, בני ברק', `DESCRIPTION:חניה: חניון בר כוכבא 2 (הסדר פנגו)\nניווט: ${WAZE}`,
+    'BEGIN:VALARM', 'TRIGGER:-PT2H', 'ACTION:DISPLAY', `DESCRIPTION:פגישה – ${co(inv)}`, 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
 }
 
 // GIFs by step (Haim uploads them by number)
