@@ -1366,6 +1366,7 @@ export class Store extends DurableObject {
     if (Date.now() > Date.parse('2026-12-16T12:00:00Z')) return;
     await waSend(this.env, '972506904454@c.us', 'מאי, סליחה על הבלבול קודם 🙏\n\n🔒 אין לך הרשאה לשלוח הסכם סודיות\n\nהעברתי את הבקשה לחיים (נטע נעמי · 052-3454066) – אם יאשר, ההסכם יישלח אליה ואעדכן אותך');
   }
+  async uaLog(x) { const s = this.ctx.storage, L = (await s.get('ua:log')) || []; L.push(x); await s.put('ua:log', L.slice(-40)); }
   async apiMeetTick() { // 28.12: meetings set today, live from Bambi's API (activity report lags) – the board never shows less than this
     const { date, time } = ilNow(); if ([5, 6].includes(new Date(date + 'T12:00:00Z').getUTCDay()) || time < '08:30' || time > '21:30') return;
     const s = this.ctx.storage, last = (await s.get('apimtg:at')) || 0; if (Date.now() - last < 14 * 60e3) return; await s.put('apimtg:at', Date.now());
@@ -1529,6 +1530,7 @@ export class Store extends DurableObject {
       const names = Object.fromEntries(Object.entries(B.USER_ID || {}).map(([n, id]) => [id, n])), e = docs['days/' + date]?.entries || {}, board = {};
       for (const [id, x] of Object.entries(e)) board[(docs['reps/' + id] || {}).name || id] = val(x, 'meetings') || 0;
       return { date, calls, bambi: Object.fromEntries(Object.entries(by).map(([u, n]) => [names[u] || u, n])), board }; }
+    if (what === 'ualog') return (await s.get('ua:log')) || [];
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
@@ -2068,6 +2070,7 @@ export default {
   async fetch(req, env) { try { return await this.fetch0(req, env); } catch (e) { return new Response('ERR ' + String(e && (e.stack || e.message) || e).slice(0, 800), { status: 500 }); } },
   async fetch0(req, env) {
     const url = new URL(req.url), p = url.pathname;
+    { const ua = req.headers.get('user-agent') || ''; if (/Android|wv\)|AFTMM|MiTV|Xiaomi|BRAVIA|Web0S|SmartTV/i.test(ua)) { try { await env.DB.get(env.DB.idFromName('main')).uaLog({ p, q: url.search.slice(0, 60), ua: ua.slice(0, 160), at: new Date().toISOString() }); } catch (e) {} } } // 28.12: what is the TV box really loading?
     if (p === '/tv') return Response.redirect(url.origin + '/#tv', 302);
     const db = env.DB.get(env.DB.idFromName('main'));
 
