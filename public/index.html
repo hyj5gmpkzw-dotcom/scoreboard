@@ -481,6 +481,7 @@ function tvView(){
  const d0=tvDay(),d=S.view.tvd&&S.days[S.view.tvd]?S.view.tvd:d0,past=!!S.view.tvd&&d!==d0;
  if(!d)return`<div class="tv-msg">אין עדיין נתונים להצגה<small>העלה צילום מסך במסך הניהול והלוח יתעדכן כאן אוטומטית</small></div>`;
  const day=S.days[d],rows=board(d).filter(r=>pace(d,r.id)?.k!=='none'),T=ilDate(),tot=totals(rows),ld=leaders(rows);
+ {let rk=0,pv=null,i=0;rows.forEach(r=>{if(r.rank==null)return;i++;if(pv===null||r.sc.s10!==pv){rk=i;pv=r.sc.s10}r.rank=rk})} // 28.12: rank among the rows shown (no gap when a hidden rep is skipped)
  const SN=shortNames(rows);
  const partial=rows.some(r=>r.st!=='absent'&&!r.sc.final),closed=!!day.closed;
  const anyInterim=rows.some(r=>r.st==='worked'&&r.sc.leadsMissing);
