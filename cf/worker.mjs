@@ -1095,6 +1095,7 @@ export class Store extends DurableObject {
     const list = (await s.get('j3:shadow')) || []; list.push(item); await s.put('j3:shadow', list.slice(-300));
   }
   async j3Digest() { // every 2 hours 10:00–20:00 Sun–Thu: what Johnny 3 would have answered
+    return; // 28.12 Haim: noise – no more shadow digests
     const { date, time } = ilNow(), s = this.ctx.storage; if (new Date(date + 'T12:00:00Z').getUTCDay() > 4 || time < '10:00' || time > '20:30') return;
     const slot = date + ':' + Math.floor(+time.slice(0, 2) / 2); if (await s.get('j3:dg:' + slot)) return;
     const last = (await s.get('j3:dgAt')) || Date.now() - 2 * 36e5, items = ((await s.get('j3:shadow')) || []).filter(x => x.at > last); if (!items.length) return;
@@ -1422,7 +1423,7 @@ export class Store extends DurableObject {
     }
     if (what === 'chenfile') { if (await s.get('once:chenfile')) return { already: true }; await s.put('once:chenfile', 1); await s.put('bambi:jobs', [...((await s.get('bambi:jobs')) || []), { id: Date.now().toString(36) + 'cf', status: 'pending', at: new Date().toISOString(), action: 'client-file', chat: OWNER, q: '0547677787', fileName: 'חן' }].slice(-200)); return { queued: true }; }
     if (what === 'j3pilot') { const c = (await s.get('j3:cfg')) || {}; c.live = ['r1j6q2em', 'r1bvnxjz']; await s.put('j3:cfg', c); return { live: c.live.map(id => docs['reps/' + id]?.name), key: !!this.env.ANTHROPIC_API_KEY }; }
-    if (what === 'j3off') { const c = (await s.get('j3:cfg')) || {}; c.live = []; await s.put('j3:cfg', c); return { live: [] }; }
+    if (what === 'j3off') { const c = (await s.get('j3:cfg')) || {}; c.live = []; c.off = true; await s.put('j3:cfg', c); return { live: [] }; }
     if (what === 'j3live') { return { cfg: await s.get('j3:cfg'), err: await s.get('j3:liveErr'), last: ((await s.get('j3:shadow')) || []).filter(x => x.live).slice(-8) }; }
     if (what === 'job1') { const j = ((await s.get('bambi:jobs')) || []).filter(x => /יאשה/.test(x.agentName || '') && Date.parse(x.at) > Date.now() - 6 * 36e5); return j.map(x => ({ id: x.id, s: x.status, items: (x.items || []).map(i => ({ c: i.client, cid: i.clientId || i.cid, ni: i.notInterested, co: i.closeOnly, closed: i.closed, steps: i.steps, err: i.error })) })); }
     if (what === 'talfix') { if (await s.get('once:talfix')) return { already: true }; const jobs = (await s.get('bambi:jobs')) || []; const src = jobs.find(x => x.id === 'mxx2yyenaf'), it = (src?.items || []).find(i => i.client === 'טל'); const cid = it && (it.clientId || it.cid); if (!cid) return { found: false };
