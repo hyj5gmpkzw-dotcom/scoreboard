@@ -1,7 +1,7 @@
 /* Replaces the Claude artifact runtime (window.claude) with this site's own API. */
 (function () {
   window.__sb2 = 1; // 28.12: marks the new client (the TV box's WebView served an old cached page for days)
-  const hardReload = () => { try { const u = new URL(location.href); u.searchParams.set('v', Date.now()); if (window.top !== window.self) { u.searchParams.set('stage', '1'); location.replace(u.toString()); } else if (location.hash === '#tv' && !/HeadlessChrome/.test(navigator.userAgent) && (innerWidth !== 1600 || innerHeight !== 900)) location.replace('/tvwrap.html?v=' + Date.now()); else location.replace(u.toString()); } catch (e) { location.reload(); } };
+  const hardReload = () => { try { const u = new URL(location.href); u.searchParams.set('v', Date.now()); if (window.top !== window.self) { try { window.top.location.replace('/tvwrap.html?v=' + Date.now()); } catch (e) { u.searchParams.set('stage', '1'); location.replace(u.toString()); } } else if (location.hash === '#tv' && !/HeadlessChrome/.test(navigator.userAgent) && (innerWidth !== 1600 || innerHeight !== 900)) location.replace('/tvwrap.html?v=' + Date.now()); else location.replace(u.toString()); } catch (e) { location.reload(); } };
   const TK = 'sb_token';
   const tok = () => { try { return localStorage.getItem(TK) || ''; } catch { return ''; } };
   const hdr = () => ({ 'content-type': 'application/json', 'x-auth': tok() });
@@ -14,7 +14,7 @@
       if (!r.ok) throw new Error('HTTP ' + r.status);
       docs = (await r.json()).docs || {};
       loaded = true;
-      try { const d = ilDay(), day = docs['days/' + d] || {}, n = Object.keys(day.entries || {}).length; if (!window.__tvp || Date.now() - window.__tvp > 120000 || !n) { window.__tvp = Date.now(); fetch(`/api/tvping?h=${encodeURIComponent(location.hash)}&n=${n}&ut=${encodeURIComponent(day.updatedTime || '')}&cal=${(day.cal || []).length}&k=${Object.keys(docs).length}&w=${innerWidth}`).catch(() => {}); } } catch (e) {}
+      try { const d = ilDay(), day = docs['days/' + d] || {}, n = Object.keys(day.entries || {}).length; if (!window.__tvp || Date.now() - window.__tvp > 120000 || !n) { window.__tvp = Date.now(); fetch(`/api/tvping?h=${encodeURIComponent(location.hash)}&n=${n}&ut=${encodeURIComponent(day.updatedTime || '')}&cal=${(day.cal || []).length}&k=${Object.keys(docs).length}&w=${innerWidth}x${innerHeight}x${(() => { try { const e = document.createElement('span'); e.style.cssText = 'position:absolute;visibility:hidden;font-size:100px;line-height:1;font-family:Arial'; e.textContent = 'H'; document.body.appendChild(e); const h = e.getBoundingClientRect().height; e.remove(); return Math.round(h); } catch (x) { return 0; } })()}x${devicePixelRatio}`).catch(() => {}); } } catch (e) {}
       subs.forEach(s => { try { s(); } catch (e) { console.error(e); } });
     } catch (e) { console.warn('pull failed', e); try { fetch(`/api/tvping?err=${encodeURIComponent(String(e && e.message || e).slice(0, 120))}&h=${encodeURIComponent(location.hash)}`).catch(() => {}); } catch (x) {} }
   }
