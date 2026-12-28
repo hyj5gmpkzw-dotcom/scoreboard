@@ -2,8 +2,8 @@
 <style>html,body{margin:0;height:100%;background:#0a0907;overflow:hidden}iframe{border:0;width:1600px;height:900px;position:absolute;transform-origin:0 0;background:#0a0907}</style></head>
 <body><iframe id="st" allow="autoplay"></iframe>
 <script>/* 28.12: the TV shows the board exactly like the end-of-day picture – a 1600x900 stage scaled to the screen, so names never squeeze */
-function fit(){var w=innerWidth,h=innerHeight,s=Math.min(w/1600,h/900),i=document.getElementById('st');i.style.transform='scale('+s+')';i.style.left=((w-1600*s)/2)+'px';i.style.top=((h-900*s)/2)+'px'}
-document.getElementById('st').src='/?stage=1&v='+Date.now()+'#tv';fit();addEventListener('resize',fit);
-setInterval(function(){try{fetch('/api/tvping?h=%23tvwrap&w='+innerWidth+'&n=0').catch(function(){})}catch(e){}},300000);
+function fit(){var v=window.visualViewport,w=Math.min(innerWidth,document.documentElement.clientWidth||9e9,v?v.width:9e9),h=Math.min(innerHeight,document.documentElement.clientHeight||9e9,v?v.height:9e9),ox=v?v.offsetLeft:0,oy=v?v.offsetTop:0,s=Math.min(w/1600,h/900),i=document.getElementById('st');i.style.transform='scale('+s+')';i.style.left=(ox+(w-1600*s)/2)+'px';i.style.top=(oy+(h-900*s)/2)+'px';window.__fit=[innerWidth,innerHeight,v?Math.round(v.width):0,v?Math.round(v.height):0,v?v.scale:0,screen.width,screen.height,devicePixelRatio]}
+document.getElementById('st').src='/?stage=1&v='+Date.now()+'#tv';fit();addEventListener('resize',fit);if(window.visualViewport)visualViewport.addEventListener('resize',fit);setTimeout(fit,1500);
+setTimeout(function(){try{fetch('/api/tvping?h=%23tvwrap&n=0&w='+encodeURIComponent((window.__fit||[]).join('x'))).catch(function(){})}catch(e){}},4000);setInterval(function(){try{fetch('/api/tvping?h=%23tvwrap&n=0&w='+encodeURIComponent((window.__fit||[]).join('x'))).catch(function(){})}catch(e){}},300000);
 setTimeout(function(){location.replace('/tvwrap.html?v='+Date.now())},20*3600*1000);
 </script></body></html>
