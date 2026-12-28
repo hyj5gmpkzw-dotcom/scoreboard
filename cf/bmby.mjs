@@ -14,7 +14,7 @@ export async function call(env, svc, op, params = {}) {
 }
 export function rows(xml) { const out = []; for (const r of String(xml).matchAll(/<row>([\s\S]*?)<\/row>/g)) { const o = {}; for (const f of r[1].matchAll(/<(\w+)>([\s\S]*?)<\/\1>/g)) o[f[1]] = f[2].replace(/^<!\[CDATA\[([\s\S]*)\]\]>$/, '$1').trim(); out.push(o); } return out; }
 export async function clientTasks(env, clientId) { const s = await call(env, 'tasks', 'GetAllJson', { ClientID: clientId, Limit: 300 }); try { return rows(JSON.parse(s).Data || ''); } catch { return []; } }
-export const USER_ID = { 'אייל': '70431', 'בן ראובני': '66295', 'בן בן': '69869', 'גולן': '66296', 'דרור': '70170', 'חיים': '66216', 'יאשה': '66416', 'יבגני': '66351', 'ימית': '66356', 'מאי': '70565', 'מוטי': '67640', 'מיכל': '70273', 'עידו': '69987', 'קובי': '69517', 'שמוליק': '69726' };
+export const USER_ID = { 'אייל': '70431', 'בן ראובני': '66295', 'בן בן': '69869', 'גולן': '66296', 'דרור': '70170', 'חיים': '66216', 'יאשה': '66416', 'יבגני': '66351', 'ימית': '66356', 'מאי': '70565', 'מוטי': '67640', 'מיכל': '70273', 'עידו': '69987', 'קובי': '69517', 'שמוליק': '69726', 'טל': '70679', 'רפאל': '70666' };
 export const userIdOf = name => USER_ID[name] || USER_ID[String(name || '').split(' ')[0]] || '66216';
 const ilStamp = (ms = Date.now()) => new Date(ms + 2 * 36e5).toISOString().slice(0, 19).replace('T', ' ');
 // Documentation only (Haim 17.12): a task with the text, marked "done" right away – so it never pops up as an open task for anyone. Verified in Bambi.

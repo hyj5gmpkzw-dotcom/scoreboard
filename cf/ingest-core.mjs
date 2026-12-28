@@ -38,6 +38,7 @@ export function applyIngest(db, b) {
     if (v == null) return;
     const e = day.entries[id] = day.entries[id] || { name };
     if (e[f]?.src === 'manual') return; // a manual fix wins over the robot
+    if (f === 'meetings' && day.apiMtg && day.apiMtg[id] > v) v = day.apiMtg[id]; // 28.12: Bambi's activity report lags – the live API count of meetings created today is the floor
     e[f] = { v, asOf, src: 'bmby' };
   };
 
