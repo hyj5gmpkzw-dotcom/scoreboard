@@ -345,7 +345,8 @@ export function newLeadsAlert(docs) {
   const L = [`🆕 יש ${n.total} לידים חדשים${!firstToday && fresh ? ` (${fresh} נכנסו מאז הבדיקה הקודמת)` : ''}`];
   for (const [src, c] of n.bySource || []) L.push(`${c} ${short(src)}`);
   if (ok.length) L.push('', `🔧 העברתי ${ok.length} לידים לבן ראובני ושיניתי לסטטוס "חדש"`);
-  if (bad.length) L.push(`⚠️ לא שיניתי ${bad.length}: ${bad.map(x => `${x.name}${x.error ? ' (' + x.error.replace(/^לא נגעתי – /, '') + ')' : ''}`).join(', ')}`);
+  const tech = e => /frame|Target|browser|Protocol|Timeout|waitFor|newPage|closed|undefined|Invalid/i.test(e || ''); // 28.12: no robot error text to Haim
+  if (bad.length) L.push(`⚠️ לא שיניתי עדיין ${bad.length}: ${bad.map(x => `${x.name}${x.error && !tech(x.error) ? ' (' + x.error.replace(/^לא נגעתי – /, '') + ')' : ''}`).join(', ')}${bad.some(x => tech(x.error)) ? '\n(במבי לא הגיב בזמן – אנסה שוב אוטומטית בבדיקה הבאה)' : ''}`);
   return L.join('\n');
 }
 

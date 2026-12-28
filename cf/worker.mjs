@@ -1807,7 +1807,9 @@ export class Store extends DurableObject {
     }
     if (j.action === 'done-note') {
       if (j.sohar && r.status === 'not found' && !(await this.ctx.storage.get('sohar:nostatus'))) { await this.ctx.storage.put('sohar:nostatus', 1); await waSend(this.env, OWNER, `⚠️ ג'וני הופך לסוחר: אין בבמבי סטטוס "טיפול ג'וני בוצע" – תיעדתי משימה "בוצע" אבל הסטטוס לא שונה. צריך להוסיף את הסטטוס בבמבי 🙏`); }
-      if (!r.ok) await waSend(this.env, OWNER, `⚠️ לא הצלחתי לתעד בבמבי (${j.client || ''}): ${r.error || 'לא נמצאה המשימה בתיק'} – צריך ידנית 🙏`);
+      if (!r.ok) { const tries = (j.tries || 0) + 1, tech = /frame|Target|browser|Protocol|Timeout|waitFor|newPage|closed/i.test(r.error || ''); // 28.12: Bambi didn't answer in time -> try again quietly (up to 3), only then tell Haim, in words
+        if (tech && tries < 3) { const J = (await this.ctx.storage.get('bambi:jobs')) || []; J.push({ ...j, id: j.id + 'r' + tries, status: 'pending', tries, at: new Date().toISOString() }); await this.ctx.storage.put('bambi:jobs', J.slice(-200)); }
+        else await waSend(this.env, OWNER, `⚠️ לא הצלחתי לתעד בבמבי (${j.client || ''}) ${tech ? 'אחרי 3 ניסיונות – במבי לא הגיב' : '– ' + (r.error || 'לא נמצאה המשימה בתיק')} – צריך ידנית 🙏`); }
       else if (j.report) await waSend(this.env, OWNER, `✅ ${j.client}: המשימה עם הכתובת בתיק שלה בבמבי ומסומנת "בוצע".`);
       return { ok: true };
     }
