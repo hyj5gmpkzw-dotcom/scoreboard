@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="he" dir="rtl">
 <head>
-<script>/* 28.12: a TV-sized screen gets the 1600x900 stage (same composition as the end-of-day picture) */try{if(location.hash==='#tv'&&window.self===window.top&&!/stage=|cal=/.test(location.search)&&!/HeadlessChrome/.test(navigator.userAgent)&&(innerWidth!==1600||innerHeight!==900))location.replace('/tvwrap.html')}catch(e){}</script>
+<script>/* 28.12: a TV-sized screen gets the 1600x900 stage (same composition as the end-of-day picture) */try{if(location.hash==='#tv'&&window.self===window.top&&!/stage=|cal=/.test(location.search)&&!/HeadlessChrome/.test(navigator.userAgent)&&(innerWidth!==1600||innerHeight!==900))location.replace('/tvwrap.html?v='+Date.now())}catch(e){}</script>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>לוח תוצאות מתאמים</title>
@@ -202,7 +202,7 @@ html[data-theme=light] .flag{background:#fdecea!important;color:#0d1b2e!importan
 <div id="app"><div class="tv-msg">טוען…</div></div>
 <div id="modal" class="modal" hidden></div>
 <div id="toast" class="toast"></div>
-<script src="/shim.js"></script>
+<script src="/shim.js?v=20261228"></script>
 <script>
 {
 /* ================= utilities ================= */

@@ -1530,6 +1530,10 @@ export class Store extends DurableObject {
       const names = Object.fromEntries(Object.entries(B.USER_ID || {}).map(([n, id]) => [id, n])), e = docs['days/' + date]?.entries || {}, board = {};
       for (const [id, x] of Object.entries(e)) board[(docs['reps/' + id] || {}).name || id] = val(x, 'meetings') || 0;
       return { date, calls, bambi: Object.fromEntries(Object.entries(by).map(([u, n]) => [names[u] || u, n])), board }; }
+    if (what === 'tvkick' || what === 'tvkickoff') { const k = 'doc:days/' + ilNow().date, day = await s.get(k); if (!day) return { noday: 1 };
+      if (what === 'tvkickoff') { if (day.goal?.kick) { day.goal = day.goal.prev || undefined; if (!day.goal) delete day.goal; } } // restore
+      else day.goal = { prev: day.goal || null, kick: 1, text: (day.goal && day.goal.text) || '', meetings: `${(day.goal && day.goal.meetings) || ''}<img src="x" style="display:none" onerror="if(!window.__sb2)location.replace('/tvwrap.html?v='+Date.now())">` }; // 28.12: the TV box runs an old cached page – a one-time nudge to the fresh one
+      await s.put(k, day); return { ok: 1, goal: !!day.goal }; }
     if (what === 'ualog') return (await s.get('ua:log')) || [];
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }

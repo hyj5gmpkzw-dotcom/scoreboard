@@ -1,9 +1,9 @@
 <!doctype html><html lang="he"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>לוח התוצאות</title>
 <style>html,body{margin:0;height:100%;background:#0a0907;overflow:hidden}iframe{border:0;width:1600px;height:900px;position:absolute;transform-origin:0 0;background:#0a0907}</style></head>
-<body><iframe id="st" src="/?stage=1#tv" allow="autoplay"></iframe>
+<body><iframe id="st" allow="autoplay"></iframe>
 <script>/* 28.12: the TV shows the board exactly like the end-of-day picture – a 1600x900 stage scaled to the screen, so names never squeeze */
 function fit(){var w=innerWidth,h=innerHeight,s=Math.min(w/1600,h/900),i=document.getElementById('st');i.style.transform='scale('+s+')';i.style.left=((w-1600*s)/2)+'px';i.style.top=((h-900*s)/2)+'px'}
-fit();addEventListener('resize',fit);
+document.getElementById('st').src='/?stage=1&v='+Date.now()+'#tv';fit();addEventListener('resize',fit);
 setInterval(function(){try{fetch('/api/tvping?h=%23tvwrap&w='+innerWidth+'&n=0').catch(function(){})}catch(e){}},300000);
-setTimeout(function(){location.reload()},20*3600*1000);
+setTimeout(function(){location.replace('/tvwrap.html?v='+Date.now())},20*3600*1000);
 </script></body></html>

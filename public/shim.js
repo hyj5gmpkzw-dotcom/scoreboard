@@ -1,5 +1,7 @@
 /* Replaces the Claude artifact runtime (window.claude) with this site's own API. */
 (function () {
+  window.__sb2 = 1; // 28.12: marks the new client (the TV box's WebView served an old cached page for days)
+  const hardReload = () => { try { const u = new URL(location.href); u.searchParams.set('v', Date.now()); if (window.top !== window.self) { u.searchParams.set('stage', '1'); location.replace(u.toString()); } else if (location.hash === '#tv' && !/HeadlessChrome/.test(navigator.userAgent) && (innerWidth !== 1600 || innerHeight !== 900)) location.replace('/tvwrap.html?v=' + Date.now()); else location.replace(u.toString()); } catch (e) { location.reload(); } };
   const TK = 'sb_token';
   const tok = () => { try { return localStorage.getItem(TK) || ''; } catch { return ''; } };
   const hdr = () => ({ 'content-type': 'application/json', 'x-auth': tok() });
@@ -24,8 +26,8 @@
   let okAt = Date.now(), ver = null; const t0 = Date.now();
   const _pull = pull; pull = async () => { await _pull(); if (loaded) okAt = Date.now(); };
   setInterval(async () => {
-    try { const a = await Promise.all(['/', '/shim.js'].map(u => fetch(u, { cache: 'no-store' }).then(r => r.ok ? r.text() : ''))); if (a[0] && a[1]) { let h = 0; for (const c of a.join('|')) h = (h * 31 + c.charCodeAt(0)) | 0; if (ver != null && h !== ver) return location.reload(); ver = h; } } catch (e) {}
-    if (Date.now() - okAt > 180000 || Date.now() - t0 > 20 * 3600e3) location.reload();
+    try { const a = await Promise.all(['/', '/shim.js'].map(u => fetch(u, { cache: 'no-store' }).then(r => r.ok ? r.text() : ''))); if (a[0] && a[1]) { let h = 0; for (const c of a.join('|')) h = (h * 31 + c.charCodeAt(0)) | 0; if (ver != null && h !== ver) return hardReload(); ver = h; } } catch (e) {}
+    if (Date.now() - okAt > 180000 || Date.now() - t0 > 20 * 3600e3) hardReload();
   }, 60000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) pull(); });
 
