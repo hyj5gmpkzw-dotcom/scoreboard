@@ -1510,6 +1510,13 @@ export class Store extends DurableObject {
       await s.put('agpost:chat:' + v.phone.replace(/\D/g, '').replace(/^972/, '0'), { taskId: m.taskId, clientId: m.clientId || '', client: m.client, meetDate: today, agentId: rep ? rep[0].slice(5) : '', taskDate: td, at: Date.now() });
       await waSend(this.env, v.chat, 'ימית, טעות שלי 🙏 ההודעה הקודמת (סיכום יום למתאמים) לא הייתה רלוונטית – לא נשלח כלום לאף אחד.');
       const I = await import('./invites.mjs'); const ok = await I.agentSummary({ docs, st: s, send: (to, t) => waSend(this.env, to, t), chat: v.chat, text: u.t }); return { ok, client: cl }; }
+    if (what === 'mtgcheck') { const date = String(since || ilNow().date), B = await import('./bmby.mjs'), by = {}, seen = new Set(); let calls = 0;
+      const get = async (f, t) => { calls++; const raw = String(await B.call(this.env, 'tasks', 'GetAllJson', { FromDate: f, ToDate: t, Limit: 1000, Offset: 0 })); try { const j = JSON.parse(raw); try { return JSON.parse(j.Data || '[]'); } catch { return B.rows(j.Data || ''); } } catch { return []; } };
+      for (let h = 0; h < 24; h += 2) { const rs = await get(`${date} ${String(h).padStart(2, '0')}:00:00`, `${date} ${String(h + 1).padStart(2, '0')}:59:59`);
+        for (const r of rs) if (r.type === 'Appointment' && String(r.create_date).startsWith(date) && !seen.has(r.task_id)) { seen.add(r.task_id); by[r.create_user_id] = (by[r.create_user_id] || 0) + 1; } }
+      const names = Object.fromEntries(Object.entries(B.USER_ID || {}).map(([n, id]) => [id, n])), e = docs['days/' + date]?.entries || {}, board = {};
+      for (const [id, x] of Object.entries(e)) board[(docs['reps/' + id] || {}).name || id] = val(x, 'meetings') || 0;
+      return { date, calls, bambi: Object.fromEntries(Object.entries(by).map(([u, n]) => [names[u] || u, n])), board }; }
     if (what === 'geton') { await s.put('get:on', Date.now()); return { on: true }; }
     if (what === 'getst') { const { date } = ilNow(), G = await import('./getjohnny.mjs'), c = await G.candidates(this.env, s, date, true); return { n: c.length, sample: c.slice(0, 5).map(x => x.name + ' · ' + (x.proj || '?')), day: await s.get('get:day:' + date), err: await s.get('get:err') }; }
     if (what === 'repintro') { const L = await newReps(docs, s); return { reps: L.map(r => r.name + ' [' + r.id + ']'), preview: L[0] ? [repIntro(L[0].name.split(' ')[0]), repDayText(docs, L[0].id, ilNow().date)] : [] }; }
