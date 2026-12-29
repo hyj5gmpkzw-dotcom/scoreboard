@@ -32,7 +32,7 @@ const OFFICE = `במשרדינו שנמצאים ב:
 יש לנו הסדר עם פנגו בחניון הצמוד לבניין, תביאו איתכם את הפתק.
 
 לינק לוויז:
-נסיעה עם Waze אל חניון בר כוכבא 2, בר כוכבא 2, בני ברק: https://waze.com/ul/hsv8y8`;
+נסיעה עם Waze אל חניון בר כוכבא 2, בר כוכבא 2, בני ברק: https://waze.com/ul/hsv8y86n68`;
 
 export const kindOf = m => (m.zoom || /זום|zoom/i.test(`${m.desc || ''} ${m.type || ''} ${m.loc || ''}`)) ? 'zoom' : (m.home || String(m.loc || '').trim() || /בבית/.test(m.desc || '')) ? 'home' : 'office';
 const ZOOM_NOLINK = 'את הקישור לזום נשלח לך לפני הפגישה 💻';
@@ -42,7 +42,7 @@ const AGENTS = ['ימית', 'שמוליק', 'יאשה', 'בן בן'], SHOW = { '
 const isAgentRep = rep => AGENTS.some(a => a.includes(' ') ? String(rep?.name || '').startsWith(a) : repFirst(rep) === a);
 const coordLine = rep => `📞 ${isAgentRep(rep) ? (isFem(rep) ? 'מנהלת הפרויקט' : 'מנהל הפרויקט') : (isFem(rep) ? 'מתאמת' : 'מתאם') + ' הפגישה'} | ${SHOW[repFirst(rep)] || repFirst(rep)}: ${fmtPhone(rep?.phone)}`;
 const PLACE = {
-  office: ['📍 מגדל H חג׳ג׳ (My Tower), קומה 9, בני ברק', '🅿️ חניה בהסדר פנגו – חניון בר כוכבא 2 (לשמור את פתק החניה)', '', '🚗 ניווט ב-Waze:', 'https://waze.com/ul/hsv8y8'],
+  office: ['📍 מגדל H חג׳ג׳ (My Tower), קומה 9, בני ברק', '🅿️ חניה בהסדר פנגו – חניון בר כוכבא 2 (לשמור את פתק החניה)', '', '🚗 ניווט ב-Waze:', 'https://waze.com/ul/hsv8y86n68'],
 };
 // Haim's template (14.12)
 const BTNS = ['', 'נשמח שתאשר/י הגעה 👇', '1. ✅ מאשר הגעה', '2. 📞 שיחזרו אליי']; // Haim 23.12: never offer a change of date
@@ -310,7 +310,7 @@ export async function emailInvite(st, inv, rep) {
   if (!inv.email || inv.gasId || lfk(inv)) return null; // the mailbox is Derech Eretz's – no e-mail invites for לפקדה ישראל
   const start = `${inv.date}T${inv.time}:00${ilOffset(inv.date)}`;
   if (inv.kind === 'home' || inv.kind === 'zoom') { const r2 = await gasCall(st, { action: 'invite', email: inv.email, start, title: inv.kind === 'zoom' ? `פגישת זום – ${co(inv)}` : `פגישה בביתך – ${co(inv)}`, location: inv.kind === 'zoom' ? (inv.zoom || 'זום') : (inv.addr || inv.loc || 'בבית הלקוח'), description: `${inv.kind === 'zoom' ? (inv.zoom || ZOOM_NOLINK) : `נציג מטעם ${co(inv)} יגיע אליך.`}\nמתאם הפגישה: ${repFirst(rep)} ${fmtPhone(rep?.phone)}\n\nנשמח שתאשר/י את הזימון 🙏` }); if (r2.ok) { inv.gasId = r2.id; inv.emailSent = Date.now(); await st.put('inv:' + inv.taskId, inv); } return r2; }
-  const r = await gasCall(st, { action: 'invite', email: inv.email, start, title: `פגישה במשרדי ${co(inv)}`, description: `נקבעה לך פגישה במשרדינו – מגדל H חג'ג' (My Tower), קומה 9, בני ברק.\nיש לנו הסדר עם פנגו בחניון הצמוד לבניין – תביאו את הפתק.\nוויז: https://waze.com/ul/hsv8y8\nמתאם הפגישה: ${repFirst(rep)} ${fmtPhone(rep?.phone)}\n\nנשמח שתאשר/י את הזימון 🙏` });
+  const r = await gasCall(st, { action: 'invite', email: inv.email, start, title: `פגישה במשרדי ${co(inv)}`, description: `נקבעה לך פגישה במשרדינו – מגדל H חג'ג' (My Tower), קומה 9, בני ברק.\nיש לנו הסדר עם פנגו בחניון הצמוד לבניין – תביאו את הפתק.\nוויז: https://waze.com/ul/hsv8y86n68\nמתאם הפגישה: ${repFirst(rep)} ${fmtPhone(rep?.phone)}\n\nנשמח שתאשר/י את הזימון 🙏` });
   if (r.ok) { inv.gasId = r.id; inv.emailSent = Date.now(); await st.put('inv:' + inv.taskId, inv); }
   return r;
 }
@@ -417,7 +417,7 @@ export async function verifySend({ docs, st, send, date }) {
 
 // Client FAQ – only logistics from the invite itself. Anything about the deal / price / land -> forward to the coordinator.
 async function clientFaq(env, inv, rep, q) {
-  const place = inv.kind === 'zoom' ? `פגישת זום. קישור: ${inv.zoom || 'יישלח לפני הפגישה'}` : inv.kind === 'home' ? `נציג מגיע לבית הלקוח${inv.addr ? ' (' + inv.addr + ')' : ''}` : `משרדי ${co(inv)}, מגדל H חג'ג' – My Tower, קומה 9, בר כוכבא 4, בני ברק. חניה: חניון בר כוכבא 2 (צמוד לבניין), הסדר עם פנגו – להביא את פתק החניה. Waze: https://waze.com/ul/hsv8y8`;
+  const place = inv.kind === 'zoom' ? `פגישת זום. קישור: ${inv.zoom || 'יישלח לפני הפגישה'}` : inv.kind === 'home' ? `נציג מגיע לבית הלקוח${inv.addr ? ' (' + inv.addr + ')' : ''}` : `משרדי ${co(inv)}, מגדל H חג'ג' – My Tower, קומה 9, בר כוכבא 4, בני ברק. חניה: חניון בר כוכבא 2 (צמוד לבניין), הסדר עם פנגו – להביא את פתק החניה. Waze: https://waze.com/ul/hsv8y86n68`;
   const sys = `אתה ג'וני, עוזר וירטואלי של ${co(inv)}. לקוח שנקבעה לו פגישה כתב הודעה. ענה *רק* על שאלות לוגיסטיות לפי הפרטים כאן, בעברית, קצר וחם (עד 4 שורות קצרות, כל רעיון בשורה, אימוג'י בתחילת שורה).
 פרטי הפגישה: ${fullDay(inv.date)} בשעה ${inv.time}. מקום: ${place}. ${isFem(rep) ? 'מתאמת' : 'מתאם'} הפגישה: ${repFirst(rep)} ${fmtPhone(rep.phone)}. הפגישה בדרך כלל כשעה. מותר ורצוי להגיע עם בן/בת זוג או שותף.
 אם ההודעה היא שאלה על ההשקעה / מחיר / הקרקע / תשואה / חוזה / משהו שלא מופיע כאן, או שזו לא שאלה בכלל – forward=true.
@@ -486,7 +486,7 @@ async function clientMove({ env, docs, st, send, ph, t, inv, rep, who, when, waG
 }
 
 // The confirmation card (Haim's design, 19.12): reply + link buttons together (Green "mixed" buttons, max 3)
-const WAZE = 'https://waze.com/ul/hsv8y8', SITE = 'https://scoreboard.haimarko-live.workers.dev';
+const WAZE = 'https://waze.com/ul/hsv8y86n68', SITE = 'https://scoreboard.haimarko-live.workers.dev';
 export async function confirmCard(env, ph, inv) {
   if (!env?.GREEN_ID) return false;
   const chatId = '972' + String(ph).replace(/\D/g, '').replace(/^0/, '') + '@c.us', first = inv.first || String(inv.client || '').split(' ')[0];
