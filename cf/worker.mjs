@@ -1184,7 +1184,7 @@ export class Store extends DurableObject {
   }
   async queueJob(j) { const st = this.ctx.storage, jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'aj', status: 'pending', at: new Date().toISOString(), ...j }); await st.put('bambi:jobs', jobs.slice(-200)); }
   async getKV(k) { if (!/^(wa:lastBtn|cf:last|j2:coord|j2:review:[\d-]+|j2:revErr|j2:agent|af:log|af:err|af:j2err|j2:lastErr|(af:last|c2):\d+@c\.us)$/.test(k || '')) return { ok: false }; return { v: await this.ctx.storage.get(k) }; }
-  async setKV(p) { if (!/^(gas|2sign|inv:mode|(urgent|dispute|statsAsk):\d+@c\.us)$/.test(p.key || '')) return { ok: false }; await this.ctx.storage.put(p.key, p.value); return { ok: true }; }
+  async setKV(p) { if (!/^(robot:file|gas|2sign|inv:mode|(urgent|dispute|statsAsk):\d+@c\.us)$/.test(p.key || '')) return { ok: false }; await this.ctx.storage.put(p.key, p.value); return { ok: true }; }
   async gasTest(email) { const { gasCall } = await import('./invites.mjs'); return gasCall(this.ctx.storage, { action: 'invite', email, start: new Date(Date.now() + 864e5).toISOString(), title: 'בדיקה – זימון מג׳וני (אפשר למחוק)', description: 'בדיקת חיבור המייל של ג׳וני.' }); }
   async setConv(p) { await this.ctx.storage.put('assist:conv:' + p.chat, { ...p.value, at: Date.now() }); return { ok: true }; }
   async jobPatch(p) { // admin: fix a job that was not executed yet (e.g. a wrong time)
@@ -1400,6 +1400,8 @@ export class Store extends DurableObject {
     const s = this.ctx.storage, t0 = since ? Date.parse(since) : Date.now() - 8 * 36e5, docs = await this.all();
     const nameOf = c => { const e = Object.entries(docs).find(([k, r]) => k.startsWith('reps/') && r.phone && waChat(r.phone) === c); return e ? e[1].name + ' [' + e[0].slice(5) + ']' : c; };
     if (what === 'conv') { const out = {}; for (const [k, a] of await s.list({ prefix: 'c2:' })) { const t = (a || []).filter(x => x.at >= t0); if (t.some(x => x.r === 'u')) out[nameOf(k.slice(3))] = t.map(x => `${new Date(x.at + 2 * 36e5).toISOString().slice(11, 16)} ${x.r === 'u' ? '👤' : '🤖'} ${x.q ? '[ציטט: ' + String(x.q).slice(0, 80) + '] ' : ''}${String(x.t).slice(0, 400)}`); } return out; }
+    if (what === 'robotfile') return { last: await s.get('robot:file') };
+    if (what === 'job1') { const j = ((await s.get('bambi:jobs')) || []).find(x => x.id === since); return j && { id: j.id, a: j.action, s: j.status, e: j.error, due: j.due, open: j.open, at: j.at, subj: j.subject, cid: !!j.clientId }; }
     if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, found: j.found, up: j.up && j.up.map(u => [u.i, u.status, u.error]), at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
     if (what === 'gif3') { const I = await import('./invites.mjs'); await waSend(this.env, OWNER, '🧪 *שלב 2 – ניסיון GIF זז (סטיקר)* 👇'); const ok = await I.sendMedia(this.env, '0528284022', 'https://scoreboard.haimarko-live.workers.dev/brand/step2-waiting.webp', 'step2.webp'); await new Promise(r => setTimeout(r, 1200)); await I.sendOneButton(this.env, '0528284022', '✅ אני מגיע/ה', '*ממתינים לאישור שלך* 🙏'); return { ok }; }
@@ -2099,7 +2101,8 @@ export default {
       if (!(await robotOk(req.headers.get('x-robot'), env, db))) return json({ error: 'unauthorized' }, 401);
       const f = p.slice(16); if (!['bambi.mjs', 'run.ps1'].includes(f)) return json({ error: 'nope' }, 404);
       const r = await fetch(`https://api.github.com/repos/hyj5gmpkzw-dotcom/scoreboard/contents/robot/${f}?ref=main`, { headers: { accept: 'application/vnd.github.raw', 'user-agent': 'scoreboard', ...(env.GH_TOKEN ? { authorization: 'Bearer ' + env.GH_TOKEN } : {}) } });
-      if (!r.ok) return json({ error: 'github ' + r.status }, 502); const body = await r.arrayBuffer(); if (body.byteLength < 1000) return json({ error: 'short' }, 502);
+      if (!r.ok) { await db.setKV({ key: 'robot:file', value: { f, at: new Date().toISOString(), err: r.status } }).catch(() => {}); return json({ error: 'github ' + r.status }, 502); } const body = await r.arrayBuffer(); if (body.byteLength < 1000) return json({ error: 'short' }, 502);
+      await db.setKV({ key: 'robot:file', value: { f, at: new Date().toISOString(), n: body.byteLength } }).catch(() => {});
       return new Response(body, { headers: { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' } });
     }
     if (p === '/api/tvping') { // the TV / board pages report what they see (22.12: board blank on the TV, fine elsewhere)
