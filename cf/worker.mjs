@@ -2031,7 +2031,7 @@ export class Store extends DurableObject {
   async alerts(docs, day, time) {
     const env = this.env, cfg = docs['config/main'] || {};
     if (!env.GREEN_ID || cfg.waAlerts === false) return false;
-    const now = hm(time), from = hm(cfg.alertFrom || '08:30'), until = hm('18:30'), off = +(cfg.alertOff || 15); // alert after 15 min out (board red stays at paceOff)
+    const now = hm(time), from = hm(cfg.alertFrom || '08:30'), until = hm('18:30'), off = Math.max(30, +(cfg.alertOff || 30)); // 29.12 Haim: Bambi 'last' = last ACTION, not a disconnect (Dror was logged in, idle on calls) -> 30 min, managers only // alert after 15 min out (board red stays at paceOff)
     if (now == null || now < from || now > until) return false;
     day.offAlert = day.offAlert || {}; let changed = false; const { isAgent } = await import('./johnny.mjs');
     for (const [id, lg] of Object.entries(day.login || {})) {
@@ -2057,11 +2057,8 @@ export class Store extends DurableObject {
       day.offAlert[id] = { at: time, since: lg.last, sent: false }; changed = true;
       if ((cfg.noAlert || ['יבגני', 'אייל', 'בן ראובני', 'עידו', 'חיים מרקו']).some(n => n.includes(' ') ? String(rep.name || '').includes(n) : first === n) || rep.noAlert) continue;
       day.offAlert[id].sent = true; // not coordinators: Yevgeni (technical), Eyal, Ben Reuveni, Ido, Haim
-      if (rep.phone) {
-        await waSend(env, rep.phone, [`היי ${first} 👋`, '', `🔴 הבמבי שלך כבוי מ־*${lg.last}* (כבר ${now - last} דק׳)`, `📵 ${fem ? 'את' : 'אתה'} גם לא ${fem ? 'מחוברת' : 'מחובר'} לטוצ'אט`, '', `❓ למה ${fem ? 'הפסקת' : 'הפסקת'}? ${fem ? 'כתבי' : 'כתוב'} לי בקצרה 🙏`, `🔁 אם זו טעות – ${fem ? 'התחברי' : 'תתחבר'} מחדש לבמבי`].join('\n'));
-        await this.ctx.storage.put('offask:' + waChat(rep.phone), { id, name: rep.name, since: lg.last, at: Date.now() });
-      }
-      for (const ph of mgrList()) await waSend(env, ph, `⚠️ ${rep.name || 'מתאם'} הפסיק${fem ? 'ה' : ''} לעבוד: הבמבי כבוי מ־${lg.last} (כבר ${now - last} דק׳) וגם לא פעיל${fem ? 'ה' : ''} בטוצ'אט.\nשאלתי ${fem ? 'אותה' : 'אותו'} למה – אעביר לכם את התשובה.`);
+      // 29.12 Haim: never message the employee about this (they are often logged in and just on the phone)
+      for (const ph of mgrList()) await waSend(env, ph, `ℹ️ ${rep.name || 'מתאם'}: אין פעולה בבמבי מ־${lg.last} (${now - last} דק׳) ולא פעיל${fem ? 'ה' : ''} בטוצ'אט. ייתכן ש${fem ? 'היא' : 'הוא'} בשיחה – לא פניתי ${fem ? 'אליה' : 'אליו'}.`);
     }
     return changed;
   }
