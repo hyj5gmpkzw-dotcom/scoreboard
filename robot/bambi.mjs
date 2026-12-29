@@ -889,7 +889,7 @@ async function homeJob(page, ctx, j, owner) {
   return { ok: c.status === '6459', client: clientName, status: c.statusText };
 }
 async function runQueue(page, ctx) {
-  const site = process.env.SITE_URL.replace(/\/$/, ''), H = { 'x-robot': process.env.ROBOT_TOKEN, 'content-type': 'application/json' };
+  const site = process.env.SITE_URL.replace(/\/$/, ''), H = { 'x-robot': process.env.ROBOT_TOKEN, 'content-type': 'application/json', 'x-robot-host': (process.env.COMPUTERNAME || 'pc') + '@2912' };
   const q = await (await fetch(site + '/api/bambi-jobs', { headers: H })).json().catch(() => ({ jobs: [] }));
   log('queue', JSON.stringify({ n: q.n, error: q.error }));
   for (const j of q.jobs || []) {

@@ -1402,7 +1402,7 @@ export class Store extends DurableObject {
     if (what === 'conv') { const out = {}; for (const [k, a] of await s.list({ prefix: 'c2:' })) { const t = (a || []).filter(x => x.at >= t0); if (t.some(x => x.r === 'u')) out[nameOf(k.slice(3))] = t.map(x => `${new Date(x.at + 2 * 36e5).toISOString().slice(11, 16)} ${x.r === 'u' ? '👤' : '🤖'} ${x.q ? '[ציטט: ' + String(x.q).slice(0, 80) + '] ' : ''}${String(x.t).slice(0, 400)}`); } return out; }
     if (what === 'robotfile') return { last: await s.get('robot:file') };
     if (what === 'job1') { const j = ((await s.get('bambi:jobs')) || []).find(x => x.id === since); return j && { id: j.id, a: j.action, s: j.status, e: j.error, due: j.due, open: j.open, at: j.at, subj: j.subject, cid: !!j.clientId }; }
-    if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, found: j.found, up: j.up && j.up.map(u => [u.i, u.status, u.error]), at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
+    if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, found: j.found, by: j.by, up: j.up && j.up.map(u => [u.i, u.status, u.error]), at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
     if (what === 'offx') { const d = docs['days/' + ilNow().date] || {}, nm = id => docs['reps/' + id]?.name || id; return { robotAt: d.robotAt, updated: d.updatedTime, login: Object.fromEntries(Object.entries(d.login || {}).map(([k, v]) => [nm(k), v])), tc: Object.fromEntries(Object.entries(d.tcActive || {}).map(([k, v]) => [nm(k), v])), off: Object.fromEntries(Object.entries(d.offAlert || {}).map(([k, v]) => [nm(k), v])), hist: await s.get('login:hist') }; }
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
     if (what === 'gif3') { const I = await import('./invites.mjs'); await waSend(this.env, OWNER, '🧪 *שלב 2 – ניסיון GIF זז (סטיקר)* 👇'); const ok = await I.sendMedia(this.env, '0528284022', 'https://scoreboard.haimarko-live.workers.dev/brand/step2-waiting.webp', 'step2.webp'); await new Promise(r => setTimeout(r, 1200)); await I.sendOneButton(this.env, '0528284022', '✅ אני מגיע/ה', '*ממתינים לאישור שלך* 🙏'); return { ok }; }
@@ -1791,7 +1791,7 @@ export class Store extends DurableObject {
   async bambiJobDone(r) {
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], j = jobs.find(x => x.id === r.id);
     if (!j || j.status === 'done' || j.status === 'failed') return { ok: false, error: 'unknown or finished job' };
-    for (const k of ['case', 'prevOwner', 'client', 'openTasks', 'notFound', 'spy', 'contract', 'status', 'newStatus', 'rows', 'items', 'found', 'up', 'fresh']) if (r[k] !== undefined) j[k] = r[k];
+    for (const k of ['by', 'case', 'prevOwner', 'client', 'openTasks', 'notFound', 'spy', 'contract', 'status', 'newStatus', 'rows', 'items', 'found', 'up', 'fresh']) if (r[k] !== undefined) j[k] = r[k];
     if (r.needApproval) { // send the client-file screenshot + question to Haim and Ido; their "1"/"2" decides
       j.status = 'approval'; await s.put('bambi:jobs', jobs);
       const cfg = (await this.all())['config/main'] || {};
@@ -2150,6 +2150,7 @@ export default {
       if (req.method === 'GET') return json(await db.bambiJobs(url.searchParams.get('peek') === '1'));
       if (url.searchParams.get('shot')) return json(await db.bambiShot(url.searchParams.get('shot'), new Uint8Array(await req.arrayBuffer())));
       const b = await req.json().catch(() => null);
+      if (b) b.by = (req.headers.get('x-robot-host') || 'OLD') + '/' + (req.headers.get('cf-connecting-ip') || '').slice(-6); // 29.12: which robot answered
       return json(b && b.id ? await db.bambiJobDone(b) : { error: 'bad body' });
     }
     if (p === '/api/wa-in') { // Green API webhook
