@@ -2149,7 +2149,7 @@ export default {
     }
     if (p === '/api/bambi-jobs') { // robot: GET pending meeting jobs (?peek=1 only counts), POST a result
       if (!(await robotOk(req.headers.get('x-robot'), env, db))) return json({ error: 'unauthorized' }, 401);
-      if (req.method === 'GET' && !req.headers.get('x-robot-host') && url.searchParams.get('peek') !== '1') return json([]); // 30.12: an OLD robot (old computer, no self-update) kept taking jobs and failing them – it gets nothing
+      if (req.method === 'GET' && !req.headers.get('x-robot-host') && url.searchParams.get('peek') !== '1') return json({ jobs: [] }); // 30.12: an OLD robot (old computer, no self-update) kept taking jobs and failing them – it gets nothing
       if (req.method === 'GET') return json(await db.bambiJobs(url.searchParams.get('peek') === '1'));
       if (url.searchParams.get('shot')) return json(await db.bambiShot(url.searchParams.get('shot'), new Uint8Array(await req.arrayBuffer())));
       const b = await req.json().catch(() => null);
