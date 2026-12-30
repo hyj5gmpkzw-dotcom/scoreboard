@@ -1403,6 +1403,7 @@ export class Store extends DurableObject {
     if (what === 'robotfile') return { last: await s.get('robot:file') };
     if (what === 'job1') { const j = ((await s.get('bambi:jobs')) || []).find(x => x.id === since); return j && { id: j.id, a: j.action, s: j.status, e: j.error, due: j.due, open: j.open, at: j.at, subj: j.subject, cid: !!j.clientId }; }
     if (what === 'jobs') return ((await s.get('bambi:jobs')) || []).filter(j => Date.parse(j.at) >= t0).map(j => ({ id: j.id, a: j.action, s: j.status, e: j.error, found: j.found, by: j.by, up: j.up && j.up.map(u => [u.i, u.status, u.error]), at: j.at, who: j.repName || j.agentName || j.chat, c: j.meeting?.client || j.q || (j.items || []).map(i => i.client).join(','), td: j.taskDate }));
+    if (what === 'requeueold') { if (await s.get('once:rqold')) return { already: true }; await s.put('once:rqold', 1); const J = (await s.get('bambi:jobs')) || [], out = []; for (const j of J) if (j.status === 'failed' && Date.parse(j.at) > Date.parse('2026-12-28T00:00:00Z') && (String(j.by || '').startsWith('OLD') || /Invalid time value/.test(j.error || ''))) { j.status = 'pending'; delete j.error; out.push(j.action + ':' + (j.client || '')); } await s.put('bambi:jobs', J); return { out }; }
     if (what === 'offx') { const d = docs['days/' + ilNow().date] || {}, nm = id => docs['reps/' + id]?.name || id; return { robotAt: d.robotAt, updated: d.updatedTime, login: Object.fromEntries(Object.entries(d.login || {}).map(([k, v]) => [nm(k), v])), tc: Object.fromEntries(Object.entries(d.tcActive || {}).map(([k, v]) => [nm(k), v])), off: Object.fromEntries(Object.entries(d.offAlert || {}).map(([k, v]) => [nm(k), v])), hist: await s.get('login:hist') }; }
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
     if (what === 'gif3') { const I = await import('./invites.mjs'); await waSend(this.env, OWNER, '🧪 *שלב 2 – ניסיון GIF זז (סטיקר)* 👇'); const ok = await I.sendMedia(this.env, '0528284022', 'https://scoreboard.haimarko-live.workers.dev/brand/step2-waiting.webp', 'step2.webp'); await new Promise(r => setTimeout(r, 1200)); await I.sendOneButton(this.env, '0528284022', '✅ אני מגיע/ה', '*ממתינים לאישור שלך* 🙏'); return { ok }; }
@@ -1791,6 +1792,7 @@ export class Store extends DurableObject {
   async bambiJobDone(r) {
     const s = this.ctx.storage, jobs = (await s.get('bambi:jobs')) || [], j = jobs.find(x => x.id === r.id);
     if (!j || j.status === 'done' || j.status === 'failed') return { ok: false, error: 'unknown or finished job' };
+    if (String(r.by || '').startsWith('OLD')) { j.status = 'pending'; await s.put('bambi:jobs', jobs); return { ok: true, requeued: 1 }; } // 30.12: the old robot's result doesn't count – the new robot redoes it
     for (const k of ['by', 'case', 'prevOwner', 'client', 'openTasks', 'notFound', 'spy', 'contract', 'status', 'newStatus', 'rows', 'items', 'found', 'up', 'fresh']) if (r[k] !== undefined) j[k] = r[k];
     if (r.needApproval) { // send the client-file screenshot + question to Haim and Ido; their "1"/"2" decides
       j.status = 'approval'; await s.put('bambi:jobs', jobs);
@@ -2147,6 +2149,7 @@ export default {
     }
     if (p === '/api/bambi-jobs') { // robot: GET pending meeting jobs (?peek=1 only counts), POST a result
       if (!(await robotOk(req.headers.get('x-robot'), env, db))) return json({ error: 'unauthorized' }, 401);
+      if (req.method === 'GET' && !req.headers.get('x-robot-host') && url.searchParams.get('peek') !== '1') return json([]); // 30.12: an OLD robot (old computer, no self-update) kept taking jobs and failing them – it gets nothing
       if (req.method === 'GET') return json(await db.bambiJobs(url.searchParams.get('peek') === '1'));
       if (url.searchParams.get('shot')) return json(await db.bambiShot(url.searchParams.get('shot'), new Uint8Array(await req.arrayBuffer())));
       const b = await req.json().catch(() => null);
