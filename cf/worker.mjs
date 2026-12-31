@@ -655,7 +655,15 @@ async function waIncoming(env, docs, body, store, approveFn) {
     if (u?.intent === 'question') { const { dataSnapshot } = await import('./johnny.mjs'); const a = await answer(env, text, dataSnapshot(docs, ilNow().date)); if (a) return waSend(env, chat, a); }
   }
   if (chat !== OWNER) { // not Haim and not a coordinator: no action, just let Haim know
-    if (!chat.endsWith('@g.us') && text) await waSend(env, OWNER, `📩 הודעה לג׳וני מ־${body.senderData?.senderName || ''} (${chat.replace('@c.us', '')}):\n${text.slice(0, 500)}\n\nלא ביצעתי כלום – אני מקבל הוראות רק ממך.`);
+    if (!chat.endsWith('@g.us') && text) { // 31.12 Haim: a client of ours (got an invite) writes free text -> his coordinator + the group + a note in Bambi, and the client hears it was passed on
+      const ph0 = chat.replace('@c.us', '').replace(/^972/, '0'), tid0 = await store.get('inv:chat:' + ph0), inv0 = tid0 && await store.get('inv:' + tid0);
+      if (inv0) { const I = await import('./invites.mjs'), cfg0 = docs['config/main'] || {}, rep0 = docs['reps/' + inv0.repId] || {}, rf = String(rep0.name || 'המתאם').split(' ')[0], when0 = `${inv0.date.slice(8, 10)}.${inv0.date.slice(5, 7)} ${inv0.time}`;
+        const msg0 = `📩 *חמ דרך ארץ עדכונים:* ${inv0.client} (${rf}, פגישה ${when0}) כתב/ה לג׳וני:\n"${text.slice(0, 400)}"\n\n📞 ${rf} – לחזור אליו/ה בבקשה 🙏`;
+        await I.toParties(docs, inv0, (to, t) => waSend(env, to, t), msg0); if (cfg0.waGroup) await waSend(env, cfg0.waGroup, msg0);
+        if (inv0.clientId) { const { noteJob } = await import('./getjohnny.mjs'); await noteJob(store, inv0.clientId, inv0.client, `הלקוח כתב לג'וני (פגישה ${when0}): "${text.slice(0, 300)}" – הועבר ל${rf} לחזרה`, { subject: 'הודעה מהלקוח לג׳וני', repName: rep0.name || 'חיים' }); }
+        await waSend(env, chat, `תודה ${inv0.first || ''} 🙏 העברתי את ההודעה ל${rf}, ${/^(ימית|מאי|מיכל|טל)$/.test(rf) ? 'היא תחזור' : 'הוא יחזור'} אליך.`.replace('  ', ' '));
+        await waSend(env, OWNER, `📩 ${inv0.client} כתב/ה לג׳וני – העברתי ל${rf}, לקבוצה ותיעדתי בבמבי:\n"${text.slice(0, 300)}"`); return; }
+      await waSend(env, OWNER, `📩 הודעה לג׳וני מ־${body.senderData?.senderName || ''} (${chat.replace('@c.us', '')}):\n${text.slice(0, 500)}\n\nלא ביצעתי כלום – אני מקבל הוראות רק ממך.`); }
     return;
   }
   const { date, time } = ilNow();
