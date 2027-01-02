@@ -73,7 +73,7 @@ export function reminderText(m, rep, confirmed) { // confirmed (Haim 23.12): a t
 const notOffice = m => !!String(m.loc || '').trim() || /בבית|בית הלקוח|זום|zoom/i.test(`${m.desc || ''} ${m.type || ''}`);
 
 // Called after every robot ingest and from the cron. Sends invites for meetings that appeared since the last scan.
-export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
+export async function scanNewMeetings({ docs, st, send, owner, checkWa }) { await warLoad(st);
   const mode = (await st.get('inv:mode')) || 'test'; if (mode === 'off') return;
   const now = ilNowLocal(), today = now.date, seen = (await st.get('inv:seen')) || {}, boot = !(await st.get('inv:boot'));
   const reps = Object.fromEntries(Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => [k.slice(5), { ...r, id: k.slice(5) }]));
@@ -100,7 +100,7 @@ export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
     if (!rep || (ph && mgrs.includes(ph))) continue;
     const inv = { taskId: m.taskId, phone: ph, client: m.client, first: firstName(m.client), date: d, time: m.time, repId: rep.id, agents: (m.users || []).filter(u => u !== rep.id), clientId: m.clientId || '', kind: kindOf(m), loc: m.loc || '', zoom: (await st.get('zoom:link')) || '', sentAt: Date.now(), mode };
     if ((ph && await st.get('brand:' + ph) === 'lefkada') || /לפקדה|lefkada/i.test(`${m.desc || ''} ${m.type || ''}`)) inv.brand = 'lefkada';
-    const text = inviteText(inv, rep, today);
+    const text = warFits(inv) ? W.inviteText(inv, place(inv), coordLine(rep), SH) : inviteText(inv, rep, today);
     { // a second meeting for the same client at the same day+time (duplicate in Bambi) -> no second invite (Shmuel 17.12)
       const prevId = ph && await st.get('inv:chat:' + ph), prev = prevId && prevId !== m.taskId && await st.get('inv:' + prevId);
       const prevCal = prev && (docs['days/' + prev.date]?.cal || []).find(x => x.taskId === prev.taskId);
@@ -129,7 +129,10 @@ export async function scanNewMeetings({ docs, st, send, owner, checkWa }) {
 
 // Every cron tick: 19:00 reminder for tomorrow + "client didn't answer" to the coordinator; same-day: 2h before.
 let env0 = null;
-export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = env;
+let WAR = false, SH = '', W = null; // מצב מלחמה (02.01.2027) – loaded from storage at the start of each flow
+const warLoad = async st => { W = await import('./war.mjs'); WAR = await W.isOn(st); SH = await W.shelter(st); };
+const warFits = inv => WAR && inv.kind === 'office' && !lfk(inv);
+export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = env; await warLoad(st);
   const mode = (await st.get('inv:mode')) || 'test'; if (mode !== 'live') return;
   const { date: today, time } = ilNowLocal(), tomorrow = addD(today, 1);
   const reps = Object.fromEntries(Object.entries(docs).filter(([k]) => k.startsWith('reps/')).map(([k, r]) => [k.slice(5), r]));
@@ -149,6 +152,12 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
       await send(inv.phone, `🔄 *עדכון לפגישה שלך* 😇\nהפגישה ביום ${DAYS[dow(inv.date)]} ${inv.date.slice(8, 10)}.${inv.date.slice(5, 7)} תתקיים *בשעה ${cal.time}* (במקום ${old}).\nנתראה! 🙏`);
       await toParties(docs, inv, send, `🔄 ${inv.client}: השעה בבמבי שונתה ${old} → ${cal.time} – שלחתי ללקוח/ה עדכון בווטסאפ ✅`);
     }
+    if (WAR && (inv.postponed || inv.callReq)) continue; // war: a postponed meeting / a client waiting for a call gets no automatic messages
+    if (warFits(inv) && inv.date === tomorrow && time >= '19:00' && !inv.reminded) { // war: the evening-before text (also to clients who already confirmed)
+      inv.reminded = Date.now(); await st.put(k, inv); await send(inv.phone, W.eveningText(inv, SH));
+      if (!inv.conf && !cal?.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה. שלחתי הודעת מצב מלחמה עם אפשרות לדחות 🙏`);
+    }
+    if (warFits(inv) && inv.date === today && time >= '08:00' && time <= '09:30' && inv.time > '09:30' && !inv.mornWar) { inv.mornWar = Date.now(); await st.put(k, inv); await send(inv.phone, W.morningText(inv)); }
     if (inv.date === tomorrow && time >= '19:00' && !inv.reminded) {
       const okd = !!(inv.conf || cal?.conf || await st.get('conf:' + inv.taskId)); inv.reminded = Date.now(); await send(inv.phone, (lfk(inv) ? (okd ? LF0 : LF) : okd ? '' : '[[brand]]') + reminderText(inv, rep, okd));
       if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);
@@ -179,7 +188,7 @@ const NOTREL = /לא\s*(רלוונטי|רלבנטי|רלונטי|מעוניי?ן
 const CANCEL = /לבטל|ביטול|מבטל|מבטלת|אבטל|נבטל|לא אגיע|לא נגיע|לא מגיע|לא יכול|לא יכולה|לא אוכל|לא תיאמו|לא קבעתי|לא ביקשתי|להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|לא מתאים|לא רלוונטי|לא מעוניין|לא מעוניינת/;
 const MOVE = /להזיז|לדחות|לשנות|יום אחר|שעה אחרת|תאריך אחר|מאוחר|מוקדם|במקום|אפשר ב|לקבוע ל|שבוע הבא|ביום (ראשון|שני|שלישי|רביעי|חמישי)|\d{1,2}[:.]\d{2}|בשעה/;
 const HEDGE = /יש מצב|אולי|ייתכן|יתכן|לא בטוח|אדע|אעדכן/;
-export async function clientReply({ env, docs, st, send, chat, text, md, waGroup }) { st0 = st;
+export async function clientReply({ env, docs, st, send, chat, text, md, waGroup }) { st0 = st; await warLoad(st);
   const ph = mobile(String(chat).replace(/@c\.us$/, '')); if (!ph) return false;
   const tid = await st.get('inv:chat:' + ph); if (!tid) return false;
   const inv = await st.get('inv:' + tid); if (!inv || inv.mode !== 'live' || inv.date < ilNowLocal().date) return false;
@@ -201,6 +210,17 @@ export async function clientReply({ env, docs, st, send, chat, text, md, waGroup
       const jobs = (await st.get('bambi:jobs')) || []; jobs.push({ id: Date.now().toString(36) + 'dn', status: 'pending', at: new Date().toISOString(), action: 'done-note', clientId: inv.clientId, client: inv.client, repName: rep.name || '', subject: 'כתובת לפגישה (מהלקוח בווטסאפ)', text: `הלקוח שלח כתובת לפגישה ${inv.date.slice(8, 10)}.${inv.date.slice(5, 7)} ${inv.time}: ${t.slice(0, 200)}` }); await st.put('bambi:jobs', jobs.slice(-200));
     }
     return true;
+  }
+  if (WAR && W.isPostpone(t)) { // war: "אעדיף לדחות" -> thank-you, no more reminders, coordinator + agents + group, an open task in Bambi with the reason (no status change – Haim 02.01)
+    inv.postponed = Date.now(); await st.put('inv:' + tid, inv); await send(ph, W.POSTPONE_ACK);
+    const td = W.nextWork(ilNowLocal().date), msg = `🔄 *חמ דרך ארץ עדכונים:* ${who} (${repFirst(rep)}, ${when}) ביקש/ה *לדחות* את הפגישה בעקבות המצב הביטחוני.\nפתחתי ל${repFirst(rep)} משימה בבמבי לתאם מועד חדש (${fmtDay(td)} 10:00). הפגישה עצמה ביומן לא שונתה 🙏`;
+    await toParties(docs, inv, send, msg); if (waGroup) await send(waGroup, msg);
+    if (inv.clientId) { const { noteJob } = await import('./getjohnny.mjs'); await noteJob(st, inv.clientId, inv.client, `הלקוח ביקש לדחות את הפגישה (${when}) בעקבות המצב הביטחוני – לתאם מועד חדש`, { repName: rep.name || 'חיים', subject: 'לתאם מחדש – דחייה בעקבות המצב הביטחוני', open: true, due: { date: td, time: '10:00' } }); }
+    await W.logEv(st, 'pp', inv.client, ilNowLocal().date); return true;
+  }
+  if (WAR && /^2$/.test(t)) { // war: "אשמח לשיחה" -> the regular call-back flow below + an open task now + no more automatic messages until handled
+    inv.callReq = Date.now(); await st.put('inv:' + tid, inv); await W.logEv(st, 'call', inv.client, ilNowLocal().date);
+    if (inv.clientId) { const n = ilNowLocal(), { noteJob } = await import('./getjohnny.mjs'); await noteJob(st, inv.clientId, inv.client, `הלקוח ביקש שיחה (פגישה ${when}) – לחזור אליו בהקדם`, { repName: rep.name || 'חיים', subject: '📞 דחוף – הלקוח ביקש שיחה', open: true, due: { date: n.date, time: n.time } }); }
   }
   { const r = await clientMove({ env, docs, st, send, ph, t, inv, rep, who, when, waGroup }); if (r) return true; }
   if (/^[23]$/.test(t)) { // invite buttons: 2 = change the time, 3 = call me back (Haim 16.12)
