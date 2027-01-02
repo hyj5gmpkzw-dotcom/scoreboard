@@ -131,6 +131,7 @@ export async function scanNewMeetings({ docs, st, send, owner, checkWa }) { awai
 let env0 = null;
 let WAR = false, SH = '', W = null; // מצב מלחמה (02.01.2027) – loaded from storage at the start of each flow
 const warLoad = async st => { W = await import('./war.mjs'); WAR = await W.isOn(st); SH = await W.shelter(st); };
+export const placeOf = m => place(m), coordOf = rep => coordLine(rep); // war preview
 const warFits = inv => WAR && inv.kind === 'office' && !lfk(inv);
 export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = env; await warLoad(st);
   const mode = (await st.get('inv:mode')) || 'test'; if (mode !== 'live') return;

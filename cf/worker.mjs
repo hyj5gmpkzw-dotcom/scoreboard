@@ -1446,6 +1446,19 @@ export class Store extends DurableObject {
       await I.toParties(docs, inv0, (to, t) => waSend(this.env, to, t), msg0); if (cfg0.waGroup) await waSend(this.env, cfg0.waGroup, msg0);
       if (inv0.clientId) { const { noteJob } = await import('./getjohnny.mjs'); await noteJob(s, inv0.clientId, inv0.client, `הלקוח כתב לג'וני (פגישה ${when0}): "${text.slice(0, 300)}" – הועבר ל${rf} לחזרה`, { subject: 'הודעה מהלקוח לג׳וני', repName: rep0.name || 'חיים' }); }
       return { ok: inv0.client, rep: rf, group: !!cfg0.waGroup, bambi: !!inv0.clientId }; }
+    if (what === 'warpreview') { // 02.01: all the war-mode messages to Haim, as the client / staff will see them (nothing to anyone else)
+      const W = await import('./war.mjs'), I = await import('./invites.mjs'), sh = await W.shelter(s), d = '2027-01-03', m = (docs['days/' + d]?.cal || [])[0] || { time: '11:00', rep: 'r1wuv1cv' }, rep = docs['reps/' + m.rep] || {};
+      const inv = { first: 'ישראל', date: d, time: m.time, kind: 'office' }, T = (t) => waSend(this.env, OWNER, t);
+      await T('🧪 *תצוגה מקדימה – מצב מלחמה*\nכך ייראו ההודעות. שום דבר לא נשלח ללקוחות או לצוות. השם "ישראל" לדוגמה.');
+      await T('1️⃣ *הודעה מיוחדת ללקוחות של מחר* 👇'); await T(W.blastText(inv, sh));
+      await T('2️⃣ *זימון אחרי תיאום פגישה חדשה* 👇'); await T(W.inviteText(inv, I.placeOf(inv), I.coordOf(rep), sh));
+      await T('3️⃣ *וידוא הגעה בערב שלפני* 👇'); await T(W.eveningText(inv, sh));
+      await T('4️⃣ *וידוא הגעה בבוקר הפגישה (08:00)* 👇'); await T(W.morningText(inv));
+      await T('5️⃣ *תשובה ללקוח שלחץ "אעדיף לדחות"* 👇'); await T(W.POSTPONE_ACK);
+      await T('6️⃣ *תשובה ללקוח שלחץ "אשמח לשיחה"* 👇'); await T('קיבלתי 🙏\nהמתאם יחזור אליך בהקדם 📞');
+      await T('7️⃣ *הודעה לצוות בקבוצה* 👇'); await T(W.STAFF);
+      await T('8️⃣ *דוח להנהלה ב־20:00 (עם נתוני מחר, לדוגמה)* 👇'); await T(await W.report(docs, s, '2027-01-02'));
+      return { ok: 1 }; }
     if (what === 'offx') { const d = docs['days/' + ilNow().date] || {}, nm = id => docs['reps/' + id]?.name || id; return { robotAt: d.robotAt, updated: d.updatedTime, login: Object.fromEntries(Object.entries(d.login || {}).map(([k, v]) => [nm(k), v])), tc: Object.fromEntries(Object.entries(d.tcActive || {}).map(([k, v]) => [nm(k), v])), off: Object.fromEntries(Object.entries(d.offAlert || {}).map(([k, v]) => [nm(k), v])), hist: await s.get('login:hist') }; }
     if (what === 'today') { const d = docs['days/' + (since && /^\d{4}-\d\d-\d\d$/.test(since) ? since : ilNow().date)] || {}; return { keys: Object.keys(d), updatedTime: d.updatedTime, robotAt: d.robotAt, tcAt: d.tcAt, login: d.login && Object.keys(d.login).length, e: Object.fromEntries(Object.entries(d.entries || {}).map(([k, v]) => [v.name || k, Object.fromEntries(Object.entries(v).filter(([x]) => x !== 'name').map(([x, y]) => [x, (y && y.v) + '@' + (y && y.asOf)]))])), ingestLog: (await s.get('ingest:last')) || null }; }
     if (what === 'gif3') { const I = await import('./invites.mjs'); await waSend(this.env, OWNER, '🧪 *שלב 2 – ניסיון GIF זז (סטיקר)* 👇'); const ok = await I.sendMedia(this.env, '0528284022', 'https://scoreboard.haimarko-live.workers.dev/brand/step2-waiting.webp', 'step2.webp'); await new Promise(r => setTimeout(r, 1200)); await I.sendOneButton(this.env, '0528284022', '✅ אני מגיע/ה', '*ממתינים לאישור שלך* 🙏'); return { ok }; }
