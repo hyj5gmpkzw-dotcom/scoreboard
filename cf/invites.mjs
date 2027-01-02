@@ -155,10 +155,10 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
     }
     if (WAR && (inv.postponed || inv.callReq)) continue; // war: a postponed meeting / a client waiting for a call gets no automatic messages
     if (warFits(inv) && inv.date === tomorrow && time >= '19:00' && !inv.reminded) { // war: the evening-before text (also to clients who already confirmed)
-      inv.reminded = Date.now(); await st.put(k, inv); await send(inv.phone, WARDAY === today ? W.blastText(inv, SH) : W.eveningText(inv, SH)); // the first evening: the special message (Haim's section 1)
+      inv.reminded = Date.now(); await st.put(k, inv); await send(inv.phone, WARDAY === today ? W.blastText(inv, SH, coordLine(rep)) : W.eveningText(inv, SH, coordLine(rep))); // the first evening: the special message (Haim's section 1)
       if (!inv.conf && !cal?.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה. שלחתי הודעת מצב מלחמה עם אפשרות לדחות 🙏`);
     }
-    if (warFits(inv) && inv.date === today && time >= '08:00' && time <= '09:30' && inv.time > '09:30' && !inv.mornWar) { inv.mornWar = Date.now(); await st.put(k, inv); await send(inv.phone, W.morningText(inv)); }
+    if (warFits(inv) && inv.date === today && time >= '08:00' && time <= '09:30' && inv.time > '09:30' && !inv.mornWar) { inv.mornWar = Date.now(); await st.put(k, inv); await send(inv.phone, W.morningText(inv, coordLine(rep))); }
     if (inv.date === tomorrow && time >= '19:00' && !inv.reminded) {
       const okd = !!(inv.conf || cal?.conf || await st.get('conf:' + inv.taskId)); inv.reminded = Date.now(); await send(inv.phone, (lfk(inv) ? (okd ? LF0 : LF) : okd ? '' : '[[brand]]') + reminderText(inv, rep, okd));
       if (!inv.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה – לא בוואטסאפ ולא במייל. כדאי לוודא 🙏`);

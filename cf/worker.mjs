@@ -685,7 +685,7 @@ async function waIncoming(env, docs, body, store, approveFn) {
       return waSend(env, OWNER, '✅ *מצב מלחמה כובה* – חזרו הנוסחים, התזכורות וההתראות הרגילים. המשימות וההיסטוריה נשמרו.'); }
     if (/שלח הודעת מלחמה/.test(text)) { if (!on) return waSend(env, OWNER, 'קודם צריך להפעיל מצב מלחמה 🙏'); const sh = await W.shelter(store), sent = [], skip = [];
       for (const m of calN) { const i = await store.get('inv:' + m.taskId); if (!i || i.mode !== 'live' || !i.phone || i.kind !== 'office' || i.brand === 'lefkada') { skip.push(m.client); continue; } if (i.warBlast || i.postponed) continue;
-        i.warBlast = Date.now(); i.reminded = i.reminded || Date.now(); await store.put('inv:' + m.taskId, i); const r = await waSend(env, i.phone, W.blastText(i, sh)); (r?.ok === false ? skip : sent).push(`${m.time} ${m.client}`); }
+        i.warBlast = Date.now(); i.reminded = i.reminded || Date.now(); await store.put('inv:' + m.taskId, i); const I2 = await import('./invites.mjs'), r = await waSend(env, i.phone, W.blastText(i, sh, I2.coordOf(docs['reps/' + i.repId] || {}))); (r?.ok === false ? skip : sent).push(`${m.time} ${m.client}`); }
       return waSend(env, OWNER, [`📩 *הודעת מצב מלחמה – ${fmtDayW(nx)}*`, `נשלחה ל־${sent.length}:`, ...sent.map(x => '• ' + x), ...(skip.length ? ['', `לא נשלחה (${skip.length}): ${skip.join(', ')}`] : [])].join('\n')); }
     const L = (await store.get('war:log')) || [];
     return waSend(env, OWNER, [`🛡️ *מצב מלחמה: ${on ? 'פעיל ✅' : 'כבוי'}*`, `🛡️ מרחב מוגן: ${await W.shelter(store)}`, '', on ? await W.report(docs, store, ilNow().date) : '', '', `סה״כ מאז ההפעלה: ${L.filter(x => x.k === 'pp').length} דחיות, ${L.filter(x => x.k === 'call').length} בקשות שיחה`].join('\n').trim());
@@ -1472,10 +1472,10 @@ export class Store extends DurableObject {
       const W = await import('./war.mjs'), I = await import('./invites.mjs'), sh = await W.shelter(s), d = '2027-01-03', m = (docs['days/' + d]?.cal || [])[0] || { time: '11:00', rep: 'r1wuv1cv' }, rep = docs['reps/' + m.rep] || {};
       const inv = { first: 'ישראל', date: d, time: m.time, kind: 'office' }, T = (t) => waSend(this.env, OWNER, t);
       await T('🧪 *תצוגה מקדימה – מצב מלחמה*\nכך ייראו ההודעות. שום דבר לא נשלח ללקוחות או לצוות. השם "ישראל" לדוגמה.');
-      await T('1️⃣ *הודעה מיוחדת ללקוחות של מחר* 👇'); await T(W.blastText(inv, sh));
+      await T('1️⃣ *הודעה מיוחדת ללקוחות של מחר* 👇'); await T(W.blastText(inv, sh, I.coordOf(rep)));
       await T('2️⃣ *זימון אחרי תיאום פגישה חדשה* 👇'); await T(W.inviteText(inv, I.placeOf(inv), I.coordOf(rep), sh));
-      await T('3️⃣ *וידוא הגעה בערב שלפני* 👇'); await T(W.eveningText(inv, sh));
-      await T('4️⃣ *וידוא הגעה בבוקר הפגישה (08:00)* 👇'); await T(W.morningText(inv));
+      await T('3️⃣ *וידוא הגעה בערב שלפני* 👇'); await T(W.eveningText(inv, sh, I.coordOf(rep)));
+      await T('4️⃣ *וידוא הגעה בבוקר הפגישה (08:00)* 👇'); await T(W.morningText(inv, I.coordOf(rep)));
       await T('5️⃣ *תשובה ללקוח שלחץ "אעדיף לדחות"* 👇'); await T(W.POSTPONE_ACK);
       await T('6️⃣ *תשובה ללקוח שלחץ "אשמח לשיחה"* 👇'); await T('קיבלתי 🙏\nהמתאם יחזור אליך בהקדם 📞');
       await T('7️⃣ *הודעה לצוות בקבוצה* 👇'); await T(W.STAFF);
