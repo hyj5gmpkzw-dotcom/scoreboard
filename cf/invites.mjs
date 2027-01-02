@@ -129,8 +129,8 @@ export async function scanNewMeetings({ docs, st, send, owner, checkWa }) { awai
 
 // Every cron tick: 19:00 reminder for tomorrow + "client didn't answer" to the coordinator; same-day: 2h before.
 let env0 = null;
-let WAR = false, SH = '', W = null; // מצב מלחמה (02.01.2027) – loaded from storage at the start of each flow
-const warLoad = async st => { W = await import('./war.mjs'); WAR = await W.isOn(st); SH = await W.shelter(st); };
+let WAR = false, SH = '', W = null, WARDAY = ''; // מצב מלחמה (02.01.2027) – loaded from storage at the start of each flow
+const warLoad = async st => { W = await import('./war.mjs'); const o = await st.get('war:on'); WAR = !!o; SH = await W.shelter(st); WARDAY = o?.at ? new Date(o.at + 2 * 36e5).toISOString().slice(0, 10) : ''; };
 export const placeOf = m => place(m), coordOf = rep => coordLine(rep); // war preview
 const warFits = inv => WAR && inv.kind === 'office' && !lfk(inv);
 export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = env; await warLoad(st);
@@ -155,7 +155,7 @@ export async function inviteTicks({ docs, st, send, env }) { st0 = st; env0 = en
     }
     if (WAR && (inv.postponed || inv.callReq)) continue; // war: a postponed meeting / a client waiting for a call gets no automatic messages
     if (warFits(inv) && inv.date === tomorrow && time >= '19:00' && !inv.reminded) { // war: the evening-before text (also to clients who already confirmed)
-      inv.reminded = Date.now(); await st.put(k, inv); await send(inv.phone, W.eveningText(inv, SH));
+      inv.reminded = Date.now(); await st.put(k, inv); await send(inv.phone, WARDAY === today ? W.blastText(inv, SH) : W.eveningText(inv, SH)); // the first evening: the special message (Haim's section 1)
       if (!inv.conf && !cal?.conf) await toParties(docs, inv, send, `⏳ ${inv.client} (מחר ${inv.time}) עדיין לא אישר/ה הגעה. שלחתי הודעת מצב מלחמה עם אפשרות לדחות 🙏`);
     }
     if (warFits(inv) && inv.date === today && time >= '08:00' && time <= '09:30' && inv.time > '09:30' && !inv.mornWar) { inv.mornWar = Date.now(); await st.put(k, inv); await send(inv.phone, W.morningText(inv)); }
